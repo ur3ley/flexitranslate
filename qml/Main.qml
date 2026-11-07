@@ -111,6 +111,11 @@ ApplicationWindow {
         win.sourceFiles = list
         win.syncResults()
         srcText.text = ""
+        // пока перевод не подключён: единственный готовый файл сразу открываем
+        // во второй панели «как есть»
+        if (win.sourceFiles.length === 1 && win.resultFiles.length === 1
+                && win.resultFiles[0].done)
+            win.viewIndex = 0
     }
 
     function removeFile(index) {
@@ -747,6 +752,13 @@ ApplicationWindow {
                             }
 
                             HoverHandler { id: rowHover }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                z: -1
+                                cursorShape: parent.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                onClicked: if (modelData.done) win.viewResult(index)
+                            }
                         }
                     }
 
