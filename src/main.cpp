@@ -108,6 +108,10 @@ int main(int argc, char *argv[])
     // Виджетная часть (диалоги файлов и т.п.) должна совпадать по теме с QML.
     const QPalette systemPalette = QApplication::palette();
     auto applyWidgetTheme = [systemPalette](const QString &theme) {
+        if (theme == QLatin1String("system")) {
+            QApplication::setPalette(systemPalette);
+            return;
+        }
         if (theme == QLatin1String("light")) {
             QApplication::setPalette(systemPalette);
             return;

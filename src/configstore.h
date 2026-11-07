@@ -13,6 +13,8 @@
 class ConfigStore : public QObject
 {
     Q_OBJECT
+    // Тёмная ли системная тема (по палитре Qt на старте) — для режима «Системная».
+    Q_PROPERTY(bool systemDark READ systemDark CONSTANT)
 
 public:
     explicit ConfigStore(QObject *parent = nullptr);
@@ -29,6 +31,8 @@ public:
 
     Q_INVOKABLE QString databasePath() const { return m_dbPath; }
 
+    bool systemDark() const { return m_systemDark; }
+
     // Разбор командной строки: --set ключ=значение (можно несколько).
     // Возвращает список изменённых ключей; ошибки печатает в stderr.
     QStringList applyCommandLine(const QStringList &args);
@@ -43,6 +47,7 @@ private:
     QByteArray encode(const QVariant &value) const;
     static QVariantMap defaults();
 
+    bool m_systemDark = false;
     QString m_dbPath;
     QString m_connection;
     bool m_ok = false;

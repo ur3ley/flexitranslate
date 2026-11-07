@@ -17,10 +17,20 @@ Window {
     color: th.bg
     flags: Qt.Dialog
 
-    property bool light: (Config.value("ui.theme", "dark") === "light")
+    property bool light: false
     property int section: 0
 
+    function themeMode() { return Config.value("ui.theme", "system") }
+    function modeIndex(mode) { return mode === "system" ? 0 : (mode === "dark" ? 1 : 2) }
+    function refreshTheme() {
+        const mode = sw.themeMode()
+        sw.light = mode === "light" ? true : (mode === "dark" ? false : !Config.systemDark)
+    }
+
     Component.onCompleted: {
+        sw.refreshTheme()
+        if (Qt.application.arguments.indexOf("--test-popup") >= 0)
+            Qt.callLater(() => Qt.callLater(() => themeCombo.popup.open()))
         if (Qt.application.arguments.indexOf("--print-geometry") >= 0)
             Qt.callLater(() => console.log("GEOM settings", x, y, width, height))
     }
@@ -51,7 +61,7 @@ Window {
         target: Config
         function onChanged(key) {
             if (key === "ui.theme")
-                sw.light = (Config.value("ui.theme", "dark") === "light")
+                sw.refreshTheme()
         }
     }
 
@@ -176,11 +186,15 @@ Window {
                         SettingCard {
                             label: "Тема"
                             hint: "Тёмная по умолчанию; Ctrl+T переключает в главном окне."
-                            ComboBox {
+                            ThemedCombo {
+                                id: themeCombo
+                                theme: th
                                 Layout.preferredWidth: 180
-                                model: ["Тёмная", "Светлая"]
-                                currentIndex: sw.light ? 1 : 0
-                                onActivated: Config.setValue("ui.theme", currentIndex === 1 ? "light" : "dark")
+                                model: ["Системная", "Тёмная", "Светлая"]
+                                currentIndex: sw.modeIndex(sw.themeMode())
+                                onActivated: Config.setValue("ui.theme",
+                                                             currentIndex === 0 ? "system"
+                                                                                : (currentIndex === 1 ? "dark" : "light"))
                             }
                         }
 
@@ -199,7 +213,8 @@ Window {
                         SettingCard {
                             label: "Язык интерфейса"
                             hint: "Русский и английский появятся вместе с переводами строк."
-                            ComboBox {
+                            ThemedCombo {
+                                theme: th
                                 Layout.preferredWidth: 180
                                 enabled: false
                                 model: ["Русский (по системе)"]
@@ -226,8 +241,9 @@ Window {
                         SettingCard {
                             label: "Провайдер"
                             hint: "OpenAI-совместимый сервер. Список адресов — на вкладке «Провайдеры»."
-                            ComboBox {
+                            ThemedCombo {
                                 id: providerCombo
+                                theme: th
                                 Layout.preferredWidth: 200
                                 model: ["ollama", "fastflowlm", "lmstudio"]
                                 currentIndex: Math.max(0, model.indexOf(Config.value("translate.provider", "ollama")))
@@ -313,7 +329,8 @@ Window {
                         SettingCard {
                             label: "Движок"
                             hint: "tesseract — быстро и локально; LLM — раскладка блоков и перевод."
-                            ComboBox {
+                            ThemedCombo {
+                                theme: th
                                 Layout.preferredWidth: 200
                                 model: ["tesseract", "tesseract + LLM"]
                                 currentIndex: Config.value("ocr.engine", "tesseract") === "tesseract" ? 0 : 1
@@ -351,7 +368,8 @@ Window {
                         SettingCard {
                             label: "Движок"
                             hint: "whisper.cpp — локально, без облака."
-                            ComboBox {
+                            ThemedCombo {
+                                theme: th
                                 Layout.preferredWidth: 200
                                 model: ["whisper.cpp"]
                                 currentIndex: 0

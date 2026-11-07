@@ -2,6 +2,8 @@
 #include "configstore.h"
 
 #include <QDateTime>
+#include <QGuiApplication>
+#include <QPalette>
 #include <QDir>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -32,6 +34,7 @@ ConfigStore::ConfigStore(QObject *parent)
     , m_dbPath(makeDbPath())
     , m_connection(QStringLiteral("flexitranslate_config"))
 {
+    m_systemDark = QGuiApplication::palette().color(QPalette::Window).lightness() < 128;
     m_ok = openDatabase();
 }
 
@@ -77,7 +80,7 @@ QVariantMap ConfigStore::defaults()
 {
     return {
         // интерфейс
-        {QStringLiteral("ui.theme"), QStringLiteral("dark")},
+        {QStringLiteral("ui.theme"), QStringLiteral("system")},
         {QStringLiteral("ui.lastView"), 0},
         {QStringLiteral("ui.windowWidth"), 1280},
         {QStringLiteral("ui.windowHeight"), 820},

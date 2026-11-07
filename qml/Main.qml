@@ -74,7 +74,7 @@ ApplicationWindow {
         win.width = Config.value("ui.windowWidth", 1100)
         win.height = Config.value("ui.windowHeight", 720)
         win.sizeRestored = true
-        win.light = Config.value("ui.theme", "dark") === "light"
+        win.applyTheme()
 
         const args = Qt.application.arguments
         if (args.indexOf("--settings") >= 0)
@@ -227,11 +227,19 @@ ApplicationWindow {
             if (key.indexOf("toolbar.") === 0)
                 win.toolbarRevision++
             else if (key === "ui.theme")
-                win.light = Config.value("ui.theme", "dark") === "light"
+                win.applyTheme()
         }
     }
 
     function openSettings() { settingsWin.show() }
+
+    // Тема: "system" — по палитре системы, иначе явно тёмная/светлая.
+    function applyTheme() {
+        const mode = Config.value("ui.theme", "system")
+        win.light = mode === "light" ? true
+                                    : (mode === "dark" ? false : !Config.systemDark)
+    }
+
     function toggleTheme() {
         win.light = !win.light
         Config.setValue("ui.theme", win.light ? "light" : "dark")

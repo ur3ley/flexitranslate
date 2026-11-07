@@ -23,6 +23,7 @@ qt_add_resources(flexitranslate "qml"
     FILES
         qml/Main.qml
         qml/SettingsWindow.qml
+        qml/ThemedCombo.qml
 )
 
 # Иконки приложения (источник — assets/icons/flexitranslate.svg)
