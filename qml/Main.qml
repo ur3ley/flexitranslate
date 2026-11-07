@@ -79,16 +79,17 @@ ApplicationWindow {
     onHeightChanged: if (sizeRestored) sizeSaveTimer.restart()
 
     Component.onCompleted: {
+        const args = Qt.application.arguments
+
         win.width = Config.value("ui.windowWidth", 1100)
         win.height = Config.value("ui.windowHeight", 720)
         win.sizeRestored = true
+        win.applyTheme()
 
         const startMinimized = Config.value("ui.startMinimized", false)
         const forceShow = args.indexOf("--show") >= 0 || args.indexOf("--grab") >= 0
         win.visible = !startMinimized || forceShow
-        win.applyTheme()
 
-        const args = Qt.application.arguments
         if (args.indexOf("--hide-main") >= 0)
             win.hide()
 

@@ -47,6 +47,10 @@ QAction *setupTray(QApplication &app, QWindow *window, QObject *qmlRoot, const Q
     auto *settings = menu->addAction(tr_("Настройки…"));
     auto *quit = menu->addAction(tr_("Выход"));
 
+    // --tray-toggle: программно нажать «Показать/Скрыть окно» (проверка без мыши)
+    if (qApp->arguments().contains(QStringLiteral("--tray-toggle")))
+        QTimer::singleShot(1200, toggle, &QAction::trigger);
+
     auto syncToggleText = [window, toggle]() {
         const bool visible = window->isVisible();
         toggle->setText(visible ? QCoreApplication::translate("Tray", "Скрыть окно")
