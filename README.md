@@ -109,6 +109,17 @@ sqlite3 ~/.local/share/flexitranslate/flexitranslate.db \
 
 Одна картинка — превью в поле ввода; две и больше — сетка миниатюр.
 
+## Локализация
+
+Исходный язык строк — русский (`qsTr()`), английский перевод — `i18n/flexitranslate_en.ts`.
+Выбор языка в настройках: «Системный / Русский / English» (`ui.language`), переключение
+без перезапуска. Обновить список строк и собрать `.qm`:
+
+```bash
+cmake --build build --target update_translations   # lupdate -> i18n/*.ts
+cmake --build build                                 # lrelease -> .qm вшиваются в бинарь
+```
+
 ## Иконка
 
 Векторный источник — `assets/icons/flexitranslate.svg` (тёмная плитка, серая страница

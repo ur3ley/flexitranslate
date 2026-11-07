@@ -81,6 +81,7 @@ QVariantMap ConfigStore::defaults()
     return {
         // интерфейс
         {QStringLiteral("ui.theme"), QStringLiteral("system")},
+        {QStringLiteral("ui.language"), QStringLiteral("system")},
         {QStringLiteral("ui.lastView"), 0},
         {QStringLiteral("ui.windowWidth"), 1280},
         {QStringLiteral("ui.windowHeight"), 820},

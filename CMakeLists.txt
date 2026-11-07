@@ -4,7 +4,7 @@ project(FlexiTranslate VERSION 0.1.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 6.6 REQUIRED COMPONENTS Core Gui Widgets Sql Quick QuickControls2 Svg)
+find_package(Qt6 6.6 REQUIRED COMPONENTS Core Gui Widgets Sql Quick QuickControls2 Svg LinguistTools)
 
 qt_standard_project_setup(REQUIRES 6.6)
 
@@ -51,6 +51,22 @@ target_link_libraries(flexitranslate PRIVATE
     Qt6::Quick
     Qt6::QuickControls2
     Qt6::Svg
+)
+
+# QML-файлы нужны lupdate для сканирования строк
+target_sources(flexitranslate PRIVATE
+    qml/Main.qml
+    qml/SettingsWindow.qml
+    qml/ThemedCombo.qml
+)
+
+# Локализация: .ts обновляются lupdate при сборке, .qm вшиваются в бинарь.
+qt_add_translations(TARGETS flexitranslate
+    TS_FILES
+        i18n/flexitranslate_en.ts
+        i18n/flexitranslate_ru.ts
+    RESOURCE_PREFIX "/i18n"
+    LUPDATE_OPTIONS -no-obsolete
 )
 
 install(TARGETS flexitranslate RUNTIME DESTINATION bin)

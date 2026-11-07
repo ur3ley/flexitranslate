@@ -59,6 +59,13 @@ ApplicationWindow {
     readonly property int minChipWidth: Math.max(44, threeChars.advanceWidth + 24)
 
     // ---------- сохранение геометрии ----------
+    // --lang-demo: переключить язык через 1.2 с (проверка retranslate без мыши)
+    Timer {
+        interval: 1200
+        running: Qt.application.arguments.indexOf("--lang-demo") >= 0
+        onTriggered: Config.setValue("ui.language", "en")
+    }
+
     Timer {
         id: sizeSaveTimer
         interval: 600
@@ -153,10 +160,9 @@ ApplicationWindow {
                 name: f.name,
                 ext: f.ext,
                 text: text,
+                chars: text.length,
                 done: isText,
-                status: isText ? "готово · " + text.length + " символов"
-                               : (isImage ? "OCR ещё не подключён"
-                                          : "расшифровка ещё не подключена")
+                state: isText ? "done" : (isImage ? "ocr" : "stt")
             })
         }
         win.resultFiles = res
@@ -190,17 +196,12 @@ ApplicationWindow {
     }
 
     function pluralFiles(n) {
-        const m10 = n % 10
-        const m100 = n % 100
-        if (m10 === 1 && m100 !== 11)
-            return n + " файл"
-        if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14))
-            return n + " файла"
-        return n + " файлов"
+        return qsTr("%n файл", "", n)
     }
 
     function formatSize(kb) {
-        return kb >= 1024 ? (kb / 1024).toFixed(1) + " МБ" : Math.max(1, Math.round(kb)) + " КБ"
+        return kb >= 1024 ? qsTr("%1 МБ").arg((kb / 1024).toFixed(1))
+                         : qsTr("%1 КБ").arg(Math.max(1, Math.round(kb)))
     }
 
     function saveText(text, suggestedName) {
@@ -252,24 +253,24 @@ ApplicationWindow {
     // ---------- диалоги ----------
     FileDialog {
         id: openDialog
-        title: "Файлы для обработки"
+        title: qsTr("Файлы для обработки")
         fileMode: FileDialog.OpenFiles
         nameFilters: [
-            "Все поддерживаемые (*.wav *.mp3 *.flac *.ogg *.m4a *.opus *.aac *.txt *.md *.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff *.avif)",
-            "Аудио (*.wav *.mp3 *.flac *.ogg *.m4a *.opus *.aac)",
-            "Текст (*.txt *.md)",
-            "Картинки (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff *.avif)",
-            "Все файлы (*)"
+            qsTr("Все поддерживаемые (*.wav *.mp3 *.flac *.ogg *.m4a *.opus *.aac *.txt *.md *.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff *.avif)"),
+            qsTr("Аудио (*.wav *.mp3 *.flac *.ogg *.m4a *.opus *.aac)"),
+            qsTr("Текст (*.txt *.md)"),
+            qsTr("Картинки (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff *.avif)"),
+            qsTr("Все файлы (*)")
         ]
         onAccepted: win.addFiles(selectedFiles)
     }
 
     FileDialog {
         id: saveDialog
-        title: "Сохранить результат"
+        title: qsTr("Сохранить результат")
         fileMode: FileDialog.SaveFile
         defaultSuffix: "txt"
-        nameFilters: ["Текст (*.txt)", "Markdown (*.md)"]
+        nameFilters: [qsTr("Текст (*.txt)"), qsTr("Markdown (*.md)")]
         property string pendingText: ""
 
         onAccepted: {
@@ -358,7 +359,7 @@ ApplicationWindow {
 
             PaneAction {
                 iconName: "edit-delete"
-                tip: "Убрать файл"
+                tip: qsTr("Убрать файл")
                 visible: fileRow.removable
                 hoverColor: th.panel2
                 iconColor: th.faint
@@ -417,7 +418,7 @@ ApplicationWindow {
                     onClicked: win.openSettings()
                     ToolTip.visible: hovered
                     ToolTip.delay: 400
-                    ToolTip.text: "Настройки (Ctrl+,)"
+                    ToolTip.text: qsTr("Настройки (Ctrl+,)")
                 }
             }
 
@@ -492,8 +493,8 @@ ApplicationWindow {
                                 ToolTip.visible: chipHover.hovered
                                 ToolTip.delay: 500
                                 ToolTip.text: win.activePreset === index
-                                              ? "Пресет выбран (промпт пока не назначен)"
-                                              : "Выбрать пресет обработки"
+                                              ? qsTr("Пресет выбран (промпт пока не назначен)")
+                                              : qsTr("Выбрать пресет обработки")
                             }
                         }
                     }
@@ -512,7 +513,7 @@ ApplicationWindow {
                     Text {
                         id: processLabel
                         anchors.centerIn: parent
-                        text: "Обработать"
+                        text: qsTr("Обработать")
                         color: win.canProcess ? "#ffffff" : th.faint
                         font.pixelSize: 13
                         font.bold: true
@@ -529,8 +530,8 @@ ApplicationWindow {
 
                     ToolTip.visible: processHover.hovered
                     ToolTip.delay: 500
-                    ToolTip.text: win.canProcess ? "Обработать (Ctrl+Enter)"
-                                                 : "Нечего обрабатывать"
+                    ToolTip.text: win.canProcess ? qsTr("Обработать (Ctrl+Enter)")
+                                                 : qsTr("Нечего обрабатывать")
                 }
             }
         }
@@ -571,14 +572,14 @@ ApplicationWindow {
 
                             PaneAction {
                                 iconName: "audio-input-microphone"
-                                tip: "Диктовать текст"
+                                tip: qsTr("Диктовать текст")
                                 hoverColor: th.panel2
                                 iconColor: th.dim
                             }
 
                             PaneAction {
                                 iconName: "document-open"
-                                tip: "Открыть файлы: аудио или текст (.txt, .md)"
+                                tip: qsTr("Открыть файлы: аудио или текст (.txt, .md)")
                                 hoverColor: th.panel2
                                 iconColor: th.dim
                                 onClicked: openDialog.open()
@@ -588,7 +589,7 @@ ApplicationWindow {
 
                             PaneAction {
                                 iconName: "edit-paste"
-                                tip: "Вставить из буфера (Ctrl+V)"
+                                tip: qsTr("Вставить из буфера (Ctrl+V)")
                                 hoverColor: th.panel2
                                 iconColor: th.dim
                                 enabledAction: !win.fileMode
@@ -596,7 +597,7 @@ ApplicationWindow {
 
                             PaneAction {
                                 iconName: "edit-clear"
-                                tip: win.fileMode ? "Убрать все файлы" : "Очистить поле"
+                                tip: win.fileMode ? qsTr("Убрать все файлы") : qsTr("Очистить поле")
                                 hoverColor: th.panel2
                                 iconColor: th.dim
                                 onClicked: win.fileMode ? win.clearFiles() : srcText.text = ""
@@ -620,7 +621,7 @@ ApplicationWindow {
                         Image {
                             anchors.fill: parent
                             anchors.margins: 12
-                            source: win.fileMode && win.sourceFiles.length === 1
+                            source: win.fileMode && win.allImages && win.sourceFiles.length === 1
                                     ? win.sourceFiles[0].url : ""
                             sourceSize.width: 1600
                             fillMode: Image.PreserveAspectFit
@@ -662,7 +663,7 @@ ApplicationWindow {
                                     anchors.fill: parent
                                     anchors.margins: 6
                                     anchors.bottomMargin: 34
-                                    source: modelData.url
+                                    source: win.isImageFile(modelData.ext) ? modelData.url : ""
                                     sourceSize.width: 320
                                     fillMode: Image.PreserveAspectFit
                                     asynchronous: true
@@ -743,7 +744,7 @@ ApplicationWindow {
                         visible: !win.fileMode
                         TextArea {
                             id: srcText
-                            placeholderText: "Введите текст или вставьте из буфера…"
+                            placeholderText: qsTr("Введите текст или вставьте из буфера…")
                             color: th.text
                             placeholderTextColor: th.faint
                             font.pixelSize: 17
@@ -785,7 +786,7 @@ ApplicationWindow {
                             PaneAction {
                                 visible: win.viewIndex >= 0
                                 iconName: "go-previous"
-                                tip: "Назад к списку файлов"
+                                tip: qsTr("Назад к списку файлов")
                                 hoverColor: th.panel2
                                 iconColor: th.dim
                                 onClicked: win.closeView()
@@ -794,7 +795,7 @@ ApplicationWindow {
                             PaneAction {
                                 visible: win.viewIndex < 0
                                 iconName: "edit-copy"
-                                tip: "Копировать перевод"
+                                tip: qsTr("Копировать перевод")
                                 hoverColor: th.panel2
                                 iconColor: th.dim
                                 enabledAction: !win.fileMode && dstText.text.length > 0
@@ -817,9 +818,9 @@ ApplicationWindow {
 
                             PaneAction {
                                 iconName: "document-save"
-                                tip: win.viewIndex >= 0 ? "Сохранить результат этого файла"
-                                                        : (win.fileMode ? "Сохранить все результаты"
-                                                                        : "Сохранить перевод в файл")
+                                tip: win.viewIndex >= 0 ? qsTr("Сохранить результат этого файла")
+                                                        : (win.fileMode ? qsTr("Сохранить все результаты")
+                                                                        : qsTr("Сохранить перевод в файл"))
                                 hoverColor: th.panel2
                                 iconColor: th.dim
                                 enabledAction: win.viewIndex >= 0
@@ -845,7 +846,7 @@ ApplicationWindow {
 
                             PaneAction {
                                 iconName: "media-playback-start"
-                                tip: "Прослушать перевод"
+                                tip: qsTr("Прослушать перевод")
                                 hoverColor: th.panel2
                                 iconColor: th.dim
                                 enabledAction: win.viewIndex < 0 && !win.fileMode && dstText.text.length > 0
@@ -915,7 +916,11 @@ ApplicationWindow {
                                         elide: Text.ElideMiddle
                                     }
                                     Text {
-                                        text: modelData.status
+                                        text: modelData.state === "done"
+                                              ? qsTr("готово · %1 символов").arg(modelData.chars)
+                                              : (modelData.state === "ocr"
+                                                 ? qsTr("OCR ещё не подключён")
+                                                 : qsTr("расшифровка ещё не подключена"))
                                         color: modelData.done ? th.ok : th.faint
                                         font.pixelSize: 10
                                     }
@@ -923,7 +928,7 @@ ApplicationWindow {
 
                                 PaneAction {
                                     iconName: "document-preview"
-                                    tip: "Просмотр результата"
+                                    tip: qsTr("Просмотр результата")
                                     hoverColor: th.panel2
                                     iconColor: th.dim
                                     enabledAction: modelData.done
@@ -932,7 +937,7 @@ ApplicationWindow {
 
                                 PaneAction {
                                     iconName: "document-save"
-                                    tip: "Сохранить результат этого файла"
+                                    tip: qsTr("Сохранить результат этого файла")
                                     hoverColor: th.panel2
                                     iconColor: th.dim
                                     enabledAction: modelData.done
@@ -978,7 +983,7 @@ ApplicationWindow {
                         TextArea {
                             id: dstText
                             readOnly: true
-                            placeholderText: "Перевод появится здесь"
+                            placeholderText: qsTr("Перевод появится здесь")
                             placeholderTextColor: th.faint
                             color: th.text
                             font.pixelSize: 17

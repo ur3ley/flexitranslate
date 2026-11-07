@@ -88,7 +88,7 @@ Window {
                 spacing: 4
 
                 Text {
-                    text: "НАСТРОЙКИ"
+                    text: qsTr("НАСТРОЙКИ")
                     color: th.faint
                     font.pixelSize: 10
                     font.letterSpacing: 1
@@ -96,7 +96,7 @@ Window {
                 }
 
                 Repeater {
-                    model: ["Общие", "Перевод", "Провайдеры", "Распознавание", "Диктовка", "Горячие клавиши"]
+                    model: [qsTr("Общие"), qsTr("Перевод"), qsTr("Провайдеры"), qsTr("Распознавание"), qsTr("Диктовка"), qsTr("Горячие клавиши")]
                     delegate: Rectangle {
                         required property int index
                         required property string modelData
@@ -160,7 +160,7 @@ Window {
                     anchors.left: parent.left
                     anchors.leftMargin: 20
                     anchors.verticalCenter: parent.verticalCenter
-                    text: ["Общие", "Перевод", "Провайдеры", "Распознавание", "Диктовка", "Горячие клавиши"][sw.section]
+                    text: [qsTr("Общие"), qsTr("Перевод"), qsTr("Провайдеры"), qsTr("Распознавание"), qsTr("Диктовка"), qsTr("Горячие клавиши")][sw.section]
                     color: th.text
                     font.pixelSize: 15
                     font.bold: true
@@ -184,13 +184,13 @@ Window {
                         visible: sw.section === 0
 
                         SettingCard {
-                            label: "Тема"
-                            hint: "Тёмная по умолчанию; Ctrl+T переключает в главном окне."
+                            label: qsTr("Тема")
+                            hint: qsTr("Тёмная по умолчанию; Ctrl+T переключает в главном окне.")
                             ThemedCombo {
                                 id: themeCombo
                                 theme: th
                                 Layout.preferredWidth: 180
-                                model: ["Системная", "Тёмная", "Светлая"]
+                                model: [qsTr("Системная"), qsTr("Тёмная"), qsTr("Светлая")]
                                 currentIndex: sw.modeIndex(sw.themeMode())
                                 onActivated: Config.setValue("ui.theme",
                                                              currentIndex === 0 ? "system"
@@ -199,8 +199,8 @@ Window {
                         }
 
                         SettingCard {
-                            label: "Кнопок на панели"
-                            hint: "Сколько кнопок показывать в главном окне (1–12). Ширина кнопки — по тексту, но не уже трёх букв."
+                            label: qsTr("Кнопок на панели")
+                            hint: qsTr("Сколько кнопок показывать в главном окне (1–12). Ширина кнопки — по тексту, но не уже трёх букв.")
                             SpinBox {
                                 from: 1
                                 to: 12
@@ -210,23 +210,28 @@ Window {
                             }
                         }
 
-                        SettingCard {
-                            label: "Язык интерфейса"
-                            hint: "Русский и английский появятся вместе с переводами строк."
+                                                SettingCard {
+                            label: qsTr("Язык интерфейса")
+                            hint: qsTr("Системный берёт язык из локали; переключение без перезапуска.")
                             ThemedCombo {
                                 theme: th
-                                Layout.preferredWidth: 180
-                                enabled: false
-                                model: ["Русский (по системе)"]
-                                currentIndex: 0
+                                Layout.preferredWidth: 200
+                                model: [qsTr("Системный"), qsTr("Русский"), "English"]
+                                currentIndex: {
+                                    const l = Config.value("ui.language", "system")
+                                    return l === "ru" ? 1 : (l === "en" ? 2 : 0)
+                                }
+                                onActivated: Config.setValue("ui.language",
+                                                             currentIndex === 0 ? "system"
+                                                                                : (currentIndex === 1 ? "ru" : "en"))
                             }
                         }
 
                         SettingCard {
-                            label: "Файлы настроек"
+                            label: qsTr("Файлы настроек")
                             hint: Config.databasePath()
                             Button {
-                                text: "Открыть папку"
+                                text: qsTr("Открыть папку")
                                 onClicked: Qt.openUrlExternally("file://" + Config.directory())
                             }
                         }
@@ -239,8 +244,8 @@ Window {
                         visible: sw.section === 1
 
                         SettingCard {
-                            label: "Провайдер"
-                            hint: "OpenAI-совместимый сервер. Список адресов — на вкладке «Провайдеры»."
+                            label: qsTr("Провайдер")
+                            hint: qsTr("OpenAI-совместимый сервер. Список адресов — на вкладке «Провайдеры».")
                             ThemedCombo {
                                 id: providerCombo
                                 theme: th
@@ -252,8 +257,8 @@ Window {
                         }
 
                         SettingCard {
-                            label: "Модель"
-                            hint: "Имя модели на сервере, например gemma3:4b"
+                            label: qsTr("Модель")
+                            hint: qsTr("Имя модели на сервере, например gemma3:4b")
                             TextField {
                                 Layout.preferredWidth: 240
                                 text: Config.value("translate.model", "")
@@ -262,8 +267,8 @@ Window {
                         }
 
                         SettingCard {
-                            label: "Языки"
-                            hint: "auto — определять по тексту"
+                            label: qsTr("Языки")
+                            hint: qsTr("auto — определять по тексту")
                             RowLayout {
                                 spacing: 8
                                 TextField {
@@ -281,8 +286,8 @@ Window {
                         }
 
                         SettingCard {
-                            label: "Автоперевод"
-                            hint: "Переводить по паузе ввода, без Ctrl+Enter."
+                            label: qsTr("Автоперевод")
+                            hint: qsTr("Переводить по паузе ввода, без Ctrl+Enter.")
                             Switch {
                                 checked: Config.value("translate.autoTranslate", true)
                                 onToggled: Config.setValue("translate.autoTranslate", checked)
@@ -301,7 +306,7 @@ Window {
                             delegate: SettingCard {
                                 required property string modelData
                                 label: modelData
-                                hint: "Адрес и таймаут (сек)"
+                                hint: qsTr("Адрес и таймаут (сек)")
                                 RowLayout {
                                     spacing: 8
                                     TextField {
@@ -327,8 +332,8 @@ Window {
                         visible: sw.section === 3
 
                         SettingCard {
-                            label: "Движок"
-                            hint: "tesseract — быстро и локально; LLM — раскладка блоков и перевод."
+                            label: qsTr("Движок")
+                            hint: qsTr("tesseract — быстро и локально; LLM — раскладка блоков и перевод.")
                             ThemedCombo {
                                 theme: th
                                 Layout.preferredWidth: 200
@@ -340,8 +345,8 @@ Window {
                         }
 
                         SettingCard {
-                            label: "Язык документа"
-                            hint: "auto или код языка, например eng, rus"
+                            label: qsTr("Язык документа")
+                            hint: qsTr("auto или код языка, например eng, rus")
                             TextField {
                                 Layout.preferredWidth: 160
                                 text: Config.value("ocr.lang", "auto")
@@ -350,8 +355,8 @@ Window {
                         }
 
                         SettingCard {
-                            label: "Сразу переводить"
-                            hint: "Показывать перевод рядом с распознанным текстом."
+                            label: qsTr("Сразу переводить")
+                            hint: qsTr("Показывать перевод рядом с распознанным текстом.")
                             Switch {
                                 checked: Config.value("ocr.translate", true)
                                 onToggled: Config.setValue("ocr.translate", checked)
@@ -366,8 +371,8 @@ Window {
                         visible: sw.section === 4
 
                         SettingCard {
-                            label: "Движок"
-                            hint: "whisper.cpp — локально, без облака."
+                            label: qsTr("Движок")
+                            hint: qsTr("whisper.cpp — локально, без облака.")
                             ThemedCombo {
                                 theme: th
                                 Layout.preferredWidth: 200
@@ -377,8 +382,8 @@ Window {
                         }
 
                         SettingCard {
-                            label: "Модель"
-                            hint: "Файл модели whisper, например whisper-large-v3"
+                            label: qsTr("Модель")
+                            hint: qsTr("Файл модели whisper, например whisper-large-v3")
                             TextField {
                                 Layout.preferredWidth: 260
                                 text: Config.value("dictation.model", "whisper-large-v3")
@@ -388,7 +393,7 @@ Window {
 
                         SettingCard {
                             label: "Язык"
-                            hint: "ru, en или auto"
+                            hint: qsTr("ru, en или auto")
                             TextField {
                                 Layout.preferredWidth: 120
                                 text: Config.value("dictation.lang", "ru")
@@ -397,8 +402,8 @@ Window {
                         }
 
                         SettingCard {
-                            label: "Авто-пунктуация"
-                            hint: "Расставлять знаки по паузам и интонации."
+                            label: qsTr("Авто-пунктуация")
+                            hint: qsTr("Расставлять знаки по паузам и интонации.")
                             Switch {
                                 checked: Config.value("dictation.punctuation", true)
                                 onToggled: Config.setValue("dictation.punctuation", checked)
@@ -406,8 +411,8 @@ Window {
                         }
 
                         SettingCard {
-                            label: "Вставлять по остановке"
-                            hint: "Сразу печатать текст в активное окно — на этапе 5."
+                            label: qsTr("Вставлять по остановке")
+                            hint: qsTr("Сразу печатать текст в активное окно — на этапе 5.")
                             Switch {
                                 enabled: false
                                 checked: Config.value("dictation.insertOnStop", false)
@@ -424,15 +429,15 @@ Window {
 
                         Repeater {
                             model: [
-                                { key: "show", label: "Показать окно" },
-                                { key: "ocr", label: "Снимок области" },
-                                { key: "dictation", label: "Старт диктовки" },
-                                { key: "compact", label: "Компактный режим" }
+                                { key: "show", label: qsTr("Показать окно") },
+                                { key: "ocr", label: qsTr("Снимок области") },
+                                { key: "dictation", label: qsTr("Старт диктовки") },
+                                { key: "compact", label: qsTr("Компактный режим") }
                             ]
                             delegate: SettingCard {
                                 required property var modelData
                                 label: modelData.label
-                                hint: "Глобальная комбинация (пока хранится, но не перехватывается)"
+                                hint: qsTr("Глобальная комбинация (пока хранится, но не перехватывается)")
                                 TextField {
                                     Layout.preferredWidth: 200
                                     text: Config.value("hotkeys." + modelData.key, "")
@@ -464,7 +469,7 @@ Window {
                     Item { Layout.fillWidth: true }
 
                     Button {
-                        text: "Закрыть"
+                        text: qsTr("Закрыть")
                         onClicked: sw.visible = false
                     }
                 }

@@ -3,6 +3,8 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QLocale>
+#include <QTranslator>
 #include <QDir>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -37,15 +39,18 @@ QAction *setupTray(QApplication &app, QWindow *window, QObject *qmlRoot, const Q
     tray->setToolTip(QStringLiteral("FlexiTranslate"));
 
     auto *menu = new QMenu();
-    auto *toggle = menu->addAction(QStringLiteral("Скрыть окно"));
+    const auto tr_ = [](const char *text) {
+        return QCoreApplication::translate("Tray", text);
+    };
+    auto *toggle = menu->addAction(tr_("Скрыть окно"));
     menu->addSeparator();
-    auto *settings = menu->addAction(QStringLiteral("Настройки…"));
-    auto *quit = menu->addAction(QStringLiteral("Выход"));
+    auto *settings = menu->addAction(tr_("Настройки…"));
+    auto *quit = menu->addAction(tr_("Выход"));
 
     auto syncToggleText = [window, toggle]() {
         const bool visible = window->isVisible();
-        toggle->setText(visible ? QStringLiteral("Скрыть окно")
-                                : QStringLiteral("Показать окно"));
+        toggle->setText(visible ? QCoreApplication::translate("Tray", "Скрыть окно")
+                                : QCoreApplication::translate("Tray", "Показать окно"));
     };
     syncToggleText();
 
@@ -63,7 +68,8 @@ QAction *setupTray(QApplication &app, QWindow *window, QObject *qmlRoot, const Q
     QObject::connect(settings, &QAction::triggered, &app, [qmlRoot]() {
         // только окно настроек: главное окно не поднимаем
         if (!QMetaObject::invokeMethod(qmlRoot, "openSettings"))
-            qWarning("Трей: не удалось вызвать openSettings() в QML");
+            qWarning("%s", qPrintable(QCoreApplication::translate(
+                                "Tray", "Трей: не удалось вызвать openSettings() в QML")));
     });
 
     QObject::connect(quit, &QAction::triggered, &app, &QCoreApplication::quit);
@@ -156,6 +162,37 @@ int main(int argc, char *argv[])
     // Иконки: тему не подменяем (в KDE она системная), кнопки QML перекрашиваются
     // через icon.color. Принудительный "breeze-dark" ломал значки в диалоге файлов.
 
+    // Локализация: русский — исходный язык, для остальных грузим .qm из ресурсов.
+    QTranslator *appTranslator = nullptr;
+    auto applyLanguage = [&app, &appTranslator](const QString &language,
+                                                QQmlApplicationEngine *engine) {
+        QString effective = language;
+        if (effective.isEmpty() || effective == QLatin1String("system")) {
+            const QString system = QLocale::system().name(); // ru_RU, en_US, ...
+            effective = system.startsWith(QLatin1String("ru")) ? QStringLiteral("ru")
+                                                               : QStringLiteral("en");
+        }
+        if (appTranslator) {
+            QCoreApplication::removeTranslator(appTranslator);
+            delete appTranslator;
+            appTranslator = nullptr;
+        }
+        if (effective != QLatin1String("ru")) {
+            auto *translator = new QTranslator(&app);
+            if (translator->load(QStringLiteral(":/i18n/flexitranslate_%1.qm").arg(effective))) {
+                QCoreApplication::installTranslator(translator);
+                appTranslator = translator;
+            } else {
+                delete translator;
+            }
+        }
+        if (engine)
+            engine->retranslate();
+    };
+
+    applyLanguage(config.value(QStringLiteral("ui.language"), QStringLiteral("system")).toString(),
+                  nullptr);
+
     qmlRegisterSingletonInstance("FlexiTranslate", 1, 0, "Config", &config);
 
     FileService files;
@@ -167,6 +204,13 @@ int main(int argc, char *argv[])
         [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
 
     engine.load(QUrl(QStringLiteral("qrc:/qml/Main.qml")));
+
+    QObject::connect(&config, &ConfigStore::changed, &app,
+                     [&config, applyLanguage, &engine](const QString &key) {
+                         if (key == QLatin1String("ui.language"))
+                             applyLanguage(config.value(QStringLiteral("ui.language")).toString(),
+                                           &engine);
+                     });
     if (engine.rootObjects().isEmpty())
         return 1;
 
@@ -184,8 +228,12 @@ int main(int argc, char *argv[])
     const int grabIndex = args.indexOf(QStringLiteral("--grab"));
     if (grabIndex >= 0 && grabIndex + 1 < args.size()) {
         const QString path = args.at(grabIndex + 1);
+        int grabDelay = 600;
+        const int delayIndex = args.indexOf(QStringLiteral("--grab-delay"));
+        if (delayIndex >= 0 && delayIndex + 1 < args.size())
+            grabDelay = args.at(delayIndex + 1).toInt();
         if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst())) {
-            QTimer::singleShot(600, &app, [window, path]() {
+            QTimer::singleShot(grabDelay, &app, [window, path]() {
                 window->grabWindow().save(path);
                 std::printf("GRAB %s\n", qPrintable(path));
                 std::fflush(stdout);
