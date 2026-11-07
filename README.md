@@ -70,6 +70,35 @@ cmake --install build --prefix "$HOME/.local"
 Dev-флаги: `--view 0|1|2` (открыть экран), `--light` (светлая тема),
 `--selftest` (напечатать время до первого кадра и RSS, затем выйти).
 
+## Настройки
+
+Одна SQLite-база, **одна строка на параметр** — изменение перезаписывает только эту строку:
+
+```
+~/.local/share/flexitranslate/flexitranslate.db
+  settings(key TEXT PRIMARY KEY, value TEXT(JSON), updated INTEGER)
+```
+
+Ключи точечные: `ui.theme`, `translate.model`, `providers.ollama.url`, `ocr.lang`,
+`dictation.punctuation`, `hotkeys.show`. Значение хранится как JSON `{"v": ...}`,
+поэтому тип (строка/число/флаг) сохраняется.
+
+Править можно тремя способами:
+
+```bash
+# 1) из приложения (окно настроек, Ctrl+,)
+# 2) точечно из командной строки — тип определяется по литералу
+flexitranslate --set translate.model=gemma3:12b translate.autoTranslate=false
+
+# 3) напрямую в базе
+sqlite3 ~/.local/share/flexitranslate/flexitranslate.db \
+  "update settings set value='{\"v\":\"gemma3:12b\"}' where key='translate.model';"
+```
+
+При первом запуске база создаётся и заполняется дефолтами. Сброс группы:
+`Config.reset("translate.")` из QML (кнопки в настройках появятся позже).
+
+
 ## Иконка
 
 Векторный источник — `assets/icons/flexitranslate.svg` (тёмная плитка, серая страница

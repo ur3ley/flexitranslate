@@ -4,12 +4,14 @@ project(FlexiTranslate VERSION 0.1.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 6.6 REQUIRED COMPONENTS Core Gui Quick QuickControls2 Svg)
+find_package(Qt6 6.6 REQUIRED COMPONENTS Core Gui Widgets Sql Quick QuickControls2 Svg)
 
 qt_standard_project_setup(REQUIRES 6.6)
 
 qt_add_executable(flexitranslate
     src/main.cpp
+    src/configstore.cpp
+    src/configstore.h
 )
 
 # QML вшивается в бинарь: единый исполняемый файл без внешних .qml
@@ -18,6 +20,7 @@ qt_add_resources(flexitranslate "qml"
     BASE "${CMAKE_CURRENT_SOURCE_DIR}/qml"
     FILES
         qml/Main.qml
+        qml/SettingsWindow.qml
 )
 
 # Иконки приложения (источник — assets/icons/flexitranslate.svg)
@@ -40,6 +43,8 @@ qt_add_resources(flexitranslate "icons"
 target_link_libraries(flexitranslate PRIVATE
     Qt6::Core
     Qt6::Gui
+    Qt6::Sql
+    Qt6::Widgets
     Qt6::Quick
     Qt6::QuickControls2
     Qt6::Svg

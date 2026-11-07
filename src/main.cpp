@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // FlexiTranslate — офлайн-переводчик: перевод, OCR, диктовка, озвучка.
 
+#include <QAction>
+#include <QApplication>
+#include <QQmlContext>
+#include <QQmlEngine>
 #include <QElapsedTimer>
 #include <QFile>
-#include <QGuiApplication>
 #include <QIcon>
+#include <QMenu>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QSystemTrayIcon>
 #include <QTimer>
+
+#include "configstore.h"
 
 #include <cstdio>
 
@@ -21,16 +28,72 @@ bool isSelfTest(const QGuiApplication &app)
     return app.arguments().contains(QStringLiteral("--selftest"));
 }
 
+// Трей: тот же значок, что и в окне; меню — показать/скрыть, настройки, выход.
+void setupTray(QApplication &app, QWindow *window, const QIcon &icon)
+{
+    auto *tray = new QSystemTrayIcon(icon, &app);
+    tray->setToolTip(QStringLiteral("FlexiTranslate"));
+
+    auto *menu = new QMenu();
+    auto *toggle = menu->addAction(QStringLiteral("Скрыть окно"));
+    menu->addSeparator();
+    auto *settings = menu->addAction(QStringLiteral("Настройки…"));
+    auto *quit = menu->addAction(QStringLiteral("Выход"));
+
+    auto syncToggleText = [window, toggle]() {
+        const bool visible = window->isVisible();
+        toggle->setText(visible ? QStringLiteral("Скрыть окно")
+                                : QStringLiteral("Показать окно"));
+    };
+    syncToggleText();
+
+    QObject::connect(toggle, &QAction::triggered, &app, [window, syncToggleText]() {
+        if (window->isVisible()) {
+            window->hide();
+        } else {
+            window->show();
+            window->requestActivate();
+        }
+        syncToggleText();
+    });
+
+    // Экран настроек появится на следующем шаге — пока просто поднимаем окно.
+    QObject::connect(settings, &QAction::triggered, &app, [window]() {
+        window->show();
+        window->requestActivate();
+    });
+
+    QObject::connect(quit, &QAction::triggered, &app, &QCoreApplication::quit);
+    QObject::connect(tray, &QSystemTrayIcon::activated, &app,
+                     [window, syncToggleText](QSystemTrayIcon::ActivationReason reason) {
+                         if (reason != QSystemTrayIcon::Trigger
+                             && reason != QSystemTrayIcon::MiddleClick)
+                             return;
+                         if (window->isVisible()) {
+                             window->hide();
+                         } else {
+                             window->show();
+                             window->requestActivate();
+                         }
+                         syncToggleText();
+                     });
+
+    tray->setContextMenu(menu);
+    tray->show();
+}
+
 } // namespace
 
 int main(int argc, char *argv[])
 {
-    QGuiApplication app(argc, argv);
-    QGuiApplication::setApplicationName(QStringLiteral("FlexiTranslate"));
-    QGuiApplication::setApplicationDisplayName(QStringLiteral("FlexiTranslate"));
-    QGuiApplication::setApplicationVersion(QStringLiteral("0.1.0"));
-    QGuiApplication::setOrganizationName(QStringLiteral("FlexiTranslate"));
-    QGuiApplication::setDesktopFileName(QStringLiteral("io.github.flexitranslate"));
+    QApplication app(argc, argv);
+    QApplication::setApplicationName(QStringLiteral("FlexiTranslate"));
+    QApplication::setApplicationDisplayName(QStringLiteral("FlexiTranslate"));
+    QApplication::setApplicationVersion(QStringLiteral("0.1.0"));
+    QApplication::setOrganizationName(QStringLiteral("FlexiTranslate"));
+    QApplication::setDesktopFileName(QStringLiteral("io.github.flexitranslate"));
+    // Окно можно закрыть в трей — приложение не должно завершаться.
+    QApplication::setQuitOnLastWindowClosed(false);
 
     // «Basic» — предсказуемая база: всё оформление задаёт наша QML-тема.
     QQuickStyle::setStyle(QStringLiteral("Basic"));
@@ -41,6 +104,17 @@ int main(int argc, char *argv[])
         appIcon.addFile(QStringLiteral(":/icons/flexitranslate-%1.png").arg(size));
     QGuiApplication::setWindowIcon(appIcon);
 
+    // Настройки: SQLite, по строке на параметр (--set ключ=значение правит точечно).
+    ConfigStore config;
+    const QStringList changedKeys = config.applyCommandLine(app.arguments());
+    if (!changedKeys.isEmpty()) {
+        std::printf("FlexiTranslate: обновлено в %s: %s\n",
+                    qPrintable(config.databasePath()), qPrintable(changedKeys.join(", ")));
+        std::fflush(stdout);
+        return 0;
+    }
+    qmlRegisterSingletonInstance("FlexiTranslate", 1, 0, "Config", &config);
+
     QQmlApplicationEngine engine;
     QObject::connect(
         &engine, &QQmlApplicationEngine::objectCreationFailed, &app,
@@ -49,6 +123,9 @@ int main(int argc, char *argv[])
     engine.load(QUrl(QStringLiteral("qrc:/qml/Main.qml")));
     if (engine.rootObjects().isEmpty())
         return 1;
+
+    if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst()))
+        setupTray(app, window, QIcon::fromTheme(QStringLiteral("io.github.flexitranslate"), appIcon));
 
     if (isSelfTest(app)) {
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());

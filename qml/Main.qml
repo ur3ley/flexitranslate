@@ -3,12 +3,35 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import FlexiTranslate 1.0
 
 ApplicationWindow {
     id: win
 
     property bool light: false
+    property bool autoTranslate: true
     property int currentView: 0 // 0 перевод, 1 OCR, 2 диктовка
+
+    // Настройки: ui.json, translate.json, providers.json, ocr.json, dictation.json, hotkeys.json
+    readonly property string providerId: Config.value("translate.provider", "ollama")
+    readonly property string modelId: Config.value("translate.model", "gemma3:4b")
+    readonly property string langFrom: Config.value("translate.from", "auto")
+    readonly property string langTo: Config.value("translate.to", "ru")
+
+    function openSettings() { settingsWin.show() }
+    function toggleTheme() {
+        win.light = !win.light
+        Config.setValue("ui.theme", win.light ? "light" : "dark")
+    }
+
+    Connections {
+        target: Config
+        function onChanged(group) {
+            if (group === "translate") {
+                win.autoTranslate = Config.value("translate.autoTranslate", true)
+            }
+        }
+    }
     readonly property var viewTitles: ["Перевод", "Распознавание текста", "Диктовка"]
     readonly property var viewSubtitles: ["Локальные модели · история сохраняется на диске", "Снимок экрана, буфер обмена или файл · tesseract + LLM", "Речь → текст на лету · вставка в активное окно"]
 
@@ -21,10 +44,16 @@ ApplicationWindow {
     color: th.bg
     // dev-флаги для скриншотов: --view N, --light
     Component.onCompleted: {
+        win.light = Config.value("ui.theme", "dark") === "light"
+        win.autoTranslate = Config.value("translate.autoTranslate", true)
+        win.currentView = Config.value("ui.lastView", 0)
         const args = Qt.application.arguments;
         const v = args.indexOf("--view");
         if (v >= 0 && v + 1 < args.length)
             win.currentView = Math.max(0, Math.min(2, parseInt(args[v + 1])));
+
+        if (args.indexOf("--settings") >= 0)
+            win.openSettings()
 
         if (args.indexOf("--light") >= 0)
             win.light = true;
@@ -152,7 +181,7 @@ ApplicationWindow {
                             radius: 2
                             color: th.accent
                             anchors.left: parent.left
-                            anchors.leftMargin: -14
+                            anchors.leftMargin: -8
                             anchors.verticalCenter: parent.verticalCenter
                         }
 
@@ -227,7 +256,7 @@ ApplicationWindow {
                     MouseArea {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: win.light = !win.light
+                        onClicked: win.toggleTheme()
                     }
 
                 }
@@ -237,11 +266,10 @@ ApplicationWindow {
                     width: 48
                     height: 48
                     radius: 13
-                    color: "transparent"
-                    opacity: 0.45
+                    color: setHover.hovered ? th.panel2 : "transparent"
                     ToolTip.visible: setHover.hovered
                     ToolTip.delay: 400
-                    ToolTip.text: "Настройки — на этапе 1"
+                    ToolTip.text: "Настройки (Ctrl+,)"
 
                     Text {
                         anchors.centerIn: parent
@@ -252,6 +280,12 @@ ApplicationWindow {
 
                     HoverHandler {
                         id: setHover
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: win.openSettings()
                     }
 
                 }
@@ -329,14 +363,14 @@ ApplicationWindow {
                             }
 
                             Text {
-                                text: "Ollama"
+                                text: win.providerId
                                 color: th.text
                                 font.pixelSize: 12
                                 font.bold: true
                             }
 
                             Text {
-                                text: "gemma3:4b"
+                                text: win.modelId
                                 color: th.faint
                                 font.pixelSize: 11
                             }
@@ -447,7 +481,7 @@ ApplicationWindow {
 
                                 Text {
                                     anchors.centerIn: parent
-                                    text: "Авто-определение  AUTO ▾"
+                                    text: "Авто-определение · AUTO ▾"
                                     color: th.text
                                     font.pixelSize: 12
                                 }
@@ -477,7 +511,7 @@ ApplicationWindow {
 
                                 Text {
                                     anchors.centerIn: parent
-                                    text: "Русский  RU ▾"
+                                    text: "Русский · RU ▾"
                                     color: th.text
                                     font.pixelSize: 12
                                 }
@@ -787,20 +821,30 @@ ApplicationWindow {
                                 Layout.alignment: Qt.AlignVCenter
 
                                 Rectangle {
+                                    id: autoSwitch
                                     width: 34
                                     height: 20
                                     radius: 10
-                                    color: th.accentSoft
-                                    border.color: th.accent
+                                    color: win.autoTranslate ? th.accentSoft : th.panel2
+                                    border.color: win.autoTranslate ? th.accent : th.line
 
                                     Rectangle {
                                         width: 14
                                         height: 14
                                         radius: 7
-                                        color: th.accent
-                                        anchors.right: parent.right
-                                        anchors.rightMargin: 3
+                                        color: win.autoTranslate ? th.accent : th.dim
+                                        x: win.autoTranslate ? parent.width - width - 3 : 3
                                         anchors.verticalCenter: parent.verticalCenter
+                                        Behavior on x { NumberAnimation { duration: 120 } }
+                                    }
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            win.autoTranslate = !win.autoTranslate
+                                            Config.setValue("translate.autoTranslate", win.autoTranslate)
+                                        }
                                     }
 
                                 }
@@ -830,7 +874,7 @@ ApplicationWindow {
                             }
 
                             Text {
-                                text: "модель gemma3:4b"
+                                text: "модель " + win.modelId
                                 color: th.dim
                                 font.pixelSize: 12
                             }
@@ -874,7 +918,7 @@ ApplicationWindow {
 
                                 Text {
                                     anchors.centerIn: parent
-                                    text: "Язык документа  AUTO ▾"
+                                    text: "Язык документа · AUTO ▾"
                                     color: th.text
                                     font.pixelSize: 12
                                 }
@@ -1841,4 +1885,8 @@ ApplicationWindow {
 
     }
 
+
+    SettingsWindow {
+        id: settingsWin
+    }
 }
