@@ -282,6 +282,83 @@
   .recent-item:hover{background:var(--panel-2);color:var(--text)}
   .recent-item time{font-family:var(--mono);font-size:10.5px;color:var(--text-faint)}
 
+  /* ===== Settings view ===== */
+  .set-layout{flex:1;display:grid;grid-template-columns:186px 1fr;gap:14px;min-height:0}
+  .set-nav{
+    display:flex;flex-direction:column;gap:4px;padding:10px;
+    background:var(--panel);border:1px solid var(--line-soft);border-radius:var(--radius);
+  }
+  .set-nav .label{
+    font-size:10px;letter-spacing:.08em;text-transform:uppercase;
+    color:var(--text-faint);padding:2px 8px 8px;
+  }
+  .set-nav-item{
+    display:flex;align-items:center;height:34px;padding:0 10px;border-radius:var(--radius-sm);
+    color:var(--text-dim);font-size:12.5px;text-align:left;transition:.15s;
+  }
+  .set-nav-item:hover{background:var(--panel-2);color:var(--text)}
+  .set-nav-item.active{background:var(--accent-soft);color:var(--accent);font-weight:600}
+  .set-body{display:flex;flex-direction:column;gap:12px;min-height:0;overflow:auto;padding-right:2px}
+  .set-head{display:flex;align-items:flex-end;justify-content:space-between;gap:10px}
+  .set-head h2{margin:0;font-size:15px;font-weight:650;letter-spacing:-.2px}
+  .set-sub{font-size:12px;color:var(--text-faint);margin-top:2px}
+
+  /* бар профилей провайдеров */
+  .chipbar{
+    display:flex;align-items:center;gap:8px;padding:8px;
+    background:var(--panel);border:1px solid var(--line-soft);border-radius:var(--radius);
+  }
+  .chips{display:flex;align-items:center;gap:8px;flex:1;min-width:0;overflow:hidden}
+  .prov{
+    display:flex;align-items:center;gap:6px;height:34px;padding:0 13px;
+    border-radius:var(--radius-sm);background:var(--panel);border:1px solid var(--line);
+    color:var(--text-dim);font-size:13px;white-space:nowrap;transition:.15s;
+  }
+  .prov:hover{background:var(--panel-2);color:var(--text)}
+  .prov.active{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:600}
+  /* точка в чипе — статус проверки, а не «активный провайдер» */
+  .prov .dot{width:6px;height:6px;border-radius:50%;background:var(--text-faint)}
+  .prov .dot.ok{background:var(--ok);box-shadow:0 0 0 3px rgba(61,220,151,.12)}
+  .prov .dot.bad{background:var(--danger);box-shadow:0 0 0 3px rgba(255,107,107,.12)}
+  .prov .dot.warn{background:var(--warn)}
+  .prov .check{color:var(--accent);font-size:11px;font-weight:700;margin-left:1px}
+  .field.area{height:90px;padding:8px 10px;resize:none;font:inherit;font-size:12.5px;
+    background:var(--panel-2);border:1px solid var(--line);border-radius:var(--radius-sm);
+    color:var(--text);outline:none;width:100%}
+  .field.area::placeholder{color:var(--text-faint)}
+  .field.area:focus{border-color:var(--accent)}
+  .model-chip{
+    display:inline-flex;align-items:center;height:24px;padding:0 9px;border-radius:7px;
+    background:var(--panel-2);border:1px solid var(--line);color:var(--text-dim);font-size:11px;
+  }
+  .prov-arrow{
+    width:26px;height:34px;border-radius:var(--radius-sm);flex:0 0 auto;
+    background:var(--bg);border:1px solid var(--line);color:var(--text-dim);
+    display:grid;place-items:center;font-size:16px;
+  }
+
+  /* форма профиля */
+  .set-form{display:flex;flex-direction:column;gap:10px;padding:14px 16px 16px}
+  .set-row{display:flex;align-items:center;gap:12px}
+  .set-row > .set-label{flex:0 0 150px;width:150px;font-size:12px;color:var(--text-dim)}
+  .field{
+    flex:1;min-width:0;height:34px;padding:0 10px;border-radius:var(--radius-sm);
+    background:var(--panel-2);border:1px solid var(--line);color:var(--text);
+    font:inherit;font-size:12.5px;outline:none;
+  }
+  .field:focus{border-color:var(--accent)}
+  .field::placeholder{color:var(--text-faint)}
+  .field.narrow{flex:0 0 90px;width:90px}
+  select.field{appearance:none;cursor:pointer}
+  .pill{
+    display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px;
+    border-radius:var(--radius-sm);background:var(--accent-soft);border:1px solid var(--accent);
+    color:var(--accent);font-size:11.5px;font-weight:600;
+  }
+  .btn.danger{border-color:var(--danger);color:var(--danger)}
+  .btn.danger:hover{background:rgba(255,107,107,.12);border-color:var(--danger);color:var(--danger)}
+  .set-row .grow{flex:1}
+
   /* ===== Placeholder views ===== */
   .placeholder{
     flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;
@@ -368,6 +445,20 @@
         <span class="lang-hint">Ctrl+Enter — перевести · Ctrl+Shift+C — скопировать</span>
       </div>
 
+      <!-- профили текущего типа входа (текст) + «Обработать»; клик по чипу делает
+           профиль активным, «✓» — тот, который использует главное окно -->
+      <div class="chipbar">
+        <div class="chips">
+          <button class="prov active">Перевод <span class="check">✓</span></button>
+          <button class="prov">Официальный документ</button>
+          <button class="prov">Кратко</button>
+          <button class="prov">Письма</button>
+        </div>
+        <button class="prov-arrow" title="Прокрутить профили">›</button>
+        <button class="btn primary" style="height:38px;border-radius:10px">Обработать</button>
+      </div>
+      <div class="lang-hint" style="margin:-4px 0 0 2px">Для картинок и аудио профилей пока нет — панель покажет «Профили для этого типа входа ещё не настроены».</div>
+
       <div class="panes">
         <div class="pane">
           <div class="pane-head">
@@ -398,6 +489,11 @@
               <span class="dot" style="width:6px;height:6px"></span> EN · 98%
             </div>
             <span class="grow"></span>
+            <!-- язык результата: код языка + список; пишет to активного профиля -->
+            <button class="lang" style="height:28px;padding:0 9px;border-radius:8px;gap:5px" title="Язык результата">
+              <span class="code" style="font-weight:700;color:var(--text-dim)">RU</span>
+              <svg class="icon" viewBox="0 0 24 24" style="width:12px;height:12px;color:var(--text-faint)"><path d="M6 9l6 6 6-6"/></svg>
+            </button>
             <button class="ghost" title="Озвучить (Ctrl+Shift+P)">
               <svg class="icon" viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 6a9 9 0 0 1 0 12"/></svg>
             </button>
@@ -570,10 +666,228 @@
       </div>
     </section>
     <section class="view" id="view-settings">
-      <div class="placeholder">
-        <svg class="icon" viewBox="0 0 24 24" style="width:34px;height:34px"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2 2 2 0 1 1-4 0 1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3 15a2 2 0 1 1 0-4 1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 10 4.6a2 2 0 1 1 4 0 1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9 2 2 0 1 1 0 4 1.7 1.7 0 0 0-1.5 1z"/></svg>
-        <b>Настройки</b>
-        <div>Движки, модели, горячие клавиши, тема, приватность.</div>
+      <div class="set-layout">
+
+        <!-- навигация разделов -->
+        <nav class="set-nav">
+          <div class="label">Разделы</div>
+          <button class="set-nav-item">Общие</button>
+          <button class="set-nav-item" data-sec="providers">Провайдеры</button>
+          <button class="set-nav-item active" data-sec="text">Текст</button>
+          <button class="set-nav-item">Распознавание</button>
+          <button class="set-nav-item">Диктовка</button>
+          <button class="set-nav-item">Горячие клавиши</button>
+        </nav>
+
+        <!-- раздел «Текст»: профиль с провайдером, моделью, таймаутом, reasoning и промптом;
+             исходного/целевого языков в профиле нет — язык результата в главном окне -->
+        <div class="set-body" id="set-text">
+          <div class="set-head">
+            <div>
+              <h2>Текст</h2>
+              <div class="set-sub">Профиль текста — провайдер, модель, таймаут, reasoning и промпт. Язык результата задаётся в главном окне (пилюля языка в панели правого поля). Чип выбирает профиль для правки, галочка «✓» — профиль, который использует главное окно.</div>
+            </div>
+          </div>
+
+          <div class="chipbar">
+            <div class="chips">
+              <button class="prov active"><span class="dot ok"></span>Перевод<span class="check">✓</span></button>
+              <button class="prov"><span class="dot bad"></span>Рабочий</button>
+              <button class="prov"><span class="dot idle"></span>Быстрый</button>
+              <button class="prov"><span class="dot"></span>Без провайдера</button>
+            </div>
+            <button class="prov-arrow" title="Прокрутить профили">›</button>
+            <button class="btn primary" style="height:38px;border-radius:10px">Добавить…</button>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <span class="label">Профиль текста</span>
+              <span class="grow" style="flex:1"></span>
+              <span class="set-sub" style="margin:0">точка — статус провайдера профиля</span>
+            </div>
+            <div class="set-form">
+              <div class="set-row">
+                <span class="set-label">Имя</span>
+                <input class="field" value="Перевод">
+              </div>
+              <div class="set-row">
+                <span class="set-label">Провайдер</span>
+                <select class="field">
+                  <option selected>Ollama</option>
+                  <option>DeepSeek</option>
+                  <option>LibreTranslate</option>
+                  <option>Lingva</option>
+                </select>
+              </div>
+              <div class="set-row">
+                <span class="set-label"></span>
+                <span style="flex:1;font-size:11px;color:var(--ok)">Онлайн</span>
+              </div>
+              <div class="set-row">
+                <span class="set-label">Модель</span>
+                <select class="field">
+                  <option selected>gemma3:12b</option>
+                  <option>qwen3:8b</option>
+                  <option>translategemma_12b_128k:latest</option>
+                </select>
+              </div>
+              <div class="set-row">
+                <span class="set-label">Таймаут, сек</span>
+                <input class="field narrow" value="120">
+              </div>
+              <div class="set-row" style="align-items:flex-start">
+                <span class="set-label" style="padding-top:2px">Отключить reasoning</span>
+                <div class="toggle" style="align-items:flex-start">
+                  <span class="switch on"></span>
+                  <span style="font-size:11px;color:var(--text-faint)">Для reasoning-моделей: не тратить токены на рассуждения</span>
+                </div>
+              </div>
+              <div class="set-row" style="align-items:flex-start">
+                <span class="set-label" style="padding-top:8px">Промпт</span>
+                <div style="flex:1;display:flex;flex-direction:column;gap:6px">
+                  <textarea class="field area" style="height:130px">You are a professional translator into {target_lang} ({target_code}). Accurately convey the meaning and nuances of the original text while following {target_lang} grammar, vocabulary, and cultural conventions.
+Produce only the {target_lang} translation, without any explanations or commentary.
+
+{text}</textarea>
+                  <div style="display:flex;align-items:center;gap:8px">
+                    <span class="set-sub" style="margin:0;flex:1">Подстановки: {target_lang}, {target_code}, {text}</span>
+                    <button class="btn" style="height:30px">Сбросить промпт</button>
+                  </div>
+                </div>
+              </div>
+              <div class="set-row">
+                <span class="set-label">Для работы</span>
+                <span class="pill">Активный для текста</span>
+                <span class="grow" style="flex:1"></span>
+                <button class="btn danger" style="height:30px">Удалить</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="set-sub">У профиля-переводчика (LibreTranslate, Lingva) поле «Модель» скрыто — у них нет списка моделей. «Проверить» в «Провайдерах» даёт список моделей для профилей ИИ; у удалённого провайдера в чипе красная точка и подпись «Провайдер не найден».</div>
+        </div>
+
+        <!-- раздел «Провайдеры» -->
+        <div class="set-body" id="set-providers" hidden>
+          <div class="set-head">
+            <div>
+              <h2>Провайдеры</h2>
+              <div class="set-sub">Точка в чипе — статус: зелёная — онлайн, красная — недоступен, серая — не проверялся, жёлтая — идёт проверка. Выбранный чип редактируется ниже.</div>
+            </div>
+          </div>
+
+          <div class="chipbar">
+            <div class="chips">
+              <button class="prov active"><span class="dot ok"></span>Ollama</button>
+              <button class="prov"><span class="dot bad"></span>FastFlowLM</button>
+              <button class="prov"><span class="dot idle"></span>LM Studio</button>
+              <button class="prov"><span class="dot idle"></span>LibreTranslate</button>
+            </div>
+            <button class="prov-arrow" title="Прокрутить профили">›</button>
+            <button class="btn primary" style="height:38px;border-radius:10px">Добавить…</button>
+          </div>
+
+          <!-- сироты в KWallet: ключи удалённых профилей, которые не удалось убрать -->
+          <div class="set-row" style="align-items:center;gap:10px">
+            <span style="flex:1;font-size:11px;color:var(--text-dim)">В KWallet остались ключи удалённых профилей: 2</span>
+            <button class="btn" style="height:30px">Удалить лишние</button>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <span class="label">Профиль · ИИ</span>
+              <span class="grow" style="flex:1"></span>
+              <span class="set-sub" style="margin:0">поля зависят от категории типа</span>
+            </div>
+            <div class="set-form">
+              <div class="set-row">
+                <span class="set-label">Имя</span>
+                <input class="field" value="Ollama">
+              </div>
+              <div class="set-row">
+                <span class="set-label">Тип</span>
+                <select class="field">
+                  <option selected>ИИ · Ollama</option>
+                  <option>ИИ · FastFlowLM</option>
+                  <option>ИИ · LM Studio</option>
+                  <option>ИИ · OpenAI-совместимый</option>
+                  <option>TTS · Piper</option>
+                  <option>TTS · edge-tts</option>
+                  <option>STT · whisper.cpp</option>
+                  <option>Перевод · LibreTranslate</option>
+                  <option>Перевод · Lingva</option>
+                  <option>Другое · свой URL</option>
+                </select>
+              </div>
+              <div class="set-row">
+                <span class="set-label">URL</span>
+                <input class="field" value="http://127.0.0.1:11434">
+              </div>
+              <div class="set-row">
+                <span class="set-label">Таймаут, сек</span>
+                <input class="field narrow" value="60">
+              </div>
+              <div class="set-row">
+                <span class="set-label">API-ключ</span>
+                <input class="field" type="password" placeholder="ключ сохранён в KWallet — введите новый, чтобы заменить">
+              </div>
+              <div class="set-row">
+                <span class="set-label"></span>
+                <button class="btn danger" style="height:30px">Удалить ключ</button>
+              </div>
+              <div class="set-row">
+                <span class="set-label"></span>
+                <span style="flex:1;font-size:11px;color:var(--ok)">Ключ сохранён в KWallet</span>
+              </div>
+              <div class="set-row">
+                <span class="set-label">Статус</span>
+                <span style="flex:1;font-size:12px;color:var(--ok)">Онлайн</span>
+                <button class="btn" style="height:30px">Проверить</button>
+                <button class="btn danger" style="height:30px">Удалить</button>
+              </div>
+              <div class="set-row" style="align-items:flex-start">
+                <span class="set-label" style="padding-top:4px">Модели (7)</span>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;flex:1;min-width:0">
+                  <span class="model-chip">translatagemma:27b-it-q8_0</span>
+                  <span class="model-chip">gemma4:e4b</span>
+                  <span class="model-chip">qwen3:8b</span>
+                  <span class="model-chip">bge-m3:latest</span>
+                  <span class="model-chip">translatagemma:4b_128k</span>
+                  <span class="model-chip">h4rithd/nullguard:latest</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <span class="label">Пример · TTS (Piper)</span>
+            </div>
+            <div class="set-form">
+              <div class="set-row">
+                <span class="set-label">Команда/путь</span>
+                <input class="field" placeholder="piper">
+              </div>
+              <div class="set-row">
+                <span class="set-label">Голос</span>
+                <input class="field" value="ru_RU-irina-medium">
+              </div>
+              <div class="set-row">
+                <span class="set-label">Язык</span>
+                <input class="field narrow" value="ru">
+              </div>
+              <div class="set-row">
+                <span class="set-label">Статус</span>
+                <span style="flex:1;font-size:12px;color:var(--danger)">Недоступен: команда не найдена: piper</span>
+                <button class="btn" style="height:30px">Проверить</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="set-sub">У переводчиков (LibreTranslate, Lingva) вместо «Модели» — URL, API-ключ и список языков; у STT (whisper.cpp) вместо «Голос» — «Модель/путь к модели».</div>
+        </div>
+
       </div>
     </section>
 
@@ -616,6 +930,27 @@
   document.getElementById('theme-btn').addEventListener('click', () => {
     const root = document.documentElement;
     root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+  });
+
+  // ===== чипы профилей в макете настроек =====
+  const provs = document.querySelectorAll('#view-settings .prov');
+  provs.forEach(chip => chip.addEventListener('click', () => {
+    provs.forEach(c => c.classList.remove('active'));
+    chip.classList.add('active');
+  }));
+  document.querySelectorAll('#view-settings .set-nav-item').forEach(item => {
+    item.addEventListener('click', () => {
+      document.querySelectorAll('#view-settings .set-nav-item')
+        .forEach(i => i.classList.remove('active'));
+      item.classList.add('active');
+      // разделы, у которых есть макет, переключаются; остальные — заглушка
+      const sec = item.dataset.sec;
+      if (sec) {
+        document.querySelectorAll('#view-settings .set-body').forEach(body => {
+          body.hidden = body.id !== 'set-' + sec;
+        });
+      }
+    });
   });
 
   // ===== плейсхолдер в редакторе =====

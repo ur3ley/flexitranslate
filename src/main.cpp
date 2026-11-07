@@ -6,10 +6,12 @@
 #include <QLocale>
 #include <QTranslator>
 #include <QDir>
+#include <QEventLoop>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QHash>
 #include <QIcon>
 #include <QMenu>
 #include <QQmlApplicationEngine>
@@ -17,13 +19,168 @@
 #include <QQuickWindow>
 #include <QSystemTrayIcon>
 #include <QTimer>
+#include <QVariantList>
+#include <QVariantMap>
 
 #include "configstore.h"
 #include "fileservice.h"
+#include "providerprobe.h"
+#include "secrets.h"
+#include "translator.h"
 
 #include <cstdio>
 
 namespace {
+
+// Дефолтный промпт (копия ConfigStore::defaultTextPrompt) — только запасной
+// вариант, если в базе ключ пуст.
+QString fallbackTextPrompt()
+{
+    return QStringLiteral(
+        "You are a professional source text to {target_lang} ({target_code}) translator. "
+        "Your goal is to accurately convey the meaning and nuances of the original text "
+        "while adhering to {target_lang} grammar, vocabulary, and cultural sensitivities.\n"
+        "Produce only the {target_lang} translation, without any additional explanations "
+        "or commentary. Please translate the following source text into {target_lang}:\n\n\n"
+        "{text}");
+}
+
+// --translate-test: рендер промпта как в Main.qml. Нативные названия языков
+// продублированы здесь только для CLI-проверки (в UI — languageTable).
+QString languageNameForCode(const QString &code)
+{
+    static const QHash<QString, QString> names{
+        {QStringLiteral("ru"), QStringLiteral("Русский")},
+        {QStringLiteral("en"), QStringLiteral("English")},
+        {QStringLiteral("de"), QStringLiteral("Deutsch")},
+        {QStringLiteral("fr"), QStringLiteral("Français")},
+        {QStringLiteral("es"), QStringLiteral("Español")},
+        {QStringLiteral("it"), QStringLiteral("Italiano")},
+        {QStringLiteral("pl"), QStringLiteral("Polski")},
+        {QStringLiteral("uk"), QStringLiteral("Українська")},
+        {QStringLiteral("tr"), QStringLiteral("Türkçe")},
+        {QStringLiteral("zh"), QStringLiteral("中文")},
+        {QStringLiteral("ja"), QStringLiteral("日本語")},
+        {QStringLiteral("ko"), QStringLiteral("한국어")},
+        {QStringLiteral("ar"), QStringLiteral("العربية")},
+        {QStringLiteral("pt"), QStringLiteral("Português")},
+        {QStringLiteral("cs"), QStringLiteral("Čeština")},
+        {QStringLiteral("nl"), QStringLiteral("Nederlands")},
+        {QStringLiteral("sv"), QStringLiteral("Svenska")},
+    };
+    return names.value(code, code);
+}
+
+QString renderTestPrompt(const QString &sourceText, const QVariantMap &profile,
+                         ConfigStore &config)
+{
+    QString prompt = profile.value(QStringLiteral("prompt")).toString();
+    if (prompt.isEmpty())
+        prompt = config.value(QStringLiteral("text.defaultPrompt"), QString()).toString();
+    if (prompt.isEmpty())
+        prompt = fallbackTextPrompt();
+
+    const QString code = profile.value(QStringLiteral("to"), QStringLiteral("ru"))
+                             .toString()
+                             .toLower();
+    QString rendered = prompt;
+    rendered.replace(QStringLiteral("{target_lang}"), languageNameForCode(code));
+    rendered.replace(QStringLiteral("{target_code}"), code);
+    rendered.replace(QStringLiteral("{text}"), sourceText);
+    if (!prompt.contains(QStringLiteral("{text}")))
+        rendered += QStringLiteral("\n\n\n") + sourceText;
+    return rendered;
+}
+
+// --translate-test "ТЕКСТ": активный (или первый) текстовый профиль, его
+// провайдер, один запрос через Translator. Печать TRANSLATE-OK/FAIL, код 0/4.
+int runTranslateTest(ConfigStore &config, Translator &translator, const QString &sourceText)
+{
+    const auto fail = [](const QString &error) {
+        std::printf("TRANSLATE-FAIL: %s\n", qPrintable(error));
+        std::fflush(stdout);
+        return 4;
+    };
+
+    const QVariantList profiles = config.value(QStringLiteral("text.profiles"), QVariantList{})
+                                      .toList();
+    QVariantMap profile;
+    const QString activeId = config.value(QStringLiteral("text.activeId"), QString()).toString();
+    for (const auto &value : profiles) {
+        const QVariantMap map = value.toMap();
+        if (map.value(QStringLiteral("id")).toString() == activeId) {
+            profile = map;
+            break;
+        }
+    }
+    if (profile.isEmpty() && !profiles.isEmpty())
+        profile = profiles.constFirst().toMap();
+    if (profile.isEmpty())
+        return fail(QStringLiteral("нет текстового профиля"));
+
+    const QString providerId = profile.value(QStringLiteral("providerId")).toString();
+    QVariantMap provider;
+    const QVariantList providers = config.value(QStringLiteral("providers.profiles"), QVariantList{})
+                                       .toList();
+    for (const auto &value : providers) {
+        const QVariantMap map = value.toMap();
+        if (map.value(QStringLiteral("id")).toString() == providerId) {
+            provider = map;
+            break;
+        }
+    }
+    if (provider.isEmpty())
+        return fail(QStringLiteral("провайдер не найден: %1").arg(providerId));
+
+    QString model = profile.value(QStringLiteral("model")).toString().trimmed();
+    if (model.isEmpty())
+        model = provider.value(QStringLiteral("model")).toString().trimmed();
+
+    const QString type = provider.value(QStringLiteral("type")).toString();
+    const QString url = provider.value(QStringLiteral("url")).toString();
+    const QString target = profile.value(QStringLiteral("to"), QStringLiteral("ru")).toString();
+    const bool disableReasoning =
+        profile.value(QStringLiteral("disableReasoning"), true).toBool();
+    const int timeout = qBound(1, profile.value(QStringLiteral("timeout"), 120).toInt(), 3600);
+
+    if (url.trimmed().isEmpty())
+        return fail(QStringLiteral("URL провайдера не задан"));
+
+    const QString prompt = renderTestPrompt(sourceText, profile, config);
+
+    int code = 4;
+    QString requestId;
+    QEventLoop loop;
+
+    requestId = translator.translate(providerId, type, url, model, prompt, sourceText,
+                                     target, disableReasoning, timeout);
+
+    QObject::connect(
+        &translator, &Translator::finished, &loop,
+        [&](const QString &id, bool ok, const QString &text, const QString &error) {
+            if (id != requestId)
+                return;
+            if (ok) {
+                std::printf("TRANSLATE-OK: %s\n", text.toUtf8().constData());
+                code = 0;
+            } else {
+                std::printf("TRANSLATE-FAIL: %s\n", qPrintable(error));
+                code = 4;
+            }
+            std::fflush(stdout);
+            loop.quit();
+        });
+
+    QTimer::singleShot((timeout + 5) * 1000, &loop, [&]() {
+        std::printf("TRANSLATE-FAIL: таймаут\n");
+        std::fflush(stdout);
+        code = 4;
+        loop.quit();
+    });
+
+    loop.exec();
+    return code;
+}
 
 // --selftest: печатает время до первого кадра и RSS, затем выходит.
 // Используется только для замеров при разработке.
@@ -68,7 +225,9 @@ QAction *setupTray(QApplication &app, QWindow *window, QObject *qmlRoot, const Q
         syncToggleText();
     });
 
-    // Открываем именно окно настроек (QML-функция openSettings в корневом объекте).
+    // Сигнатура openSettings() в Main.qml — БЕЗ аргументов: из C++ она
+    // вызывается через QMetaObject::invokeMethod по имени+числу аргументов.
+    // Вариант с разделом — openSettingsAt(sectionIndex) (только из QML/dev-флага).
     QObject::connect(settings, &QAction::triggered, &app, [qmlRoot]() {
         // только окно настроек: главное окно не поднимаем
         if (!QMetaObject::invokeMethod(qmlRoot, "openSettings"))
@@ -197,10 +356,50 @@ int main(int argc, char *argv[])
     applyLanguage(config.value(QStringLiteral("ui.language"), QStringLiteral("system")).toString(),
                   nullptr);
 
+    // Текст: старые translate.* однократно переносятся в профиль text.profiles
+    // (имя профиля — через уже установленный переводчик). До регистрации
+    // синглтонов и app.exec(), чтобы главное окно видело готовый text.activeId.
+    config.migrateTextProfiles();
+
     qmlRegisterSingletonInstance("FlexiTranslate", 1, 0, "Config", &config);
 
     FileService files;
     qmlRegisterSingletonInstance("FlexiTranslate", 1, 0, "Files", &files);
+
+    // Секреты провайдеров (API-ключи) — в системном keyring (KWallet), не в БД.
+    // Старые открытые ключи из providers.profiles переносятся один раз при старте.
+    Secrets secrets(&config);
+    secrets.migrateProfiles(&config);
+    // Читаемые id: старые технические "p…" → слаг из имени, секрет переносится
+    // в keyring на новый ключ. Тоже до app.exec(), чтобы UI видел готовый id.
+    secrets.migrateReadableIds(&config);
+    qmlRegisterSingletonInstance("FlexiTranslate", 1, 0, "Secrets", &secrets);
+
+    // Дочистка «сирот» (id без профиля, запись в keyring осталась после
+    // неудачного удаления профиля) — после миграции, уже в цикле событий.
+    QTimer::singleShot(0, &secrets, [&secrets]() { secrets.pruneOrphans(); });
+
+    // Проверка доступности провайдеров (окно настроек): сети и локальные команды.
+    // Ключ для запроса проверка берёт из Secrets сама.
+    ProviderProbe providers(&secrets);
+    qmlRegisterSingletonInstance("FlexiTranslate", 1, 0, "Providers", &providers);
+
+    // Перевод текста по активному профилю: HTTP-запросы и разбор ответа.
+    // API-ключ синглтон берёт из Secrets по id провайдера.
+    Translator translator(&secrets);
+    qmlRegisterSingletonInstance("FlexiTranslate", 1, 0, "Translator", &translator);
+
+    // --translate-test "ТЕКСТ": проверка перевода без UI (Ollama/переводчик).
+    const QStringList testArgs = app.arguments();
+    const int translateTestIndex = testArgs.indexOf(QStringLiteral("--translate-test"));
+    if (translateTestIndex >= 0) {
+        if (translateTestIndex + 1 >= testArgs.size()) {
+            std::printf("TRANSLATE-FAIL: не задан текст\n");
+            std::fflush(stdout);
+            return 4;
+        }
+        return runTranslateTest(config, translator, testArgs.at(translateTestIndex + 1));
+    }
 
     QQmlApplicationEngine engine;
     QObject::connect(
@@ -222,9 +421,24 @@ int main(int argc, char *argv[])
         QAction *settingsAction = setupTray(app, window, engine.rootObjects().constFirst(),
                                             QIcon::fromTheme(QStringLiteral("io.github.flexitranslate"),
                                                              appIcon));
-        // --tray-settings: проверить пункт меню трея без клика мышью
-        if (app.arguments().contains(QStringLiteral("--tray-settings")))
+        // --tray-settings: проверить пункт меню трея без клика мышью;
+        // --check-tray-settings — то же + авто-проверка, что окно реально открылось
+        // (регрессионный тест: ломается при смене сигнатуры openSettings в Main.qml).
+        const bool checkTray =
+            app.arguments().contains(QStringLiteral("--check-tray-settings"));
+        if (app.arguments().contains(QStringLiteral("--tray-settings")) || checkTray)
             QTimer::singleShot(700, settingsAction, &QAction::trigger);
+        if (checkTray) {
+            QObject *root = engine.rootObjects().constFirst();
+            QTimer::singleShot(1600, &app, [root]() {
+                QObject *settings = root->property("settingsWindow").value<QObject *>();
+                auto *settingsWindow = qobject_cast<QQuickWindow *>(settings);
+                const bool ok = settingsWindow != nullptr && settingsWindow->isVisible();
+                std::printf("TRAY-SETTINGS %s\n", ok ? "ok" : "FAILED");
+                std::fflush(stdout);
+                QCoreApplication::exit(ok ? 0 : 3);
+            });
+        }
     }
 
     // --grab ПУТЬ: сохранить содержимое окна в PNG (для скриншотов без композитора).
@@ -244,6 +458,27 @@ int main(int argc, char *argv[])
                 QCoreApplication::quit();
             });
         }
+    }
+
+    // --grab-settings ПУТЬ: сохранить окно настроек (нужен --settings или
+    // --settings-section N), удобно для снимков формы без композитора.
+    const int grabSettingsIndex = args.indexOf(QStringLiteral("--grab-settings"));
+    if (grabSettingsIndex >= 0 && grabSettingsIndex + 1 < args.size()) {
+        const QString path = args.at(grabSettingsIndex + 1);
+        int grabDelay = 1200;
+        const int delayIndex = args.indexOf(QStringLiteral("--grab-delay"));
+        if (delayIndex >= 0 && delayIndex + 1 < args.size())
+            grabDelay = args.at(delayIndex + 1).toInt();
+        QObject *root = engine.rootObjects().constFirst();
+        QTimer::singleShot(grabDelay, &app, [root, path]() {
+            QObject *settings = root->property("settingsWindow").value<QObject *>();
+            if (auto *window = qobject_cast<QQuickWindow *>(settings)) {
+                window->grabWindow().save(path);
+                std::printf("GRAB %s\n", qPrintable(path));
+                std::fflush(stdout);
+            }
+            QCoreApplication::quit();
+        });
     }
 
     if (isSelfTest(app)) {

@@ -21,3 +21,6 @@ compile_commands.json
 
 # локальная установка в ~/.local
 install_manifest.txt
+
+# отчёты субагентов (локальные заметки, не часть проекта)
+tasks/

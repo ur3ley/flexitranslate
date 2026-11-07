@@ -37,6 +37,17 @@ public:
     // Возвращает список изменённых ключей; ошибки печатает в stderr.
     QStringList applyCommandLine(const QStringList &args);
 
+    // Одноразовая миграция старых ключей translate.* в профиль text.profiles
+    // "default": providerId/model/to + prompt = text.defaultPrompt, timeout 120,
+    // disableReasoning true, text.activeId = "default", text.migrated = true.
+    // Старые ключи не удаляются. Если профилей нет, а миграция уже была —
+    // создаётся такой же профиль без переноса значений. У существующих профилей
+    // добираются недостающие поля новой схемы (to/timeout/disableReasoning),
+    // устаревшее from убирается; значения пользователя не перезаписываются.
+    // Вызывать после установки переводчика, до app.exec(): UI видит готовый
+    // text.activeId. Идемпотентно.
+    void migrateTextProfiles();
+
 signals:
     void changed(const QString &key);
 

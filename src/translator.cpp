@@ -1,0 +1,308 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "translator.h"
+
+#include "secrets.h"
+
+#include <QCoreApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonParseError>
+#include <QJsonValue>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QTimer>
+#include <QUrl>
+
+namespace {
+
+// Хвостовой «/» мешает склейке с путём endpoint'а.
+QString normalizeUrl(const QString &url)
+{
+    QString u = url.trimmed();
+    while (u.endsWith(QLatin1Char('/')))
+        u.chop(1);
+    return u;
+}
+
+// TTS/STT переводом текста не занимаются — ошибка без запроса.
+bool isNonTranslatingType(const QString &type)
+{
+    return type == QLatin1String("piper") || type == QLatin1String("edge-tts")
+        || type == QLatin1String("whispercpp");
+}
+
+// Путь к chat/completions без второго /v1, если версия уже вставлена в URL.
+QString aiEndpoint(const QString &base)
+{
+    if (base.endsWith(QLatin1String("/chat/completions"), Qt::CaseInsensitive))
+        return base;
+    if (base.endsWith(QLatin1String("/v1"), Qt::CaseInsensitive))
+        return base + QStringLiteral("/chat/completions");
+    return base + QStringLiteral("/v1/chat/completions");
+}
+
+// Текст ошибки из тела ответа: {"error":{"message":…}}, {"error":"…"},
+// {"message":…}. Пусто — если структура не та.
+QString errorFromJson(const QJsonDocument &doc)
+{
+    if (!doc.isObject())
+        return {};
+    const QJsonObject object = doc.object();
+    const QJsonValue error = object.value(QLatin1String("error"));
+    if (error.isObject()) {
+        const QString message =
+            error.toObject().value(QLatin1String("message")).toString().trimmed();
+        if (!message.isEmpty())
+            return message;
+    } else if (error.isString()) {
+        const QString message = error.toString().trimmed();
+        if (!message.isEmpty())
+            return message;
+    }
+    const QString message = object.value(QLatin1String("message")).toString().trimmed();
+    return message;
+}
+
+} // namespace
+
+Translator::Translator(Secrets *secrets, QObject *parent)
+    : QObject(parent)
+    , m_secrets(secrets)
+    , m_nam(new QNetworkAccessManager(this))
+{
+}
+
+Translator::~Translator()
+{
+    const auto ids = m_requests.keys();
+    for (const QString &id : ids)
+        drop(id);
+}
+
+QString Translator::translate(const QString &providerId, const QString &type,
+                              const QString &url, const QString &model,
+                              const QString &prompt, const QString &text,
+                              const QString &targetCode, bool disableReasoning,
+                              int timeoutSec)
+{
+    const QString id = QStringLiteral("t%1").arg(++m_counter);
+
+    if (isNonTranslatingType(type)) {
+        failLater(id, QCoreApplication::translate("Translator", "этот провайдер не переводит текст"));
+        return id;
+    }
+
+    const QString base = normalizeUrl(url);
+    if (base.isEmpty()) {
+        failLater(id, QCoreApplication::translate("Translator", "URL не задан"));
+        return id;
+    }
+
+    Request request;
+    request.providerId = providerId;
+    request.type = type;
+    request.model = model;
+    request.prompt = prompt;
+    request.text = text;
+    request.targetCode = targetCode.trimmed().toLower();
+    if (request.targetCode.isEmpty())
+        request.targetCode = QStringLiteral("en");
+    request.disableReasoning = disableReasoning;
+    // Как у crow-translate и в форме профиля: 1..3600 секунд.
+    request.timeoutSec = qBound(1, timeoutSec, 3600);
+
+    if (type == QLatin1String("libretranslate")) {
+        // Пользователи копируют URL вместе с /translate — второй дал бы 404.
+        QString root = base;
+        if (root.endsWith(QLatin1String("/translate"), Qt::CaseInsensitive))
+            root.chop(10);
+        request.endpoint = root + QStringLiteral("/translate");
+    } else if (type == QLatin1String("lingva")) {
+        QString root = base;
+        if (root.endsWith(QLatin1String("/api"), Qt::CaseInsensitive))
+            root.chop(4);
+        request.endpoint = root + QStringLiteral("/api/v1/auto/")
+                           + QString::fromLatin1(QUrl::toPercentEncoding(request.targetCode))
+                           + QLatin1Char('/')
+                           + QString::fromLatin1(QUrl::toPercentEncoding(text));
+    } else {
+        request.endpoint = aiEndpoint(base);
+    }
+
+    m_requests.insert(id, request);
+
+    // Ключ живёт в keyring: из кэша сразу, иначе — load() и продолжение по
+    // сигналу loaded. Устаревший/отменённый запрос отсекается по наличию id.
+    if (providerId.isEmpty() || !m_secrets || m_secrets->isLoaded(providerId)) {
+        sendRequest(id);
+        return id;
+    }
+
+    const QMetaObject::Connection connection =
+        connect(m_secrets, &Secrets::loaded, this,
+                [this, id, providerId](const QString &secretId, bool ok, const QString &error) {
+                    if (secretId != providerId || !m_requests.contains(id))
+                        return;
+                    if (!ok) {
+                        // Keyring недоступен — пробуем без ключа, не падаем.
+                        qWarning("FlexiTranslate: ключ провайдера недоступен: %s",
+                                 qPrintable(error));
+                    }
+                    disconnect(m_requests.value(id).keyConnection);
+                    m_requests[id].keyConnection = {};
+                    sendRequest(id);
+                });
+    m_requests[id].keyConnection = connection;
+    m_secrets->load(providerId);
+    return id;
+}
+
+void Translator::sendRequest(const QString &id)
+{
+    const auto it = m_requests.find(id);
+    if (it == m_requests.end())
+        return;
+
+    Request &request = *it;
+    const QString key = m_secrets ? m_secrets->cached(request.providerId).trimmed() : QString();
+
+    QNetworkRequest networkRequest{QUrl(request.endpoint)};
+    networkRequest.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("FlexiTranslate/0.1"));
+    networkRequest.setTransferTimeout(request.timeoutSec * 1000);
+
+    QNetworkReply *reply = nullptr;
+    if (request.type == QLatin1String("libretranslate")) {
+        QJsonObject body;
+        body.insert(QStringLiteral("q"), request.text);
+        body.insert(QStringLiteral("source"), QStringLiteral("auto"));
+        body.insert(QStringLiteral("target"), request.targetCode);
+        body.insert(QStringLiteral("format"), QStringLiteral("text"));
+        if (!key.isEmpty())
+            body.insert(QStringLiteral("api_key"), key);
+        networkRequest.setHeader(QNetworkRequest::ContentTypeHeader,
+                                 QStringLiteral("application/json"));
+        reply = m_nam->post(networkRequest,
+                            QJsonDocument(body).toJson(QJsonDocument::Compact));
+    } else if (request.type == QLatin1String("lingva")) {
+        // Lingva ключа не принимает: авторизация для него не ставится.
+        reply = m_nam->get(networkRequest);
+    } else {
+        QJsonObject message;
+        message.insert(QStringLiteral("role"), QStringLiteral("user"));
+        message.insert(QStringLiteral("content"), request.prompt);
+
+        QJsonArray messages;
+        messages.append(message);
+
+        QJsonObject body;
+        body.insert(QStringLiteral("model"), request.model);
+        body.insert(QStringLiteral("messages"), messages);
+        body.insert(QStringLiteral("temperature"), 0);
+        body.insert(QStringLiteral("stream"), false);
+        if (request.disableReasoning)
+            body.insert(QStringLiteral("reasoning_effort"), QStringLiteral("none"));
+
+        if (!key.isEmpty())
+            networkRequest.setRawHeader("Authorization", "Bearer " + key.toUtf8());
+        networkRequest.setHeader(QNetworkRequest::ContentTypeHeader,
+                                 QStringLiteral("application/json"));
+        reply = m_nam->post(networkRequest,
+                            QJsonDocument(body).toJson(QJsonDocument::Compact));
+    }
+
+    request.reply = reply;
+    connect(reply, &QNetworkReply::finished, this, [this, id, reply]() {
+        // Ответ отменённого/подменённого запроса просто освобождается.
+        if (!m_requests.contains(id) || m_requests.value(id).reply != reply) {
+            reply->deleteLater();
+            return;
+        }
+        handleReply(id, reply);
+    });
+}
+
+void Translator::handleReply(const QString &id, QNetworkReply *reply)
+{
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QNetworkReply::NetworkError networkError = reply->error();
+    const QString networkText = reply->errorString();
+    const QByteArray payload = reply->readAll();
+    reply->deleteLater();
+
+    m_requests[id].reply = nullptr;
+    const Request request = m_requests.value(id);
+
+    QString error;
+    QString text;
+
+    if (networkError != QNetworkReply::NoError && status == 0) {
+        // Нет HTTP-ответа вообще — сеть/соединение/таймаут.
+        error = networkText;
+    } else if (status < 200 || status >= 300) {
+        QJsonParseError parseError{};
+        const QJsonDocument doc = QJsonDocument::fromJson(payload, &parseError);
+        if (parseError.error == QJsonParseError::NoError) {
+            error = errorFromJson(doc);
+        }
+        if (error.isEmpty())
+            error = QStringLiteral("HTTP %1").arg(status);
+    } else {
+        QJsonParseError parseError{};
+        const QJsonDocument doc = QJsonDocument::fromJson(payload, &parseError);
+        if (parseError.error != QJsonParseError::NoError) {
+            error = QCoreApplication::translate("Translator", "некорректный ответ: %1").arg(parseError.errorString());
+        } else if (request.type == QLatin1String("libretranslate")) {
+            text = doc.object().value(QLatin1String("translatedText")).toString();
+        } else if (request.type == QLatin1String("lingva")) {
+            text = doc.object().value(QLatin1String("translation")).toString();
+        } else {
+            const QJsonObject choice =
+                doc.object().value(QLatin1String("choices")).toArray().at(0).toObject();
+            text = choice.value(QLatin1String("message"))
+                       .toObject()
+                       .value(QLatin1String("content"))
+                       .toString();
+            if (text.isEmpty())
+                text = choice.value(QLatin1String("text")).toString();
+        }
+        if (text.isEmpty())
+            error = QCoreApplication::translate("Translator", "пустой ответ");
+    }
+
+    m_requests.remove(id);
+    if (error.isEmpty()) {
+        emit finished(id, true, text, QString());
+    } else {
+        emit finished(id, false, QString(), error);
+    }
+}
+
+void Translator::abort(const QString &requestId)
+{
+    drop(requestId);
+}
+
+void Translator::drop(const QString &id)
+{
+    const auto it = m_requests.find(id);
+    if (it == m_requests.end())
+        return;
+    if (it->keyConnection)
+        disconnect(it->keyConnection);
+    if (it->reply) {
+        it->reply->disconnect(this);
+        it->reply->abort();
+        it->reply->deleteLater();
+    }
+    m_requests.erase(it);
+}
+
+void Translator::failLater(const QString &id, const QString &error)
+{
+    // После возврата из translate(): QML успевает запомнить pendingRequestId.
+    QTimer::singleShot(0, this, [this, id, error]() {
+        emit finished(id, false, QString(), error);
+    });
+}
