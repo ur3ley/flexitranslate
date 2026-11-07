@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FlexiTranslate — макет главного окна</title>
+<style>
+  /* ===== Design tokens ===== */
+  :root{
+    --bg:#0e1117;
+    --bg-soft:#12161f;
+    --panel:#161b26;
+    --panel-2:#1b2130;
+    --line:#252c3b;
+    --line-soft:#1e2431;
+    --text:#e7ebf3;
+    --text-dim:#98a2b3;
+    --text-faint:#657084;
+    --accent:#5b8cff;
+    --accent-soft:rgba(91,140,255,.14);
+    --ok:#3ddc97;
+    --warn:#ffb454;
+    --danger:#ff6b6b;
+    --radius:14px;
+    --radius-sm:9px;
+    --shadow:0 18px 48px rgba(0,0,0,.45);
+    --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,monospace;
+  }
+  html[data-theme="light"]{
+    --bg:#eef1f7;
+    --bg-soft:#e7ebf3;
+    --panel:#ffffff;
+    --panel-2:#f4f6fb;
+    --line:#d7dce7;
+    --line-soft:#e3e7f0;
+    --text:#111826;
+    --text-dim:#5b667a;
+    --text-faint:#8b95a7;
+    --accent:#2f6bef;
+    --accent-soft:rgba(47,107,239,.10);
+    --shadow:0 18px 40px rgba(23,38,70,.14);
+  }
+
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;background:
+      radial-gradient(1100px 620px at 12% -10%, rgba(91,140,255,.13), transparent 60%),
+      radial-gradient(900px 520px at 110% 8%, rgba(61,220,151,.08), transparent 55%),
+      var(--bg);
+    color:var(--text);
+    font:14px/1.5 "Inter","Noto Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+  .icon{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:0 0 auto}
+
+  /* ===== App shell ===== */
+  .app{
+    display:grid;grid-template-columns:76px 1fr;
+    height:100vh;max-height:100vh;
+  }
+
+  /* ===== Left rail ===== */
+  .rail{
+    display:flex;flex-direction:column;align-items:center;gap:6px;
+    padding:14px 0;border-right:1px solid var(--line-soft);
+    background:linear-gradient(180deg,rgba(255,255,255,.02),transparent 40%);
+  }
+  .logo{
+    width:40px;height:40px;border-radius:12px;display:grid;place-items:center;
+    background:linear-gradient(140deg,var(--accent),#7d5bff);
+    box-shadow:0 8px 20px rgba(91,140,255,.35);
+    margin-bottom:12px;color:#fff;font-weight:800;font-size:17px;letter-spacing:-.5px;
+  }
+  .rail-btn{
+    width:48px;height:48px;border-radius:13px;display:grid;place-items:center;
+    color:var(--text-dim);position:relative;transition:.15s;
+  }
+  .rail-btn:hover{background:var(--panel-2);color:var(--text)}
+  .rail-btn.active{background:var(--accent-soft);color:var(--accent)}
+  .rail-btn.active::before{
+    content:"";position:absolute;left:-14px;top:12px;bottom:12px;width:3px;
+    border-radius:3px;background:var(--accent);
+  }
+  .rail-btn .badge{
+    position:absolute;top:9px;right:9px;min-width:16px;height:16px;padding:0 4px;
+    border-radius:9px;background:var(--accent);color:#fff;font-size:10px;font-weight:700;
+    display:grid;place-items:center;
+  }
+  .rail-spacer{flex:1}
+  .rail-avatar{
+    width:34px;height:34px;border-radius:50%;background:var(--panel-2);
+    display:grid;place-items:center;color:var(--text-dim);font-size:12px;font-weight:700;
+  }
+
+  /* ===== Main column ===== */
+  .main{display:flex;flex-direction:column;min-width:0;min-height:0}
+
+  .topbar{
+    display:flex;align-items:center;gap:14px;
+    padding:12px 18px;border-bottom:1px solid var(--line-soft);
+  }
+  .title-wrap{display:flex;flex-direction:column;gap:1px;min-width:0}
+  .title{font-size:15px;font-weight:650;letter-spacing:-.2px}
+  .subtitle{font-size:12px;color:var(--text-faint)}
+  .topbar-spacer{flex:1}
+
+  .engine{
+    display:flex;align-items:center;gap:9px;padding:7px 12px 7px 10px;
+    border:1px solid var(--line);border-radius:999px;background:var(--panel);
+    transition:.15s;
+  }
+  .engine:hover{border-color:#33405c;background:var(--panel-2)}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px rgba(61,220,151,.15)}
+  .engine b{font-weight:600}
+  .engine span{color:var(--text-faint);font-size:12px}
+  .icon-btn{
+    width:36px;height:36px;border-radius:10px;display:grid;place-items:center;
+    color:var(--text-dim);border:1px solid transparent;transition:.15s;
+  }
+  .icon-btn:hover{background:var(--panel-2);color:var(--text);border-color:var(--line)}
+
+  /* ===== Views ===== */
+  .view{display:none;flex:1;min-height:0;padding:14px 18px 16px}
+  .view.active{display:flex;flex-direction:column;gap:12px}
+
+  /* ===== Language bar ===== */
+  .langbar{
+    display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+    background:var(--panel);border:1px solid var(--line-soft);
+    border-radius:var(--radius);padding:8px;
+  }
+  .lang{
+    display:flex;align-items:center;gap:8px;height:38px;padding:0 12px;
+    border-radius:var(--radius-sm);background:var(--panel-2);border:1px solid transparent;
+    transition:.15s;
+  }
+  .lang:hover{border-color:#33405c}
+  .lang .code{font-family:var(--mono);font-size:11px;color:var(--text-faint)}
+  .swap{
+    width:38px;height:38px;border-radius:var(--radius-sm);display:grid;place-items:center;
+    color:var(--accent);background:var(--accent-soft);
+  }
+  .swap:hover{filter:brightness(1.15)}
+  .lang-hint{font-size:12px;color:var(--text-faint);margin-left:4px}
+
+  /* ===== Editor area ===== */
+  .panes{flex:1;display:grid;grid-template-columns:1fr 1fr;gap:0;min-height:0}
+  .pane{
+    display:flex;flex-direction:column;min-height:0;
+    background:var(--panel);border:1px solid var(--line-soft);
+    border-radius:var(--radius);overflow:hidden;
+  }
+  .pane + .pane{margin-left:10px}
+  .pane-head{
+    display:flex;align-items:center;gap:8px;padding:9px 12px;
+    border-bottom:1px solid var(--line-soft);color:var(--text-faint);font-size:12px;
+  }
+  .pane-head .label{font-weight:600;letter-spacing:.02em;text-transform:uppercase;font-size:10.5px}
+  .pane-head .grow{flex:1}
+  .ghost{
+    display:flex;align-items:center;gap:6px;height:28px;padding:0 9px;border-radius:7px;
+    color:var(--text-dim);font-size:12px;
+  }
+  .ghost:hover{background:var(--panel-2);color:var(--text)}
+  .ghost .icon{width:15px;height:15px}
+  .editor{
+    flex:1;padding:16px 18px;overflow:auto;min-height:0;
+    font-size:16px;line-height:1.65;outline:none;
+  }
+  .editor[data-empty="true"]::before{content:attr(data-placeholder);color:var(--text-faint)}
+  .editor .detected{
+    display:inline-flex;align-items:center;gap:6px;margin-bottom:10px;
+    font-size:11px;color:var(--text-faint);background:var(--panel-2);
+    border:1px solid var(--line-soft);border-radius:999px;padding:3px 9px;
+  }
+  .editor .partial{color:var(--text-dim)}
+
+  /* vertical action stack between panes */
+  .mid-actions{display:none}
+
+  /* ===== Footer / status strip ===== */
+  .statusbar{
+    display:flex;align-items:center;gap:14px;
+    padding:10px 14px;border-top:1px solid var(--line-soft);
+    background:rgba(255,255,255,.015);
+  }
+  .stat{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-faint)}
+  .stat b{color:var(--text-dim);font-weight:600}
+  .toggle{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-dim)}
+  .switch{width:34px;height:20px;border-radius:999px;background:var(--panel-2);border:1px solid var(--line);position:relative}
+  .switch::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--text-faint);transition:.15s}
+  .switch.on{background:var(--accent-soft);border-color:rgba(91,140,255,.5)}
+  .switch.on::after{left:16px;background:var(--accent)}
+  .statusbar .grow{flex:1}
+  .model-chip{
+    display:flex;align-items:center;gap:8px;height:30px;padding:0 11px;border-radius:8px;
+    background:var(--panel-2);border:1px solid var(--line-soft);font-size:12px;color:var(--text-dim);
+  }
+  .model-chip b{color:var(--text);font-weight:600;font-family:var(--mono);font-size:11.5px}
+
+  /* ===== OCR view ===== */
+  .ocr-grid{flex:1;display:grid;grid-template-columns:1.15fr 1fr;gap:12px;min-height:0}
+  .card{
+    background:var(--panel);border:1px solid var(--line-soft);border-radius:var(--radius);
+    display:flex;flex-direction:column;min-height:0;overflow:hidden;
+  }
+  .card-head{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line-soft)}
+  .card-head .label{font-size:10.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--text-faint)}
+  .card-body{flex:1;min-height:0;overflow:auto;padding:12px}
+
+  .doc{
+    position:relative;border-radius:10px;overflow:hidden;
+    background:#f7f8fb;color:#1a2233;padding:22px;
+    outline:1px dashed rgba(255,255,255,.12);outline-offset:-1px;
+  }
+  .doc .d-title{font-size:15px;font-weight:700;margin:0 0 10px}
+  .doc .d-line{height:9px;border-radius:4px;background:#d9dfec;margin:7px 0}
+  .doc .d-line.s{width:62%}
+  .doc .d-line.m{width:84%}
+  .doc .d-img{height:56px;border-radius:6px;background:linear-gradient(120deg,#cfd8ef,#e7ecf7);margin:12px 0}
+  .box{
+    position:absolute;border:1.5px solid var(--accent);border-radius:4px;
+    background:rgba(91,140,255,.10);box-shadow:0 0 0 3px rgba(91,140,255,.14);
+  }
+  .box .n{
+    position:absolute;top:-9px;left:-9px;width:18px;height:18px;border-radius:5px;
+    background:var(--accent);color:#fff;font-size:10px;font-weight:700;
+    display:grid;place-items:center;font-family:var(--mono);
+  }
+  .ocrtools{display:flex;gap:8px;flex-wrap:wrap;padding:12px 14px 0}
+  .btn{
+    display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 13px;border-radius:9px;
+    background:var(--panel-2);border:1px solid var(--line-soft);color:var(--text-dim);font-size:12.5px;
+  }
+  .btn:hover{color:var(--text);border-color:#33405c}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+  .btn.primary:hover{filter:brightness(1.08)}
+
+  .block{
+    border:1px solid var(--line-soft);background:var(--panel-2);border-radius:10px;
+    padding:10px 12px;margin-bottom:9px;
+  }
+  .block .meta{display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:10.5px;color:var(--text-faint)}
+  .block .meta .tag{background:rgba(91,140,255,.15);color:#9dbaff;padding:1px 7px;border-radius:999px;font-family:var(--mono)}
+  .block .src{color:var(--text-dim);font-size:13px}
+  .block .dst{margin-top:6px;font-size:13.5px;color:var(--text);border-left:2px solid var(--accent);padding-left:9px}
+
+  /* ===== Dictation view ===== */
+  .dict-grid{flex:1;display:grid;grid-template-columns:300px 1fr;gap:12px;min-height:0}
+  .mic-panel{
+    background:var(--panel);border:1px solid var(--line-soft);border-radius:var(--radius);
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:20px;
+  }
+  .mic{
+    width:104px;height:104px;border-radius:50%;display:grid;place-items:center;
+    background:radial-gradient(circle at 40% 35%,rgba(91,140,255,.35),rgba(91,140,255,.10));
+    border:1px solid rgba(91,140,255,.5);color:#bcd0ff;position:relative;
+  }
+  .mic::after{
+    content:"";position:absolute;inset:-10px;border-radius:50%;
+    border:1px solid rgba(91,140,255,.25);animation:pulse 2.6s ease-out infinite;
+  }
+  @keyframes pulse{0%{transform:scale(.94);opacity:.9}70%{transform:scale(1.16);opacity:0}100%{opacity:0}}
+  .timer{font-family:var(--mono);font-size:26px;font-weight:600;letter-spacing:-.5px}
+  .levels{display:flex;align-items:flex-end;gap:3px;height:44px}
+  .levels i{width:4px;border-radius:3px;background:linear-gradient(180deg,var(--accent),rgba(91,140,255,.35));display:block}
+  .mic-meta{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+
+  .transcript{flex:1;padding:16px 18px;overflow:auto;font-size:16px;line-height:1.7}
+  .transcript .final{color:var(--text)}
+  .transcript .partial{color:var(--text-dim);border-bottom:1px dashed var(--text-faint)}
+  .transcript .stamp{display:block;font-family:var(--mono);font-size:10.5px;color:var(--text-faint);margin-top:10px}
+  .dict-actions{display:flex;gap:8px;padding:0 14px 12px}
+
+  .recent{border-top:1px solid var(--line-soft);padding:10px 14px 12px}
+  .recent .label{font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--text-faint);margin-bottom:8px}
+  .recent-item{
+    display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:9px;color:var(--text-dim);font-size:12.5px;
+  }
+  .recent-item:hover{background:var(--panel-2);color:var(--text)}
+  .recent-item time{font-family:var(--mono);font-size:10.5px;color:var(--text-faint)}
+
+  /* ===== Placeholder views ===== */
+  .placeholder{
+    flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;
+    border:1px dashed var(--line);border-radius:var(--radius);color:var(--text-faint);
+  }
+  .placeholder b{color:var(--text-dim);font-weight:600}
+
+  /* метка макета */
+  .mock-tag{
+    display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:999px;
+    border:1px dashed var(--line);color:var(--text-faint);font-size:10.5px;letter-spacing:.02em;
+    text-transform:uppercase;white-space:nowrap;
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- ================= LEFT RAIL ================= -->
+  <nav class="rail">
+    <div class="logo">F</div>
+
+    <button class="rail-btn active" data-view="translate" title="Перевод (Ctrl+1)">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M4 5h9M8.5 5v2c0 3.5-2 6.5-4.5 8"/><path d="M4.5 11c1.6 2.4 3.6 4 6 5"/><path d="M13 20l4-10 4 10M14.5 16h5"/></svg>
+    </button>
+    <button class="rail-btn" data-view="ocr" title="Распознавание текста (Ctrl+2)">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M8 12h8M8 9h5"/></svg>
+      <span class="badge">3</span>
+    </button>
+    <button class="rail-btn" data-view="dictation" title="Диктовка (Ctrl+3)">
+      <svg class="icon" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/></svg>
+    </button>
+    <button class="rail-btn" data-view="history" title="История (Ctrl+H)">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 8v5l3 2"/></svg>
+    </button>
+
+    <div class="rail-spacer"></div>
+
+    <button class="rail-btn" id="theme-btn" title="Светлая / тёмная тема">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M12 3v2M12 19v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M3 12h2M19 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/><circle cx="12" cy="12" r="3.5"/></svg>
+    </button>
+    <button class="rail-btn" data-view="settings" title="Настройки">
+      <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2 2 2 0 1 1-4 0 1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3 15a2 2 0 1 1 0-4 1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 10 4.6a2 2 0 1 1 4 0 1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9 2 2 0 1 1 0 4 1.7 1.7 0 0 0-1.5 1z"/></svg>
+    </button>
+  </nav>
+
+  <!-- ================= MAIN ================= -->
+  <div class="main">
+
+    <header class="topbar">
+      <div class="title-wrap">
+        <div class="title" id="view-title">Перевод</div>
+        <div class="subtitle" id="view-sub">Локальные модели · история сохраняется на диск</div>
+      </div>
+      <div class="topbar-spacer"></div>
+      <span class="mock-tag">макет v0.1</span>
+
+      <button class="engine" title="Источник перевода: нажмите, чтобы сменить движок">
+        <span class="dot"></span>
+        <b>Ollama</b>
+        <span>gemma3:4b</span>
+        <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px;color:var(--text-faint)"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+      <button class="icon-btn" title="Снимок экрана → OCR">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="2.6"/></svg>
+      </button>
+      <button class="icon-btn" title="Палитра команд (Ctrl+K)">
+        <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7.5 9h9M7.5 13h5.5"/></svg>
+      </button>
+    </header>
+
+    <!-- ---------- VIEW: TRANSLATE ---------- -->
+    <section class="view active" id="view-translate">
+      <div class="langbar">
+        <button class="lang"><span>Авто-определение</span><span class="code">AUTO</span>
+          <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px;color:var(--text-faint)"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+        <button class="swap" title="Поменять языки (Ctrl+S)">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M4 8h13l-3.5-3.5M20 16H7l3.5 3.5"/></svg>
+        </button>
+        <button class="lang"><span>Русский</span><span class="code">RU</span>
+          <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px;color:var(--text-faint)"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+        <span class="lang-hint">Ctrl+Enter — перевести · Ctrl+Shift+C — скопировать</span>
+      </div>
+
+      <div class="panes">
+        <div class="pane">
+          <div class="pane-head">
+            <span class="label">Оригинал</span>
+            <span class="grow"></span>
+            <button class="ghost" title="Вставить из буфера (Ctrl+V)">
+              <svg class="icon" viewBox="0 0 24 24"><rect x="8" y="3" width="12" height="16" rx="2"/><path d="M16 21H6a2 2 0 0 1-2-2V7"/></svg>
+              Вставить
+            </button>
+            <button class="ghost" title="Голосовой ввод">
+              <svg class="icon" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+            </button>
+            <button class="ghost" title="Картинка → OCR">
+              <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.8"/><path d="M21 16l-5-5-4 4-2-2-7 7"/></svg>
+            </button>
+            <button class="ghost" title="Очистить (Ctrl+Shift+X)">
+              <svg class="icon" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
+          </div>
+          <div class="editor" contenteditable="true" data-empty="true"
+               data-placeholder="Введите текст, вставьте из буфера или нажмите Ctrl+K для команд…">The quick brown fox jumps over the lazy dog.</div>
+        </div>
+
+        <div class="pane">
+          <div class="pane-head">
+            <span class="label">Перевод</span>
+            <div class="detected" style="margin:0 0 0 6px">
+              <span class="dot" style="width:6px;height:6px"></span> EN · 98%
+            </div>
+            <span class="grow"></span>
+            <button class="ghost" title="Озвучить (Ctrl+Shift+P)">
+              <svg class="icon" viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 6a9 9 0 0 1 0 12"/></svg>
+            </button>
+            <button class="ghost" title="Скопировать (Ctrl+Shift+C)">
+              <svg class="icon" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>
+              Копировать
+            </button>
+            <button class="ghost" title="В избранное">
+              <svg class="icon" viewBox="0 0 24 24"><path d="M12 4l2.4 5 5.6.8-4 4 1 5.6-5-2.7-5 2.7 1-5.6-4-4 5.6-.8z"/></svg>
+            </button>
+          </div>
+          <div class="editor">Быстрая коричневая лиса прыгает через ленивую собаку.</div>
+        </div>
+      </div>
+
+      <div class="statusbar">
+        <div class="toggle"><span class="switch on"></span>Автоперевод</div>
+        <div class="stat"><b>44</b>/5000 символов</div>
+        <div class="stat">отклик <b>380 мс</b></div>
+        <div class="grow"></div>
+        <button class="model-chip" title="Модель перевода">
+          <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>
+          модель <b>gemma3:4b</b>
+        </button>
+        <button class="model-chip" title="Голос озвучки">
+          <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px"><path d="M11 5L6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>
+          голос <b>ru-RU-Svetlana</b>
+        </button>
+      </div>
+    </section>
+
+    <!-- ---------- VIEW: OCR ---------- -->
+    <section class="view" id="view-ocr">
+      <div class="langbar">
+        <button class="lang"><span>Язык документа</span><span class="code">AUTO</span>
+          <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px;color:var(--text-faint)"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+        <button class="swap" title="Поменять направление перевода">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M4 8h13l-3.5-3.5M20 16H7l3.5 3.5"/></svg>
+        </button>
+        <button class="lang"><span>Русский</span><span class="code">RU</span>
+          <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px;color:var(--text-faint)"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+        <span class="lang-hint">3 блока · 96.4% уверенность средняя</span>
+      </div>
+
+      <div class="ocr-grid">
+        <div class="card">
+          <div class="card-head">
+            <span class="label">Изображение</span>
+            <span class="grow" style="flex:1"></span>
+            <button class="ghost">Снимок экрана</button>
+            <button class="ghost">Из буфера</button>
+            <button class="ghost">Файл…</button>
+          </div>
+          <div class="card-body">
+            <div class="doc">
+              <p class="d-title">Getting started with LocalAI</p>
+              <div class="d-line m"></div>
+              <div class="d-line"></div>
+              <div class="d-line s"></div>
+              <div class="d-img"></div>
+              <div class="d-line"></div>
+              <div class="d-line m"></div>
+              <div class="d-line s"></div>
+              <div class="box" style="left:14px;top:14px;width:230px;height:26px"><span class="n">1</span></div>
+              <div class="box" style="left:14px;top:52px;width:300px;height:60px"><span class="n">2</span></div>
+              <div class="box" style="left:14px;top:150px;width:250px;height:26px"><span class="n">3</span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span class="label">Распознанный текст</span>
+            <span class="grow" style="flex:1"></span>
+            <button class="ghost">Объединить всё</button>
+            <button class="ghost">Копировать</button>
+          </div>
+          <div class="card-body">
+            <div class="block">
+              <div class="meta"><span class="tag">1</span> EN · 99% · заголовок</div>
+              <div class="src">Getting started with LocalAI</div>
+              <div class="dst">Начало работы с LocalAI</div>
+            </div>
+            <div class="block">
+              <div class="meta"><span class="tag">2</span> EN · 97% · абзац</div>
+              <div class="src">Run any OpenAI-compatible model on your own machine. No cloud, no data leaves the device.</div>
+              <div class="dst">Запускайте любую OpenAI-совместимую модель на своём компьютере. Без облака, данные не покидают устройство.</div>
+            </div>
+            <div class="block">
+              <div class="meta"><span class="tag">3</span> EN · 93% · подпись</div>
+              <div class="src">Powered by Ollama</div>
+              <div class="dst">Работает на Ollama</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="statusbar">
+        <button class="btn primary">
+          <svg class="icon" viewBox="0 0 24 24" style="width:15px;height:15px"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M8 12h8"/></svg>
+          Снять область (Ctrl+Shift+S)
+        </button>
+        <div class="stat">OCR <b>tesseract 5</b></div>
+        <div class="grow"></div>
+        <div class="toggle"><span class="switch on"></span>Переводить сразу</div>
+      </div>
+    </section>
+
+    <!-- ---------- VIEW: DICTATION ---------- -->
+    <section class="view" id="view-dictation">
+      <div class="dict-grid">
+        <div class="mic-panel">
+          <button class="mic" title="Стоп / Старт (Ctrl+Shift+D)">
+            <svg class="icon" viewBox="0 0 24 24" style="width:38px;height:38px"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/></svg>
+          </button>
+          <div class="timer">00:12.4</div>
+          <div class="levels">
+            <i style="height:12px"></i><i style="height:26px"></i><i style="height:38px"></i><i style="height:20px"></i>
+            <i style="height:44px"></i><i style="height:30px"></i><i style="height:16px"></i><i style="height:34px"></i>
+            <i style="height:22px"></i><i style="height:40px"></i><i style="height:14px"></i><i style="height:28px"></i>
+            <i style="height:18px"></i><i style="height:36px"></i><i style="height:24px"></i><i style="height:10px"></i>
+          </div>
+          <div class="mic-meta">
+            <span class="model-chip">RU · авто-пунктуация</span>
+            <span class="model-chip"><b>whisper-large-v3</b></span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span class="label">Расшифровка</span>
+            <span class="grow" style="flex:1"></span>
+            <button class="ghost">Модель…</button>
+            <button class="ghost">Язык…</button>
+          </div>
+          <div class="transcript">
+            <span class="final">Сегодня разбираем главное окно переводчика.</span>
+            <span class="final"> Нужно, чтобы человек без инструкции понял, где вставить текст, где выбрать язык и как озвучить результат.</span>
+            <span class="stamp">00:08 · 96%</span><br>
+            <span class="final">Дальше — распознавание текста с экрана и диктовка</span>
+            <span class="partial"> голосом, с вставкой сразу в активное приложение…</span>
+          </div>
+          <div class="dict-actions">
+            <button class="btn primary">
+              <svg class="icon" viewBox="0 0 24 24" style="width:15px;height:15px"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg>
+              Вставить в активное окно
+            </button>
+            <button class="btn">Копировать</button>
+            <button class="btn">Очистить</button>
+            <span style="flex:1"></span>
+            <button class="btn">Перевести текст</button>
+          </div>
+          <div class="recent">
+            <div class="label">Недавние диктовки</div>
+            <div class="recent-item"><time>18:12</time> «Проверить сборку numpy и обновить пакеты» <span style="flex:1"></span><span style="color:var(--text-faint)">4.2 с</span></div>
+            <div class="recent-item"><time>17:58</time> «Записать в журнал, что ярлык переведён на системный бинарь» <span style="flex:1"></span><span style="color:var(--text-faint)">7.9 с</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ---------- VIEW: HISTORY / SETTINGS (заглушки) ---------- -->
+    <section class="view" id="view-history">
+      <div class="placeholder">
+        <svg class="icon" viewBox="0 0 24 24" style="width:34px;height:34px"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 8v5l3 2"/></svg>
+        <b>История</b>
+        <div>Переводы, OCR и диктовки — один журнал с поиском, тегами и экспортом.</div>
+      </div>
+    </section>
+    <section class="view" id="view-settings">
+      <div class="placeholder">
+        <svg class="icon" viewBox="0 0 24 24" style="width:34px;height:34px"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2 2 2 0 1 1-4 0 1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3 15a2 2 0 1 1 0-4 1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 10 4.6a2 2 0 1 1 4 0 1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9 2 2 0 1 1 0 4 1.7 1.7 0 0 0-1.5 1z"/></svg>
+        <b>Настройки</b>
+        <div>Движки, модели, горячие клавиши, тема, приватность.</div>
+      </div>
+    </section>
+
+  </div><!-- /main -->
+</div><!-- /app -->
+
+<script>
+  // ===== переключение видов =====
+  const titles = {
+    translate: ['Перевод', 'Локальные модели · история сохраняется на диск'],
+    ocr:       ['Распознавание текста', 'Снимок экрана, буфер обмена или файл · tesseract + LLM'],
+    dictation: ['Диктовка', 'Речь → текст на лету · вставка в активное окно'],
+    history:   ['История', 'Все операции в одном журнале'],
+    settings:  ['Настройки', 'Движки, модели, горячие клавиши']
+  };
+  const views = document.querySelectorAll('.view');
+  const buttons = document.querySelectorAll('.rail-btn[data-view]');
+  const titleEl = document.getElementById('view-title');
+  const subEl = document.getElementById('view-sub');
+
+  function show(name){
+    views.forEach(v => v.classList.toggle('active', v.id === 'view-' + name));
+    buttons.forEach(b => b.classList.toggle('active', b.dataset.view === name));
+    if (titles[name]){
+      titleEl.textContent = titles[name][0];
+      subEl.textContent = titles[name][1];
+    }
+  }
+  buttons.forEach(b => b.addEventListener('click', () => show(b.dataset.view)));
+
+  // хэш в URL, чтобы можно было открыть конкретный экран: mockup.html#ocr
+  const initial = location.hash.replace('#', '') || 'translate';
+  show(titles[initial] ? initial : 'translate');
+  window.addEventListener('hashchange', () => {
+    const n = location.hash.replace('#', '');
+    if (titles[n]) show(n);
+  });
+
+  // ===== тема =====
+  document.getElementById('theme-btn').addEventListener('click', () => {
+    const root = document.documentElement;
+    root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+  });
+
+  // ===== плейсхолдер в редакторе =====
+  document.querySelectorAll('.editor[contenteditable]').forEach(el => {
+    const update = () => el.dataset.empty = (el.textContent.trim() === '') ? 'true' : 'false';
+    el.addEventListener('input', update);
+    update();
+  });
+</script>
+</body>
+</html>

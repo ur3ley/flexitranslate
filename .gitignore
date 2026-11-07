@@ -1,0 +1,20 @@
+# build
+build/
+build-*/
+.cache/
+compile_commands.json
+
+# IDE
+.vscode/
+.idea/
+*.kdev4
+.kdev4/
+
+# OS / editor
+*.swp
+*~
+.DS_Store
+
+# local configs and secrets
+*.local.conf
+.env
