@@ -103,6 +103,33 @@ int main(int argc, char *argv[])
     // Настройки: SQLite, по строке на параметр (--set ключ=значение правит точечно).
     ConfigStore config;
 
+    // Виджетная часть (диалоги файлов и т.п.) должна совпадать по теме с QML:
+    // иначе на тёмном окне всплывает светлый диалог.
+    {
+        const QString themeSetting = config.value(QStringLiteral("ui.theme"),
+                                                  QStringLiteral("dark")).toString();
+        if (themeSetting != QLatin1String("light")) {
+            QApplication::setStyle(QStringLiteral("Fusion"));
+            QPalette p;
+            p.setColor(QPalette::Window, QColor(QStringLiteral("#161b26")));
+            p.setColor(QPalette::WindowText, QColor(QStringLiteral("#e7ebf3")));
+            p.setColor(QPalette::Base, QColor(QStringLiteral("#0e1117")));
+            p.setColor(QPalette::AlternateBase, QColor(QStringLiteral("#1b2130")));
+            p.setColor(QPalette::Text, QColor(QStringLiteral("#e7ebf3")));
+            p.setColor(QPalette::Button, QColor(QStringLiteral("#1b2130")));
+            p.setColor(QPalette::ButtonText, QColor(QStringLiteral("#e7ebf3")));
+            p.setColor(QPalette::BrightText, QColor(QStringLiteral("#ffffff")));
+            p.setColor(QPalette::Highlight, QColor(QStringLiteral("#5b8cff")));
+            p.setColor(QPalette::HighlightedText, QColor(QStringLiteral("#ffffff")));
+            p.setColor(QPalette::ToolTipBase, QColor(QStringLiteral("#1b2130")));
+            p.setColor(QPalette::ToolTipText, QColor(QStringLiteral("#e7ebf3")));
+            p.setColor(QPalette::PlaceholderText, QColor(QStringLiteral("#6a7484")));
+            p.setColor(QPalette::Disabled, QPalette::Text, QColor(QStringLiteral("#6a7484")));
+            p.setColor(QPalette::Disabled, QPalette::ButtonText, QColor(QStringLiteral("#6a7484")));
+            QApplication::setPalette(p);
+        }
+    }
+
     // Иконка окна: несколько размеров из ресурсов (PNG — не требует плагина SVG).
     QIcon appIcon;
     for (int size : {16, 22, 24, 32, 48, 64, 128, 256})

@@ -81,6 +81,9 @@ ApplicationWindow {
         if (opened.length > 0)
             win.addFiles(opened)
 
+        if (args.indexOf("--test-dialog") >= 0)
+            Qt.callLater(() => openDialog.open())
+
         if (args.indexOf("--print-geometry") >= 0)
             Qt.callLater(() => console.log("GEOM win", win.x, win.y, win.width, win.height))
     }
