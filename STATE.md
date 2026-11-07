@@ -6,7 +6,8 @@
 - **Что это**: офлайн-переводчик для Linux/KDE — перевод + OCR + диктовка + озвучка
 - **Стек (план)**: C++20, Qt 6 / QML (Qt Quick Controls), CMake; tesseract, whisper.cpp, piper/edge-tts
 - **Лицензия**: GPL-3.0-or-later. Код пишется с нуля (clean-room), не форк crow-translate
-- **Репозиторий**: приватный, удалённый адрес — TBD (см. «Known Issues»)
+- **Репозиторий**: приватный, `https://github.com/ur3ley/flexitranslate` (`origin`, ветка `main`).
+  Push по HTTPS через keyring (`gh auth setup-git`); SSH-ключ к GitHub не привязан.
 - **Расположение**: `@HOME@/projects/flexitranslate`
 
 ## Current Status

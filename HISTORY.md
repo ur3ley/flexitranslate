@@ -10,3 +10,5 @@
   строка языков, две панели-редактора, нижняя строка фактов, отдельные экраны OCR и диктовки,
   тёмная/светлая тема. Рендеры: `design/screenshots/{translate,ocr,dictation}.png`.
 - Разбор исходного окна crow-translate 4.1.0 и обоснование решений — `docs/DESIGN.md`.
+- Приватный репозиторий: `https://github.com/ur3ley/flexitranslate` (`main`, commit `19f8a7e`).
+  `gh` переавторизован (device flow, keyring), push по HTTPS — SSH-ключ к GitHub не привязан.
