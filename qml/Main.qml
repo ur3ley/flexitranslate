@@ -111,11 +111,8 @@ ApplicationWindow {
         win.sourceFiles = list
         win.syncResults()
         srcText.text = ""
-        // пока перевод не подключён: единственный готовый файл сразу открываем
-        // во второй панели «как есть»
-        if (win.sourceFiles.length === 1 && win.resultFiles.length === 1
-                && win.resultFiles[0].done)
-            win.viewIndex = 0
+        // по умолчанию показываем список файлов; содержимое открывает пользователь
+        win.viewIndex = -1
     }
 
     function removeFile(index) {
