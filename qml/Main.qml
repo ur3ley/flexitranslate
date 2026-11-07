@@ -27,6 +27,8 @@ ApplicationWindow {
     // результаты по файлам: {url, name, ext, status, done}
     property var resultFiles: []
     readonly property bool fileMode: sourceFiles.length > 0
+    // индекс файла, который сейчас открыт в просмотре (-1 — список)
+    property int viewIndex: -1
 
     // ---------- токены темы ----------
     QtObject {
@@ -84,6 +86,10 @@ ApplicationWindow {
         if (args.indexOf("--test-dialog") >= 0)
             Qt.callLater(() => openDialog.open())
 
+        const vi = args.indexOf("--view-result")
+        if (vi >= 0 && vi + 1 < args.length)
+            Qt.callLater(() => win.viewResult(parseInt(args[vi + 1])))
+
         if (args.indexOf("--print-geometry") >= 0)
             Qt.callLater(() => console.log("GEOM win", win.x, win.y, win.width, win.height))
     }
@@ -114,26 +120,46 @@ ApplicationWindow {
         win.syncResults()
     }
 
-    // В режиме файлов держим список результатов в том же порядке.
+    function isTextFile(ext) {
+        return ext === "txt" || ext === "md" || ext === "markdown"
+    }
+
+    // Результаты в том же порядке, что и входные файлы.
+    // Перевод пока не подключён: для текстовых файлов показываем их содержимое,
+    // для аудио результат появится после подключения STT.
     function syncResults() {
         const res = []
         for (let i = 0; i < win.sourceFiles.length; ++i) {
             const f = win.sourceFiles[i]
-            const old = win.resultFiles.find(r => r.url.toString() === f.url.toString())
-            res.push(old || {
+            const isText = isTextFile(f.ext)
+            const text = isText ? Files.readText(f.url) : ""
+            res.push({
                 url: f.url,
                 name: f.name,
                 ext: f.ext,
-                status: "ожидает обработки",
-                done: false
+                text: text,
+                done: isText,
+                status: isText ? "готово · " + text.length + " символов"
+                               : "расшифровка ещё не подключена"
             })
         }
         win.resultFiles = res
+        if (win.viewIndex >= res.length)
+            win.viewIndex = -1
     }
 
     function clearFiles() {
         win.sourceFiles = []
         win.resultFiles = []
+        win.viewIndex = -1
+    }
+
+    function viewResult(index) {
+        win.viewIndex = index
+    }
+
+    function closeView() {
+        win.viewIndex = -1
     }
 
     function pluralFiles(n) {
@@ -550,7 +576,7 @@ ApplicationWindow {
                     anchors.fill: parent
                     spacing: 0
 
-                    // панель: копировать слева, сохранить и прослушать справа
+                    // панель: назад/копировать слева, сохранить и прослушать справа
                     Rectangle {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 42
@@ -563,6 +589,16 @@ ApplicationWindow {
                             spacing: 4
 
                             PaneAction {
+                                visible: win.viewIndex >= 0
+                                iconName: "go-previous"
+                                tip: "Назад к списку файлов"
+                                hoverColor: th.panel2
+                                iconColor: th.dim
+                                onClicked: win.closeView()
+                            }
+
+                            PaneAction {
+                                visible: win.viewIndex < 0
                                 iconName: "edit-copy"
                                 tip: "Копировать перевод"
                                 hoverColor: th.panel2
@@ -570,16 +606,47 @@ ApplicationWindow {
                                 enabledAction: !win.fileMode && dstText.text.length > 0
                             }
 
-                            Item { Layout.fillWidth: true }
+                            Text {
+                                visible: win.viewIndex >= 0
+                                Layout.fillWidth: true
+                                Layout.leftMargin: 6
+                                text: win.resultFiles[win.viewIndex] ? win.resultFiles[win.viewIndex].name : ""
+                                color: th.dim
+                                font.pixelSize: 12
+                                elide: Text.ElideMiddle
+                            }
+
+                            Item {
+                                Layout.fillWidth: true
+                                visible: win.viewIndex < 0
+                            }
 
                             PaneAction {
                                 iconName: "document-save"
-                                tip: win.fileMode ? "Сохранить все результаты" : "Сохранить перевод в файл"
+                                tip: win.viewIndex >= 0 ? "Сохранить результат этого файла"
+                                                        : (win.fileMode ? "Сохранить все результаты"
+                                                                        : "Сохранить перевод в файл")
                                 hoverColor: th.panel2
                                 iconColor: th.dim
-                                enabledAction: win.fileMode ? win.resultFiles.length > 0
-                                                             : dstText.text.length > 0
-                                onClicked: win.saveText(win.fileMode ? "" : dstText.text, "перевод.txt")
+                                enabledAction: win.viewIndex >= 0
+                                               || (win.fileMode ? win.resultFiles.some(r => r.done)
+                                                                : dstText.text.length > 0)
+                                onClicked: {
+                                    if (win.viewIndex >= 0) {
+                                        const r = win.resultFiles[win.viewIndex]
+                                        win.saveText(r.text, r.name + ".txt")
+                                    } else if (win.fileMode) {
+                                        let all = ""
+                                        for (let i = 0; i < win.resultFiles.length; ++i) {
+                                            const r = win.resultFiles[i]
+                                            if (r.done)
+                                                all += "=== " + r.name + " ===\n" + r.text + "\n\n"
+                                        }
+                                        win.saveText(all, "переводы.txt")
+                                    } else {
+                                        win.saveText(dstText.text, "перевод.txt")
+                                    }
+                                }
                             }
 
                             PaneAction {
@@ -587,7 +654,7 @@ ApplicationWindow {
                                 tip: "Прослушать перевод"
                                 hoverColor: th.panel2
                                 iconColor: th.dim
-                                enabledAction: !win.fileMode && dstText.text.length > 0
+                                enabledAction: win.viewIndex < 0 && !win.fileMode && dstText.text.length > 0
                             }
                         }
 
@@ -604,7 +671,7 @@ ApplicationWindow {
                         id: dstList
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        visible: win.fileMode
+                        visible: win.fileMode && win.viewIndex < 0
                         clip: true
                         topMargin: 8
                         bottomMargin: 8
@@ -666,6 +733,7 @@ ApplicationWindow {
                                     hoverColor: th.panel2
                                     iconColor: th.dim
                                     enabledAction: modelData.done
+                                    onClicked: win.viewResult(index)
                                 }
 
                                 PaneAction {
@@ -674,7 +742,7 @@ ApplicationWindow {
                                     hoverColor: th.panel2
                                     iconColor: th.dim
                                     enabledAction: modelData.done
-                                    onClicked: win.saveText("", modelData.name + ".txt")
+                                    onClicked: win.saveText(modelData.text, modelData.name + ".txt")
                                 }
                             }
 
@@ -685,7 +753,27 @@ ApplicationWindow {
                     ScrollView {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        visible: !win.fileMode
+                        visible: win.viewIndex >= 0
+                        clip: true
+                        TextArea {
+                            id: viewText
+                            readOnly: true
+                            text: win.viewIndex >= 0 && win.resultFiles[win.viewIndex]
+                                  ? win.resultFiles[win.viewIndex].text : ""
+                            color: th.text
+                            font.pixelSize: 16
+                            wrapMode: TextArea.Wrap
+                            topPadding: 14
+                            leftPadding: 16
+                            rightPadding: 16
+                            background: Rectangle { color: "transparent" }
+                        }
+                    }
+
+                    ScrollView {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        visible: !win.fileMode && win.viewIndex < 0
                         TextArea {
                             id: dstText
                             readOnly: true
