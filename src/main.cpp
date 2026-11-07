@@ -109,7 +109,8 @@ int main(int argc, char *argv[])
         const QString themeSetting = config.value(QStringLiteral("ui.theme"),
                                                   QStringLiteral("dark")).toString();
         if (themeSetting != QLatin1String("light")) {
-            QApplication::setStyle(QStringLiteral("Fusion"));
+            // Стиль не подменяем: пусть будет системный (Breeze), иначе диалог рисует
+            // свои «иконки-контуры» вместо нормальных значков темы.
             QPalette p;
             p.setColor(QPalette::Window, QColor(QStringLiteral("#161b26")));
             p.setColor(QPalette::WindowText, QColor(QStringLiteral("#e7ebf3")));
@@ -143,18 +144,8 @@ int main(int argc, char *argv[])
         std::fflush(stdout);
         return 0;
     }
-    // Иконки действий: в тёмной теме берём «-dark»-вариант темы, иначе на тёмном фоне
-    // системные иконки почти не видны.
-    {
-        const QString themeSetting = config.value(QStringLiteral("ui.theme"),
-                                                  QStringLiteral("dark")).toString();
-        QString iconTheme = QIcon::themeName();
-        if (themeSetting != QLatin1String("light") && !iconTheme.endsWith(QLatin1String("-dark"))) {
-            const QString darkTheme = iconTheme + QStringLiteral("-dark");
-            if (QDir(QStringLiteral("/usr/share/icons/") + darkTheme).exists())
-                QIcon::setThemeName(darkTheme);
-        }
-    }
+    // Иконки: тему не подменяем (в KDE она системная), кнопки QML перекрашиваются
+    // через icon.color. Принудительный "breeze-dark" ломал значки в диалоге файлов.
 
     qmlRegisterSingletonInstance("FlexiTranslate", 1, 0, "Config", &config);
 
