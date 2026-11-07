@@ -49,8 +49,8 @@ Window {
 
     Connections {
         target: Config
-        function onChanged(group) {
-            if (group === "ui")
+        function onChanged(key) {
+            if (key === "ui.theme")
                 sw.light = (Config.value("ui.theme", "dark") === "light")
         }
     }

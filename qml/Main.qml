@@ -226,6 +226,8 @@ ApplicationWindow {
         function onChanged(key) {
             if (key.indexOf("toolbar.") === 0)
                 win.toolbarRevision++
+            else if (key === "ui.theme")
+                win.light = Config.value("ui.theme", "dark") === "light"
         }
     }
 
