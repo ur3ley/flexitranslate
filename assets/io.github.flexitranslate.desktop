@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=FlexiTranslate
+Name[ru]=FlexiTranslate
+GenericName=Translator
+GenericName[ru]=Переводчик
+Comment=Offline translation, OCR, dictation and speech
+Comment[ru]=Офлайн-перевод, распознавание текста, диктовка и озвучка
+Exec=flexitranslate %U
+Icon=io.github.flexitranslate
+Terminal=false
+Categories=Utility;TextTools;Education;
+Keywords=translate;translation;ocr;dictation;speech;tts;offline;
+Keywords[ru]=перевод;переводчик;ocr;диктовка;озвучка;офлайн;
+StartupNotify=true
+StartupWMClass=flexitranslate

@@ -47,11 +47,35 @@ src/        исходники приложения (пока пусто)
 
 ## Сборка
 
-Пока нечего собирать. Целевые зависимости (Arch/CachyOS):
+Зависимости (Arch/CachyOS):
 
 ```bash
-pacman -S qt6-base qt6-declarative cmake ninja tesseract
+pacman -S qt6-base qt6-declarative qt6-svg cmake ninja
 ```
+
+Сборка и запуск:
+
+```bash
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+./build/flexitranslate
+```
+
+Установка в домашний каталог (бинарь + ярлык + иконки):
+
+```bash
+cmake --install build --prefix "$HOME/.local"
+```
+
+Dev-флаги: `--view 0|1|2` (открыть экран), `--light` (светлая тема),
+`--selftest` (напечатать время до первого кадра и RSS, затем выйти).
+
+## Иконка
+
+Векторный источник — `assets/icons/flexitranslate.svg` (тёмная плитка, серая страница
+с картинкой, оранжевая страница с динамиком). Из него собираются PNG 22…512
+(`assets/icons/png/`) и символическая моно-версия для трея
+(`assets/icons/flexitranslate-symbolic.svg`).
 
 ## Лицензия
 
