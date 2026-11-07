@@ -15,7 +15,9 @@ Window {
     visible: false
     title: "Настройки"
     color: th.bg
-    flags: Qt.Dialog
+    // независимое окно: работает даже когда главное скрыто в трее
+    flags: Qt.Window
+    modality: Qt.NonModal
 
     property bool light: false
     property int section: 0

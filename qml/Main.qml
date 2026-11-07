@@ -84,6 +84,9 @@ ApplicationWindow {
         win.applyTheme()
 
         const args = Qt.application.arguments
+        if (args.indexOf("--hide-main") >= 0)
+            win.hide()
+
         if (args.indexOf("--settings") >= 0)
             win.openSettings()
         if (args.indexOf("--light") >= 0)
@@ -232,7 +235,21 @@ ApplicationWindow {
         }
     }
 
-    function openSettings() { settingsWin.show() }
+    // Окно настроек создаём отдельно (createObject(null)), чтобы оно не было
+    // дочерним к главному: иначе из трея его не открыть, пока главное скрыто.
+    property var settingsWindow: null
+
+    function openSettings() {
+        if (settingsWindow === null) {
+            const component = Qt.createComponent("SettingsWindow.qml")
+            if (component.status !== Component.Ready) {
+                console.log("SettingsWindow:", component.errorString())
+                return
+            }
+            settingsWindow = component.createObject(null)
+        }
+        settingsWindow.show()
+    }
 
     // Тема: "system" — по палитре системы, иначе явно тёмная/светлая.
     function applyTheme() {
@@ -1061,7 +1078,4 @@ ApplicationWindow {
         }
     }
 
-    SettingsWindow {
-        id: settingsWin
-    }
 }
