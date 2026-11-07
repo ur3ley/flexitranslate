@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// FlexiTranslate — главное окно (минимализм): панель кнопок + два поля.
+// FlexiTranslate — главное окно: панель быстрых кнопок + два поля с панелями действий.
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -18,6 +18,7 @@ ApplicationWindow {
 
     property bool light: false
     property bool sizeRestored: false
+    property int toolbarRevision: 0
 
     // ---------- токены темы ----------
     QtObject {
@@ -34,7 +35,6 @@ ApplicationWindow {
         readonly property color ok: win.light ? "#1f9e6a" : "#3ddc97"
     }
 
-    // минимальная ширина кнопки панели — по трём буквам
     TextMetrics {
         id: threeChars
         font.pixelSize: 13
@@ -69,8 +69,6 @@ ApplicationWindow {
             Qt.callLater(() => console.log("GEOM win", win.x, win.y, win.width, win.height))
     }
 
-    property int toolbarRevision: 0
-
     function toolbarButtons() {
         const all = Config.value("toolbar.buttons", ["1", "2", "3"])
         const limit = Config.value("toolbar.limit", 6)
@@ -100,6 +98,31 @@ ApplicationWindow {
     Shortcut { sequences: ["Ctrl+T"]; onActivated: win.toggleTheme() }
     Shortcut { sequences: ["Ctrl+,"]; onActivated: win.openSettings() }
 
+    // Кнопка панели действий: иконка из системной темы + подсказка.
+    // Цвета передаются снаружи: inline-компонент не видит id из окна.
+    component PaneAction: ToolButton {
+        property string iconName: ""
+        property string tip: ""
+        property color hoverColor: "transparent"
+        property color iconColor: "transparent"
+
+        icon.name: iconName
+        icon.color: iconColor
+        icon.width: 17
+        icon.height: 17
+        display: AbstractButton.IconOnly
+        implicitWidth: 32
+        implicitHeight: 30
+        padding: 0
+        background: Rectangle {
+            radius: 8
+            color: parent.hovered ? parent.hoverColor : "transparent"
+        }
+        ToolTip.visible: hovered
+        ToolTip.delay: 450
+        ToolTip.text: tip
+    }
+
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
@@ -125,28 +148,21 @@ ApplicationWindow {
 
                 Item { Layout.fillWidth: true }
 
-                Rectangle {
-                    width: 34
-                    height: 34
-                    radius: 9
-                    color: setHover.hovered ? th.panel2 : "transparent"
-
-                    Text {
-                        anchors.centerIn: parent
-                        text: "⚙"
-                        color: th.dim
-                        font.pixelSize: 17
+                ToolButton {
+                    id: settingsBtn
+                    icon.name: "configure"
+                    icon.color: th.dim
+                    icon.width: 17
+                    icon.height: 17
+                    display: AbstractButton.IconOnly
+                    implicitWidth: 34
+                    implicitHeight: 34
+                    background: Rectangle {
+                        radius: 9
+                        color: settingsBtn.hovered ? th.panel2 : "transparent"
                     }
-
-                    HoverHandler { id: setHover }
-
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: win.openSettings()
-                    }
-
-                    ToolTip.visible: setHover.hovered
+                    onClicked: win.openSettings()
+                    ToolTip.visible: hovered
                     ToolTip.delay: 400
                     ToolTip.text: "Настройки (Ctrl+,)"
                 }
@@ -160,7 +176,7 @@ ApplicationWindow {
             }
         }
 
-        // ---------- панель кнопок ----------
+        // ---------- панель быстрых кнопок ----------
         Item {
             Layout.fillWidth: true
             Layout.preferredHeight: 56
@@ -185,8 +201,6 @@ ApplicationWindow {
                         radius: 9
                         color: chipHover.hovered ? th.accentSoft : th.panel2
                         border.color: th.line
-
-                        // ширина по тексту, но не уже трёх букв
                         width: Math.max(win.minChipWidth, chipLabel.implicitWidth + 26)
 
                         Text {
@@ -215,7 +229,7 @@ ApplicationWindow {
             }
         }
 
-        // ---------- два поля ----------
+        // ---------- два поля с панелями действий ----------
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -224,7 +238,7 @@ ApplicationWindow {
             Layout.bottomMargin: 18
             spacing: 12
 
-            // источник
+            // ---- источник ----
             Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
@@ -233,69 +247,75 @@ ApplicationWindow {
                 border.color: th.line
                 clip: true
 
-                ScrollView {
+                ColumnLayout {
                     anchors.fill: parent
-                    TextArea {
-                        id: srcText
-                        placeholderText: "Введите текст или вставьте из буфера…"
-                        color: th.text
-                        placeholderTextColor: th.faint
-                        font.pixelSize: 17
-                        wrapMode: TextArea.Wrap
-                        topPadding: 16
-                        leftPadding: 18
-                        rightPadding: 18
-                        background: Rectangle { color: "transparent" }
-                    }
-                }
+                    spacing: 0
 
-                // действия — только при наведении
-                Row {
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.margins: 10
-                    spacing: 2
-                    opacity: srcHover.hovered || srcText.activeFocus ? 1 : 0
-                    Behavior on opacity { NumberAnimation { duration: 120 } }
-
+                    // панель: микрофон слева, буфер справа
                     Rectangle {
-                        width: 30; height: 30; radius: 8
-                        color: pasteHover.hovered ? th.panel2 : "transparent"
-                        Text {
-                            anchors.centerIn: parent
-                            text: "⎘"; color: th.dim; font.pixelSize: 13
-                        }
-                        HoverHandler { id: pasteHover }
-                        MouseArea {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 42
+                        color: "transparent"
+
+                        RowLayout {
                             anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                srcText.text = ""
-                                srcText.forceActiveFocus()
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 10
+                            spacing: 4
+
+                            PaneAction {
+                                iconName: "audio-input-microphone"
+                                tip: "Диктовать текст"
+                                hoverColor: th.panel2
+                                iconColor: th.dim
+                            }
+
+                            Item { Layout.fillWidth: true }
+
+                            PaneAction {
+                                iconName: "edit-paste"
+                                tip: "Вставить из буфера (Ctrl+V)"
+                                hoverColor: th.panel2
+                                iconColor: th.dim
+                            }
+
+                            PaneAction {
+                                iconName: "edit-clear"
+                                tip: "Очистить поле"
+                                hoverColor: th.panel2
+                                iconColor: th.dim
+                                onClicked: srcText.text = ""
                             }
                         }
+
+                        Rectangle {
+                            width: parent.width
+                            height: 1
+                            anchors.bottom: parent.bottom
+                            color: th.line
+                        }
                     }
 
-                    Rectangle {
-                        width: 30; height: 30; radius: 8
-                        color: clearHover.hovered ? th.panel2 : "transparent"
-                        Text {
-                            anchors.centerIn: parent
-                            text: "✕"; color: th.dim; font.pixelSize: 13
-                        }
-                        HoverHandler { id: clearHover }
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: srcText.text = ""
+                    ScrollView {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        TextArea {
+                            id: srcText
+                            placeholderText: "Введите текст или вставьте из буфера…"
+                            color: th.text
+                            placeholderTextColor: th.faint
+                            font.pixelSize: 17
+                            wrapMode: TextArea.Wrap
+                            topPadding: 14
+                            leftPadding: 16
+                            rightPadding: 16
+                            background: Rectangle { color: "transparent" }
                         }
                     }
                 }
-
-                HoverHandler { id: srcHover }
             }
 
-            // результат
+            // ---- результат (зеркально) ----
             Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
@@ -304,52 +324,65 @@ ApplicationWindow {
                 border.color: th.line
                 clip: true
 
-                ScrollView {
+                ColumnLayout {
                     anchors.fill: parent
-                    TextArea {
-                        readOnly: true
-                        placeholderText: "Перевод появится здесь"
-                        placeholderTextColor: th.faint
-                        color: th.text
-                        font.pixelSize: 17
-                        wrapMode: TextArea.Wrap
-                        topPadding: 16
-                        leftPadding: 18
-                        rightPadding: 18
-                        background: Rectangle { color: "transparent" }
+                    spacing: 0
+
+                    // панель: буфер слева, прослушать справа
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 42
+                        color: "transparent"
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 10
+                            spacing: 4
+
+                            PaneAction {
+                                iconName: "edit-copy"
+                                tip: "Копировать перевод"
+                                hoverColor: th.panel2
+                                iconColor: th.dim
+                            }
+
+                            Item { Layout.fillWidth: true }
+
+                            PaneAction {
+                                iconName: "media-playback-start"
+                                tip: "Прослушать перевод"
+                                hoverColor: th.panel2
+                                iconColor: th.dim
+                            }
+                        }
+
+                        Rectangle {
+                            width: parent.width
+                            height: 1
+                            anchors.bottom: parent.bottom
+                            color: th.line
+                        }
+                    }
+
+                    ScrollView {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        TextArea {
+                            id: dstText
+                            readOnly: true
+                            placeholderText: "Перевод появится здесь"
+                            placeholderTextColor: th.faint
+                            color: th.text
+                            font.pixelSize: 17
+                            wrapMode: TextArea.Wrap
+                            topPadding: 14
+                            leftPadding: 16
+                            rightPadding: 16
+                            background: Rectangle { color: "transparent" }
+                        }
                     }
                 }
-
-                Row {
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.margins: 10
-                    spacing: 2
-                    opacity: dstHover.hovered ? 1 : 0
-                    Behavior on opacity { NumberAnimation { duration: 120 } }
-
-                    Rectangle {
-                        width: 30; height: 30; radius: 8
-                        color: copyHover.hovered ? th.panel2 : "transparent"
-                        Text {
-                            anchors.centerIn: parent
-                            text: "⧉"; color: th.dim; font.pixelSize: 13
-                        }
-                        HoverHandler { id: copyHover }
-                    }
-
-                    Rectangle {
-                        width: 30; height: 30; radius: 8
-                        color: speakHover.hovered ? th.panel2 : "transparent"
-                        Text {
-                            anchors.centerIn: parent
-                            text: "♪"; color: th.dim; font.pixelSize: 13
-                        }
-                        HoverHandler { id: speakHover }
-                    }
-                }
-
-                HoverHandler { id: dstHover }
             }
         }
     }

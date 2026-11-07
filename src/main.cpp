@@ -3,6 +3,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QDir>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QElapsedTimer>
@@ -98,14 +99,15 @@ int main(int argc, char *argv[])
     // «Basic» — предсказуемая база: всё оформление задаёт наша QML-тема.
     QQuickStyle::setStyle(QStringLiteral("Basic"));
 
+    // Настройки: SQLite, по строке на параметр (--set ключ=значение правит точечно).
+    ConfigStore config;
+
     // Иконка окна: несколько размеров из ресурсов (PNG — не требует плагина SVG).
     QIcon appIcon;
     for (int size : {16, 22, 24, 32, 48, 64, 128, 256})
         appIcon.addFile(QStringLiteral(":/icons/flexitranslate-%1.png").arg(size));
     QGuiApplication::setWindowIcon(appIcon);
 
-    // Настройки: SQLite, по строке на параметр (--set ключ=значение правит точечно).
-    ConfigStore config;
     const QStringList changedKeys = config.applyCommandLine(app.arguments());
     if (!changedKeys.isEmpty()) {
         std::printf("FlexiTranslate: обновлено в %s: %s\n",
@@ -113,6 +115,19 @@ int main(int argc, char *argv[])
         std::fflush(stdout);
         return 0;
     }
+    // Иконки действий: в тёмной теме берём «-dark»-вариант темы, иначе на тёмном фоне
+    // системные иконки почти не видны.
+    {
+        const QString themeSetting = config.value(QStringLiteral("ui.theme"),
+                                                  QStringLiteral("dark")).toString();
+        QString iconTheme = QIcon::themeName();
+        if (themeSetting != QLatin1String("light") && !iconTheme.endsWith(QLatin1String("-dark"))) {
+            const QString darkTheme = iconTheme + QStringLiteral("-dark");
+            if (QDir(QStringLiteral("/usr/share/icons/") + darkTheme).exists())
+                QIcon::setThemeName(darkTheme);
+        }
+    }
+
     qmlRegisterSingletonInstance("FlexiTranslate", 1, 0, "Config", &config);
 
     QQmlApplicationEngine engine;
