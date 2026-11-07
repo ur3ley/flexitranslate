@@ -441,61 +441,123 @@ ApplicationWindow {
                 anchors.fill: parent
                 spacing: 8
 
-                // пресеты: горизонтальная прокрутка, чтобы бар мог заполняться
-                Flickable {
+                // пресеты: сколько помещается — столько видно, остальные в прокрутке.
+                // При изменении ширины окна кнопки выезжают из скрытой части и обратно.
+                Item {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 38
-                    contentWidth: presetRow.width
-                    contentHeight: presetRow.height
-                    clip: true
-                    boundsBehavior: Flickable.StopAtBounds
-                    interactive: presetRow.width > width
 
-                    Row {
-                        id: presetRow
-                        spacing: 8
+                    Flickable {
+                        id: presetFlick
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        anchors.left: parent.left
+                        anchors.leftMargin: presetFlick.canLeft ? 30 : 0
+                        anchors.right: parent.right
+                        anchors.rightMargin: 30
+                        contentWidth: presetRow.width
+                        contentHeight: presetRow.height
+                        clip: true
+                        boundsBehavior: Flickable.StopAtBounds
+                        interactive: presetRow.width > width
 
-                        Repeater {
-                            model: {
-                                win.toolbarRevision
-                                return win.toolbarButtons()
+                        readonly property bool canLeft: contentX > 1
+                        readonly property bool canRight: contentX + width < presetRow.width - 1
+
+                        WheelHandler {
+                            onWheel: (event) => {
+                                const max = Math.max(0, presetFlick.contentWidth - presetFlick.width)
+                                const delta = event.angleDelta.y !== 0 ? event.angleDelta.y
+                                                                       : event.angleDelta.x
+                                presetFlick.contentX = Math.max(0, Math.min(max, presetFlick.contentX - delta))
                             }
+                        }
 
-                            delegate: Rectangle {
-                                id: chip
-                                required property int index
-                                required property var modelData
+                        Row {
+                            id: presetRow
+                            spacing: 8
 
-                                height: 34
-                                radius: 9
-                                color: win.activePreset === index ? th.accentSoft
-                                                                  : (chipHover.hovered ? th.panel2 : th.panel)
-                                border.color: win.activePreset === index ? th.accent : th.line
-                                width: Math.max(win.minChipWidth, chipLabel.implicitWidth + 26)
-
-                                Text {
-                                    id: chipLabel
-                                    anchors.centerIn: parent
-                                    text: chip.modelData
-                                    color: win.activePreset === index ? th.accent
-                                                                       : (chipHover.hovered ? th.text : th.dim)
-                                    font.pixelSize: 13
+                            Repeater {
+                                model: {
+                                    win.toolbarRevision
+                                    return win.toolbarButtons()
                                 }
 
-                                HoverHandler { id: chipHover }
+                                delegate: Rectangle {
+                                    id: chip
+                                    required property int index
+                                    required property var modelData
 
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: win.activePreset = (win.activePreset === index ? -1 : index)
+                                    height: 34
+                                    radius: 9
+                                    color: win.activePreset === index ? th.accentSoft
+                                                                      : (chipHover.hovered ? th.panel2 : th.panel)
+                                    border.color: win.activePreset === index ? th.accent : th.line
+                                    width: Math.max(win.minChipWidth, chipLabel.implicitWidth + 26)
+
+                                    Text {
+                                        id: chipLabel
+                                        anchors.centerIn: parent
+                                        text: chip.modelData
+                                        color: win.activePreset === index ? th.accent
+                                                                           : (chipHover.hovered ? th.text : th.dim)
+                                        font.pixelSize: 13
+                                    }
+
+                                    HoverHandler { id: chipHover }
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: win.activePreset = (win.activePreset === index ? -1 : index)
+                                    }
+
+                                    ToolTip.visible: chipHover.hovered
+                                    ToolTip.delay: 500
+                                    ToolTip.text: win.activePreset === index
+                                                  ? qsTr("Пресет выбран (промпт пока не назначен)")
+                                                  : qsTr("Выбрать пресет обработки")
                                 }
-
-                                ToolTip.visible: chipHover.hovered
-                                ToolTip.delay: 500
-                                ToolTip.text: win.activePreset === index
-                                              ? qsTr("Пресет выбран (промпт пока не назначен)")
-                                              : qsTr("Выбрать пресет обработки")
                             }
+
+                        }
+                    }
+
+                    // стрелки появляются только когда кнопки не помещаются
+                    Rectangle {
+                        visible: presetFlick.canLeft
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 26; height: 34; radius: 9
+                        color: th.bg
+                        border.color: th.line
+                        Text {
+                            anchors.centerIn: parent
+                            text: "‹"; color: th.dim; font.pixelSize: 16
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: presetFlick.contentX = Math.max(0, presetFlick.contentX - presetFlick.width * 0.8)
+                        }
+                    }
+
+                    Rectangle {
+                        visible: presetFlick.canRight
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 26; height: 34; radius: 9
+                        color: th.bg
+                        border.color: th.line
+                        Text {
+                            anchors.centerIn: parent
+                            text: "›"; color: th.dim; font.pixelSize: 16
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: presetFlick.contentX = Math.min(presetFlick.contentWidth - presetFlick.width,
+                                                                      presetFlick.contentX + presetFlick.width * 0.8)
                         }
                     }
                 }
