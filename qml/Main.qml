@@ -14,7 +14,8 @@ ApplicationWindow {
     height: 720
     minimumWidth: 720
     minimumHeight: 480
-    visible: true
+    // Старт «свёрнутым» — решается в Component.onCompleted по настройке.
+    visible: false
     title: "FlexiTranslate"
     color: th.bg
 
@@ -81,6 +82,10 @@ ApplicationWindow {
         win.width = Config.value("ui.windowWidth", 1100)
         win.height = Config.value("ui.windowHeight", 720)
         win.sizeRestored = true
+
+        const startMinimized = Config.value("ui.startMinimized", false)
+        const forceShow = args.indexOf("--show") >= 0 || args.indexOf("--grab") >= 0
+        win.visible = !startMinimized || forceShow
         win.applyTheme()
 
         const args = Qt.application.arguments

@@ -230,6 +230,15 @@ Window {
                         }
 
                         SettingCard {
+                            label: qsTr("Запускать свёрнутым")
+                            hint: qsTr("Приложение стартует в трее, главное окно не показывается.")
+                            Switch {
+                                checked: Config.value("ui.startMinimized", false)
+                                onToggled: Config.setValue("ui.startMinimized", checked)
+                            }
+                        }
+
+                        SettingCard {
                             label: qsTr("Файлы настроек")
                             hint: Config.databasePath()
                             Button {
