@@ -127,6 +127,21 @@ int main(int argc, char *argv[])
     if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst()))
         setupTray(app, window, QIcon::fromTheme(QStringLiteral("io.github.flexitranslate"), appIcon));
 
+    // --grab ПУТЬ: сохранить содержимое окна в PNG (для скриншотов без композитора).
+    const QStringList args = app.arguments();
+    const int grabIndex = args.indexOf(QStringLiteral("--grab"));
+    if (grabIndex >= 0 && grabIndex + 1 < args.size()) {
+        const QString path = args.at(grabIndex + 1);
+        if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst())) {
+            QTimer::singleShot(600, &app, [window, path]() {
+                window->grabWindow().save(path);
+                std::printf("GRAB %s\n", qPrintable(path));
+                std::fflush(stdout);
+                QCoreApplication::quit();
+            });
+        }
+    }
+
     if (isSelfTest(app)) {
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
         if (window) {

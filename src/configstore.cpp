@@ -82,6 +82,12 @@ QVariantMap ConfigStore::defaults()
         {QStringLiteral("ui.windowWidth"), 1280},
         {QStringLiteral("ui.windowHeight"), 820},
 
+        // панель быстрых кнопок (главное окно)
+        {QStringLiteral("toolbar.limit"), 6},
+        {QStringLiteral("toolbar.buttons"), QStringList{QStringLiteral("1"),
+                                                        QStringLiteral("2"),
+                                                        QStringLiteral("3")}},
+
         // перевод
         {QStringLiteral("translate.provider"), QStringLiteral("ollama")},
         {QStringLiteral("translate.model"), QStringLiteral("gemma3:4b")},

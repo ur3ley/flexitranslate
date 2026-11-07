@@ -185,6 +185,18 @@ Window {
                         }
 
                         SettingCard {
+                            label: "Кнопок на панели"
+                            hint: "Сколько кнопок показывать в главном окне (1–12). Ширина кнопки — по тексту, но не уже трёх букв."
+                            SpinBox {
+                                from: 1
+                                to: 12
+                                value: Config.value("toolbar.limit", 6)
+                                editable: true
+                                onValueModified: Config.setValue("toolbar.limit", value)
+                            }
+                        }
+
+                        SettingCard {
                             label: "Язык интерфейса"
                             hint: "Русский и английский появятся вместе с переводами строк."
                             ComboBox {
