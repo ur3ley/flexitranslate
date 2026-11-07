@@ -12,6 +12,8 @@ qt_add_executable(flexitranslate
     src/main.cpp
     src/configstore.cpp
     src/configstore.h
+    src/fileservice.cpp
+    src/fileservice.h
 )
 
 # QML вшивается в бинарь: единый исполняемый файл без внешних .qml

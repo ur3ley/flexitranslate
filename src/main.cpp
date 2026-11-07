@@ -17,6 +17,7 @@
 #include <QTimer>
 
 #include "configstore.h"
+#include "fileservice.h"
 
 #include <cstdio>
 
@@ -129,6 +130,9 @@ int main(int argc, char *argv[])
     }
 
     qmlRegisterSingletonInstance("FlexiTranslate", 1, 0, "Config", &config);
+
+    FileService files;
+    qmlRegisterSingletonInstance("FlexiTranslate", 1, 0, "Files", &files);
 
     QQmlApplicationEngine engine;
     QObject::connect(

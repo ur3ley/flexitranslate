@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// FlexiTranslate — главное окно: панель быстрых кнопок + два поля с панелями действий.
+// FlexiTranslate — главное окно: панель быстрых кнопок, два поля с панелями действий,
+// режим пакетной обработки файлов (в полях — имена файлов, а не содержимое).
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Dialogs
 import FlexiTranslate 1.0
 
 ApplicationWindow {
@@ -20,6 +22,12 @@ ApplicationWindow {
     property bool sizeRestored: false
     property int toolbarRevision: 0
 
+    // входные файлы: {url, name, ext, size}
+    property var sourceFiles: []
+    // результаты по файлам: {url, name, ext, status, done}
+    property var resultFiles: []
+    readonly property bool fileMode: sourceFiles.length > 0
+
     // ---------- токены темы ----------
     QtObject {
         id: th
@@ -33,6 +41,7 @@ ApplicationWindow {
         readonly property color accent: win.light ? "#2f6bef" : "#5b8cff"
         readonly property color accentSoft: win.light ? "#dbe6ff" : "#1e2a4d"
         readonly property color ok: win.light ? "#1f9e6a" : "#3ddc97"
+        readonly property color warn: win.light ? "#b8730f" : "#e0a44a"
     }
 
     TextMetrics {
@@ -65,8 +74,83 @@ ApplicationWindow {
             win.openSettings()
         if (args.indexOf("--light") >= 0)
             win.light = true
+        const opened = []
+        for (let i = 0; i < args.length; ++i)
+            if (args[i] === "--open" && i + 1 < args.length)
+                opened.push("file://" + args[i + 1])
+        if (opened.length > 0)
+            win.addFiles(opened)
+
         if (args.indexOf("--print-geometry") >= 0)
             Qt.callLater(() => console.log("GEOM win", win.x, win.y, win.width, win.height))
+    }
+
+    // ---------- файлы ----------
+    function addFiles(urls) {
+        const list = win.sourceFiles.slice()
+        for (let i = 0; i < urls.length; ++i) {
+            const url = urls[i]
+            if (list.some(f => f.url.toString() === url.toString()))
+                continue
+            list.push({
+                url: url,
+                name: Files.name(url),
+                ext: Files.suffix(url),
+                size: Files.sizeKb(url)
+            })
+        }
+        win.sourceFiles = list
+        win.syncResults()
+        srcText.text = ""
+    }
+
+    function removeFile(index) {
+        const list = win.sourceFiles.slice()
+        list.splice(index, 1)
+        win.sourceFiles = list
+        win.syncResults()
+    }
+
+    // В режиме файлов держим список результатов в том же порядке.
+    function syncResults() {
+        const res = []
+        for (let i = 0; i < win.sourceFiles.length; ++i) {
+            const f = win.sourceFiles[i]
+            const old = win.resultFiles.find(r => r.url.toString() === f.url.toString())
+            res.push(old || {
+                url: f.url,
+                name: f.name,
+                ext: f.ext,
+                status: "ожидает обработки",
+                done: false
+            })
+        }
+        win.resultFiles = res
+    }
+
+    function clearFiles() {
+        win.sourceFiles = []
+        win.resultFiles = []
+    }
+
+    function pluralFiles(n) {
+        const m10 = n % 10
+        const m100 = n % 100
+        if (m10 === 1 && m100 !== 11)
+            return n + " файл"
+        if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14))
+            return n + " файла"
+        return n + " файлов"
+    }
+
+    function formatSize(kb) {
+        return kb >= 1024 ? (kb / 1024).toFixed(1) + " МБ" : Math.max(1, Math.round(kb)) + " КБ"
+    }
+
+    function saveText(text, suggestedName) {
+        saveDialog.pendingText = text
+        saveDialog.currentFile = "file://" + suggestedName
+        saveDialog.open()
     }
 
     function toolbarButtons() {
@@ -98,6 +182,33 @@ ApplicationWindow {
     Shortcut { sequences: ["Ctrl+T"]; onActivated: win.toggleTheme() }
     Shortcut { sequences: ["Ctrl+,"]; onActivated: win.openSettings() }
 
+    // ---------- диалоги ----------
+    FileDialog {
+        id: openDialog
+        title: "Файлы для обработки"
+        fileMode: FileDialog.OpenFiles
+        nameFilters: [
+            "Аудио (*.wav *.mp3 *.flac *.ogg *.m4a *.opus *.aac)",
+            "Текст (*.txt *.md)",
+            "Все файлы (*)"
+        ]
+        onAccepted: win.addFiles(selectedFiles)
+    }
+
+    FileDialog {
+        id: saveDialog
+        title: "Сохранить результат"
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "txt"
+        nameFilters: ["Текст (*.txt)", "Markdown (*.md)"]
+        property string pendingText: ""
+
+        onAccepted: {
+            if (saveDialog.pendingText.length > 0)
+                Files.writeText(selectedFile, saveDialog.pendingText)
+        }
+    }
+
     // Кнопка панели действий: иконка из системной темы + подсказка.
     // Цвета передаются снаружи: inline-компонент не видит id из окна.
     component PaneAction: ToolButton {
@@ -105,15 +216,17 @@ ApplicationWindow {
         property string tip: ""
         property color hoverColor: "transparent"
         property color iconColor: "transparent"
+        property bool enabledAction: true
 
         icon.name: iconName
-        icon.color: iconColor
+        icon.color: enabledAction ? iconColor : "#4c5566"
         icon.width: 17
         icon.height: 17
         display: AbstractButton.IconOnly
         implicitWidth: 32
         implicitHeight: 30
         padding: 0
+        enabled: enabledAction
         background: Rectangle {
             radius: 8
             color: parent.hovered ? parent.hoverColor : "transparent"
@@ -121,6 +234,70 @@ ApplicationWindow {
         ToolTip.visible: hovered
         ToolTip.delay: 450
         ToolTip.text: tip
+    }
+
+    // Строка файла в списке входа
+    component FileRow: Rectangle {
+        id: fileRow
+        property string fileName: ""
+        property string fileExt: ""
+        property string fileMeta: ""
+        property bool removable: true
+        signal removeRequested()
+
+        height: 46
+        radius: 10
+        color: hover.hovered ? th.panel2 : "transparent"
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 10
+            anchors.rightMargin: 8
+            spacing: 10
+
+            Rectangle {
+                width: 34
+                height: 24
+                radius: 6
+                color: th.panel2
+                border.color: th.line
+                Text {
+                    anchors.centerIn: parent
+                    text: fileRow.fileExt.toUpperCase().slice(0, 4)
+                    color: th.faint
+                    font.pixelSize: 9
+                    font.bold: true
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 1
+                Text {
+                    Layout.fillWidth: true
+                    text: fileRow.fileName
+                    color: th.text
+                    font.pixelSize: 13
+                    elide: Text.ElideMiddle
+                }
+                Text {
+                    text: fileRow.fileMeta
+                    color: th.faint
+                    font.pixelSize: 10
+                }
+            }
+
+            PaneAction {
+                iconName: "edit-delete"
+                tip: "Убрать файл"
+                visible: fileRow.removable
+                hoverColor: th.panel2
+                iconColor: th.faint
+                onClicked: fileRow.removeRequested()
+            }
+        }
+
+        HoverHandler { id: hover }
     }
 
     ColumnLayout {
@@ -144,6 +321,13 @@ ApplicationWindow {
                     color: th.text
                     font.pixelSize: 14
                     font.bold: true
+                }
+
+                Text {
+                    visible: win.fileMode
+                    text: win.pluralFiles(win.sourceFiles.length)
+                    color: th.faint
+                    font.pixelSize: 11
                 }
 
                 Item { Layout.fillWidth: true }
@@ -189,7 +373,7 @@ ApplicationWindow {
 
                 Repeater {
                     model: {
-                        win.toolbarRevision // пересобирать при изменении настроек
+                        win.toolbarRevision
                         return win.toolbarButtons()
                     }
 
@@ -229,7 +413,7 @@ ApplicationWindow {
             }
         }
 
-        // ---------- два поля с панелями действий ----------
+        // ---------- два поля ----------
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -251,7 +435,7 @@ ApplicationWindow {
                     anchors.fill: parent
                     spacing: 0
 
-                    // панель: микрофон слева, буфер справа
+                    // панель: микрофон и открытие файла слева, буфер справа
                     Rectangle {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 42
@@ -270,6 +454,14 @@ ApplicationWindow {
                                 iconColor: th.dim
                             }
 
+                            PaneAction {
+                                iconName: "document-open"
+                                tip: "Открыть файлы: аудио или текст (.txt, .md)"
+                                hoverColor: th.panel2
+                                iconColor: th.dim
+                                onClicked: openDialog.open()
+                            }
+
                             Item { Layout.fillWidth: true }
 
                             PaneAction {
@@ -277,14 +469,15 @@ ApplicationWindow {
                                 tip: "Вставить из буфера (Ctrl+V)"
                                 hoverColor: th.panel2
                                 iconColor: th.dim
+                                enabledAction: !win.fileMode
                             }
 
                             PaneAction {
                                 iconName: "edit-clear"
-                                tip: "Очистить поле"
+                                tip: win.fileMode ? "Убрать все файлы" : "Очистить поле"
                                 hoverColor: th.panel2
                                 iconColor: th.dim
-                                onClicked: srcText.text = ""
+                                onClicked: win.fileMode ? win.clearFiles() : srcText.text = ""
                             }
                         }
 
@@ -296,9 +489,35 @@ ApplicationWindow {
                         }
                     }
 
+                    // содержимое: список файлов или текстовое поле
+                    ListView {
+                        id: srcList
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        visible: win.fileMode
+                        clip: true
+                        topMargin: 8
+                        bottomMargin: 8
+                        leftMargin: 8
+                        rightMargin: 8
+                        spacing: 2
+                        model: win.sourceFiles
+
+                        delegate: FileRow {
+                            required property int index
+                            required property var modelData
+                            width: srcList.width - 16
+                            fileName: modelData.name
+                            fileExt: modelData.ext
+                            fileMeta: formatSize(modelData.size)
+                            onRemoveRequested: win.removeFile(index)
+                        }
+                    }
+
                     ScrollView {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
+                        visible: !win.fileMode
                         TextArea {
                             id: srcText
                             placeholderText: "Введите текст или вставьте из буфера…"
@@ -328,7 +547,7 @@ ApplicationWindow {
                     anchors.fill: parent
                     spacing: 0
 
-                    // панель: буфер слева, прослушать справа
+                    // панель: копировать слева, сохранить и прослушать справа
                     Rectangle {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 42
@@ -345,15 +564,27 @@ ApplicationWindow {
                                 tip: "Копировать перевод"
                                 hoverColor: th.panel2
                                 iconColor: th.dim
+                                enabledAction: !win.fileMode && dstText.text.length > 0
                             }
 
                             Item { Layout.fillWidth: true }
+
+                            PaneAction {
+                                iconName: "document-save"
+                                tip: win.fileMode ? "Сохранить все результаты" : "Сохранить перевод в файл"
+                                hoverColor: th.panel2
+                                iconColor: th.dim
+                                enabledAction: win.fileMode ? win.resultFiles.length > 0
+                                                             : dstText.text.length > 0
+                                onClicked: win.saveText(win.fileMode ? "" : dstText.text, "перевод.txt")
+                            }
 
                             PaneAction {
                                 iconName: "media-playback-start"
                                 tip: "Прослушать перевод"
                                 hoverColor: th.panel2
                                 iconColor: th.dim
+                                enabledAction: !win.fileMode && dstText.text.length > 0
                             }
                         }
 
@@ -365,9 +596,93 @@ ApplicationWindow {
                         }
                     }
 
+                    // пакетный список результатов
+                    ListView {
+                        id: dstList
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        visible: win.fileMode
+                        clip: true
+                        topMargin: 8
+                        bottomMargin: 8
+                        leftMargin: 8
+                        rightMargin: 8
+                        spacing: 2
+                        model: win.resultFiles
+
+                        delegate: Rectangle {
+                            required property int index
+                            required property var modelData
+
+                            width: dstList.width - 16
+                            height: 46
+                            radius: 10
+                            color: rowHover.hovered ? th.panel2 : "transparent"
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 10
+                                anchors.rightMargin: 6
+                                spacing: 10
+
+                                Rectangle {
+                                    width: 34
+                                    height: 24
+                                    radius: 6
+                                    color: th.panel2
+                                    border.color: th.line
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: modelData.ext.toUpperCase().slice(0, 4)
+                                        color: th.faint
+                                        font.pixelSize: 9
+                                        font.bold: true
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 1
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: modelData.name
+                                        color: th.text
+                                        font.pixelSize: 13
+                                        elide: Text.ElideMiddle
+                                    }
+                                    Text {
+                                        text: modelData.status
+                                        color: modelData.done ? th.ok : th.faint
+                                        font.pixelSize: 10
+                                    }
+                                }
+
+                                PaneAction {
+                                    iconName: "document-preview"
+                                    tip: "Просмотр результата"
+                                    hoverColor: th.panel2
+                                    iconColor: th.dim
+                                    enabledAction: modelData.done
+                                }
+
+                                PaneAction {
+                                    iconName: "document-save"
+                                    tip: "Сохранить результат этого файла"
+                                    hoverColor: th.panel2
+                                    iconColor: th.dim
+                                    enabledAction: modelData.done
+                                    onClicked: win.saveText("", modelData.name + ".txt")
+                                }
+                            }
+
+                            HoverHandler { id: rowHover }
+                        }
+                    }
+
                     ScrollView {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
+                        visible: !win.fileMode
                         TextArea {
                             id: dstText
                             readOnly: true
