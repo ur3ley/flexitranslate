@@ -219,6 +219,7 @@ ApplicationWindow {
         title: "Файлы для обработки"
         fileMode: FileDialog.OpenFiles
         nameFilters: [
+            "Все поддерживаемые (*.wav *.mp3 *.flac *.ogg *.m4a *.opus *.aac *.txt *.md)",
             "Аудио (*.wav *.mp3 *.flac *.ogg *.m4a *.opus *.aac)",
             "Текст (*.txt *.md)",
             "Все файлы (*)"
