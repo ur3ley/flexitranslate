@@ -29,6 +29,11 @@ ApplicationWindow {
     readonly property bool fileMode: sourceFiles.length > 0
     // индекс файла, который сейчас открыт в просмотре (-1 — список)
     property int viewIndex: -1
+    // выбранный пресет обработки (-1 — не выбран)
+    property int activePreset: -1
+
+    readonly property bool canProcess: fileMode ? sourceFiles.length > 0
+                                                : srcText.text.length > 0
 
     // ---------- токены темы ----------
     QtObject {
@@ -165,6 +170,17 @@ ApplicationWindow {
         win.viewIndex = -1
     }
 
+    // Пока движков нет: текст «как есть» в результат, файлы — обновление статусов.
+    function processAll() {
+        if (!win.canProcess)
+            return
+        if (win.fileMode) {
+            win.syncResults()
+        } else {
+            dstText.text = srcText.text
+        }
+    }
+
     function viewResult(index) {
         win.viewIndex = index
     }
@@ -221,6 +237,7 @@ ApplicationWindow {
 
     Shortcut { sequences: ["Ctrl+T"]; onActivated: win.toggleTheme() }
     Shortcut { sequences: ["Ctrl+,"]; onActivated: win.openSettings() }
+    Shortcut { sequences: ["Ctrl+Return", "Ctrl+Enter"]; onActivated: win.processAll() }
 
     // ---------- диалоги ----------
     FileDialog {
@@ -402,7 +419,7 @@ ApplicationWindow {
             }
         }
 
-        // ---------- панель быстрых кнопок ----------
+        // ---------- панель пресетов + «Обработать» ----------
         Item {
             Layout.fillWidth: true
             Layout.preferredHeight: 56
@@ -410,48 +427,101 @@ ApplicationWindow {
             Layout.rightMargin: 20
 
             RowLayout {
-                anchors.verticalCenter: parent.verticalCenter
+                anchors.fill: parent
                 spacing: 8
 
-                Repeater {
-                    model: {
-                        win.toolbarRevision
-                        return win.toolbarButtons()
-                    }
+                // пресеты: горизонтальная прокрутка, чтобы бар мог заполняться
+                Flickable {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 38
+                    contentWidth: presetRow.width
+                    contentHeight: presetRow.height
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    interactive: presetRow.width > width
 
-                    delegate: Rectangle {
-                        id: chip
-                        required property var modelData
+                    Row {
+                        id: presetRow
+                        spacing: 8
 
-                        height: 34
-                        radius: 9
-                        color: chipHover.hovered ? th.accentSoft : th.panel2
-                        border.color: th.line
-                        width: Math.max(win.minChipWidth, chipLabel.implicitWidth + 26)
+                        Repeater {
+                            model: {
+                                win.toolbarRevision
+                                return win.toolbarButtons()
+                            }
 
-                        Text {
-                            id: chipLabel
-                            anchors.centerIn: parent
-                            text: chip.modelData
-                            color: chipHover.hovered ? th.accent : th.dim
-                            font.pixelSize: 13
+                            delegate: Rectangle {
+                                id: chip
+                                required property int index
+                                required property var modelData
+
+                                height: 34
+                                radius: 9
+                                color: win.activePreset === index ? th.accentSoft
+                                                                  : (chipHover.hovered ? th.panel2 : th.panel)
+                                border.color: win.activePreset === index ? th.accent : th.line
+                                width: Math.max(win.minChipWidth, chipLabel.implicitWidth + 26)
+
+                                Text {
+                                    id: chipLabel
+                                    anchors.centerIn: parent
+                                    text: chip.modelData
+                                    color: win.activePreset === index ? th.accent
+                                                                       : (chipHover.hovered ? th.text : th.dim)
+                                    font.pixelSize: 13
+                                }
+
+                                HoverHandler { id: chipHover }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: win.activePreset = (win.activePreset === index ? -1 : index)
+                                }
+
+                                ToolTip.visible: chipHover.hovered
+                                ToolTip.delay: 500
+                                ToolTip.text: win.activePreset === index
+                                              ? "Пресет выбран (промпт пока не назначен)"
+                                              : "Выбрать пресет обработки"
+                            }
                         }
-
-                        HoverHandler { id: chipHover }
-
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: console.log("кнопка панели:", chip.modelData)
-                        }
-
-                        ToolTip.visible: chipHover.hovered
-                        ToolTip.delay: 500
-                        ToolTip.text: "Функция не назначена"
                     }
                 }
 
-                Item { Layout.fillWidth: true }
+                // главное действие — всегда справа
+                Rectangle {
+                    id: processBtn
+                    implicitWidth: processLabel.implicitWidth + 34
+                    Layout.preferredHeight: 38
+                    radius: 10
+                    color: !win.canProcess ? th.panel2
+                                           : (processHover.hovered ? Qt.lighter(th.accent, 1.12) : th.accent)
+                    border.color: !win.canProcess ? th.line : "transparent"
+
+                    Text {
+                        id: processLabel
+                        anchors.centerIn: parent
+                        text: "Обработать"
+                        color: win.canProcess ? "#ffffff" : th.faint
+                        font.pixelSize: 13
+                        font.bold: true
+                    }
+
+                    HoverHandler { id: processHover }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: win.canProcess
+                        cursorShape: win.canProcess ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        onClicked: win.processAll()
+                    }
+
+                    ToolTip.visible: processHover.hovered
+                    ToolTip.delay: 500
+                    ToolTip.text: win.canProcess ? "Обработать (Ctrl+Enter)"
+                                                 : "Нечего обрабатывать"
+                }
             }
         }
 
