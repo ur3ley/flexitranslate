@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FlexiTranslate — минимальный макет</title>
+<style>
+  :root{
+    --bg:#0e1117; --card:#161b26; --card2:#1b2130; --line:#232a38;
+    --text:#e7ebf3; --dim:#98a2b3; --faint:#6a7484; --accent:#5b8cff;
+    --radius:16px;
+  }
+  html[data-theme="light"]{
+    --bg:#eef1f7; --card:#ffffff; --card2:#f4f6fb; --line:#dfe4ee;
+    --text:#111826; --dim:#5b667a; --faint:#8b95a7; --accent:#2f6bef;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
+    background:var(--bg);color:var(--text);
+    font:15px/1.6 "Inter","Noto Sans",system-ui,sans-serif;
+  }
+  .window{
+    width:min(920px, calc(100vw - 64px));
+    background:var(--card);border:1px solid var(--line);border-radius:22px;
+    box-shadow:0 30px 80px rgba(0,0,0,.35);overflow:hidden;
+  }
+  /* верх: языки + настройки */
+  .top{display:flex;align-items:center;gap:12px;padding:14px 18px}
+  .lang{
+    display:flex;align-items:center;gap:6px;height:36px;padding:0 14px;border-radius:10px;
+    background:var(--card2);border:1px solid transparent;color:var(--text);font-size:14px;
+  }
+  .lang:hover{border-color:var(--line)}
+  .lang .caret{color:var(--faint);font-size:11px}
+  .swap{
+    width:34px;height:34px;border-radius:10px;display:grid;place-items:center;
+    color:var(--accent);background:transparent;
+  }
+  .swap:hover{background:var(--card2)}
+  .grow{flex:1}
+  .icon-btn{
+    width:34px;height:34px;border-radius:10px;display:grid;place-items:center;color:var(--faint);
+  }
+  .icon-btn:hover{background:var(--card2);color:var(--text)}
+  .icon{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+
+  /* поля */
+  .field{position:relative;padding:6px 20px 18px}
+  .field + .field{border-top:1px solid var(--line)}
+  .text{
+    min-height:120px;font-size:19px;line-height:1.55;outline:none;
+    padding:8px 0 0;
+  }
+  .text.result{color:var(--text)}
+  .placeholder{color:var(--faint)}
+  .tools{position:absolute;right:16px;top:10px;display:flex;gap:2px;opacity:0;transition:.15s}
+  .field:hover .tools,.field:focus-within .tools{opacity:1}
+  .tool{
+    width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:var(--dim);
+  }
+  .tool:hover{background:var(--card2);color:var(--text)}
+
+  /* нижняя строка — одна ненавязчивая подпись */
+  .bottom{display:flex;align-items:center;gap:10px;padding:10px 20px;color:var(--faint);font-size:12px}
+  .dot{width:6px;height:6px;border-radius:50%;background:#3ddc97}
+  .bottom .engine{display:flex;align-items:center;gap:7px}
+
+  /* маленькая метка режима — только как переключатель источника */
+  .tabs{display:flex;gap:4px;margin-left:auto}
+  .tab{padding:6px 10px;border-radius:8px;font-size:12px;color:var(--faint)}
+  .tab:hover{background:var(--card2);color:var(--dim)}
+  .tab.active{background:var(--card2);color:var(--text)}
+</style>
+</head>
+<body>
+<div class="window">
+
+  <div class="top">
+    <button class="lang">Авто <span class="caret">▾</span></button>
+    <button class="swap" title="Поменять языки">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M4 8h13l-3.5-3.5M20 16H7l3.5 3.5"/></svg>
+    </button>
+    <button class="lang">Русский <span class="caret">▾</span></button>
+
+    <span class="grow"></span>
+
+    <div class="tabs">
+      <button class="tab active">Текст</button>
+      <button class="tab">Экран</button>
+      <button class="tab">Голос</button>
+    </div>
+
+    <button class="icon-btn" title="Настройки">
+      <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2 2 2 0 1 1-4 0 1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3 15a2 2 0 1 1 0-4 1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 10 4.6a2 2 0 1 1 4 0 1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9 2 2 0 1 1 0 4 1.7 1.7 0 0 0-1.5 1z"/></svg>
+    </button>
+  </div>
+
+  <div class="field">
+    <div class="tools">
+      <button class="tool" title="Вставить">
+        <svg class="icon" viewBox="0 0 24 24"><rect x="8" y="3" width="12" height="16" rx="2"/><path d="M16 21H6a2 2 0 0 1-2-2V7"/></svg>
+      </button>
+      <button class="tool" title="Очистить">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div class="text" contenteditable="true">The quick brown fox jumps over the lazy dog.</div>
+  </div>
+
+  <div class="field">
+    <div class="tools">
+      <button class="tool" title="Копировать">
+        <svg class="icon" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>
+      </button>
+      <button class="tool" title="Озвучить">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>
+      </button>
+    </div>
+    <div class="text result">Быстрая коричневая лиса прыгает через ленивую собаку.</div>
+  </div>
+
+  <div class="bottom">
+    <span class="engine"><span class="dot"></span> Ollama · gemma3:4b</span>
+    <span class="grow"></span>
+    <span>Ctrl+Enter — перевести</span>
+  </div>
+
+</div>
+
+<script>
+  document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
+    t.classList.add('active');
+  }));
+</script>
+</body>
+</html>

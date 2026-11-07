@@ -20,6 +20,11 @@ Window {
     property bool light: (Config.value("ui.theme", "dark") === "light")
     property int section: 0
 
+    Component.onCompleted: {
+        if (Qt.application.arguments.indexOf("--print-geometry") >= 0)
+            Qt.callLater(() => console.log("GEOM settings", x, y, width, height))
+    }
+
     function show() {
         visible = true
         raise()

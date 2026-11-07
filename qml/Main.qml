@@ -43,7 +43,23 @@ ApplicationWindow {
     title: "FlexiTranslate"
     color: th.bg
     // dev-флаги для скриншотов: --view N, --light
+    // Размер окна запоминается в настройках (ui.windowWidth/Height).
+    property bool sizeRestored: false
+    Timer {
+        id: sizeSaveTimer
+        interval: 600
+        onTriggered: {
+            Config.setValue("ui.windowWidth", win.width)
+            Config.setValue("ui.windowHeight", win.height)
+        }
+    }
+    onWidthChanged: if (sizeRestored) sizeSaveTimer.restart()
+    onHeightChanged: if (sizeRestored) sizeSaveTimer.restart()
+
     Component.onCompleted: {
+        win.width = Config.value("ui.windowWidth", 1280)
+        win.height = Config.value("ui.windowHeight", 820)
+        win.sizeRestored = true
         win.light = Config.value("ui.theme", "dark") === "light"
         win.autoTranslate = Config.value("translate.autoTranslate", true)
         win.currentView = Config.value("ui.lastView", 0)
@@ -54,6 +70,10 @@ ApplicationWindow {
 
         if (args.indexOf("--settings") >= 0)
             win.openSettings()
+
+        if (args.indexOf("--print-geometry") >= 0) {
+            Qt.callLater(() => console.log("GEOM win", win.x, win.y, win.width, win.height))
+        }
 
         if (args.indexOf("--light") >= 0)
             win.light = true;
