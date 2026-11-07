@@ -126,6 +126,13 @@ ApplicationWindow {
         return ext === "txt" || ext === "md" || ext === "markdown"
     }
 
+    function isImageFile(ext) {
+        return ["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff", "avif"].indexOf(ext) >= 0
+    }
+
+    readonly property bool allImages: sourceFiles.length > 0
+                                      && sourceFiles.every(f => isImageFile(f.ext))
+
     // Результаты в том же порядке, что и входные файлы.
     // Перевод пока не подключён: для текстовых файлов показываем их содержимое,
     // для аудио результат появится после подключения STT.
@@ -134,6 +141,7 @@ ApplicationWindow {
         for (let i = 0; i < win.sourceFiles.length; ++i) {
             const f = win.sourceFiles[i]
             const isText = isTextFile(f.ext)
+            const isImage = isImageFile(f.ext)
             const text = isText ? Files.readText(f.url) : ""
             res.push({
                 url: f.url,
@@ -142,7 +150,8 @@ ApplicationWindow {
                 text: text,
                 done: isText,
                 status: isText ? "готово · " + text.length + " символов"
-                               : "расшифровка ещё не подключена"
+                               : (isImage ? "OCR ещё не подключён"
+                                          : "расшифровка ещё не подключена")
             })
         }
         win.resultFiles = res
@@ -219,9 +228,10 @@ ApplicationWindow {
         title: "Файлы для обработки"
         fileMode: FileDialog.OpenFiles
         nameFilters: [
-            "Все поддерживаемые (*.wav *.mp3 *.flac *.ogg *.m4a *.opus *.aac *.txt *.md)",
+            "Все поддерживаемые (*.wav *.mp3 *.flac *.ogg *.m4a *.opus *.aac *.txt *.md *.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff *.avif)",
             "Аудио (*.wav *.mp3 *.flac *.ogg *.m4a *.opus *.aac)",
             "Текст (*.txt *.md)",
+            "Картинки (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff *.avif)",
             "Все файлы (*)"
         ]
         onAccepted: win.addFiles(selectedFiles)
@@ -521,12 +531,113 @@ ApplicationWindow {
                         }
                     }
 
+                    // одна картинка — превью во всё поле
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        visible: win.fileMode && win.allImages && win.sourceFiles.length === 1
+
+                        Image {
+                            anchors.fill: parent
+                            anchors.margins: 12
+                            source: win.fileMode && win.sourceFiles.length === 1
+                                    ? win.sourceFiles[0].url : ""
+                            sourceSize.width: 1600
+                            fillMode: Image.PreserveAspectFit
+                            asynchronous: true
+                            cache: false
+                        }
+                    }
+
+                    // несколько картинок — сетка миниатюр
+                    GridView {
+                        id: srcGrid
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        visible: win.fileMode && win.allImages && win.sourceFiles.length > 1
+                        clip: true
+                        cellWidth: 180
+                        cellHeight: 168
+                        topMargin: 10
+                        leftMargin: 10
+                        rightMargin: 10
+                        bottomMargin: 10
+                        model: win.sourceFiles
+
+                        delegate: Item {
+                            required property int index
+                            required property var modelData
+                            width: srcGrid.cellWidth
+                            height: srcGrid.cellHeight
+
+                            Rectangle {
+                                id: thumbCard
+                                anchors.fill: parent
+                                anchors.margins: 6
+                                radius: 10
+                                color: thumbHover.hovered ? th.panel2 : "transparent"
+                                border.color: thumbHover.hovered ? th.line : "transparent"
+
+                                Image {
+                                    anchors.fill: parent
+                                    anchors.margins: 6
+                                    anchors.bottomMargin: 34
+                                    source: modelData.url
+                                    sourceSize.width: 320
+                                    fillMode: Image.PreserveAspectFit
+                                    asynchronous: true
+                                    cache: false
+                                }
+
+                                Text {
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.bottom: parent.bottom
+                                    anchors.leftMargin: 6
+                                    anchors.rightMargin: 6
+                                    anchors.bottomMargin: 8
+                                    text: modelData.name
+                                    color: th.dim
+                                    font.pixelSize: 11
+                                    horizontalAlignment: Text.AlignHCenter
+                                    elide: Text.ElideMiddle
+                                }
+
+                                Rectangle {
+                                    visible: thumbHover.hovered
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    anchors.margins: 4
+                                    width: 24
+                                    height: 24
+                                    radius: 7
+                                    color: th.panel
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: "✕"
+                                        color: th.dim
+                                        font.pixelSize: 11
+                                    }
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: win.removeFile(index)
+                                    }
+                                }
+
+                                HoverHandler { id: thumbHover }
+                            }
+                        }
+                    }
+
                     // содержимое: список файлов или текстовое поле
                     ListView {
                         id: srcList
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        visible: win.fileMode
+                        visible: win.fileMode && !win.allImages
                         clip: true
                         topMargin: 8
                         bottomMargin: 8
