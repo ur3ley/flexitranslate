@@ -4,64 +4,75 @@
 
 - **Название**: FlexiTranslate (репозиторий/бинарь — `flexitranslate`)
 - **Что это**: офлайн-переводчик для Linux/KDE — перевод + OCR + диктовка + озвучка
-- **Стек (план)**: C++20, Qt 6 / QML (Qt Quick Controls), CMake; tesseract, whisper.cpp, piper/edge-tts
-- **Лицензия**: GPL-3.0-or-later. Код пишется с нуля (clean-room), не форк crow-translate
-- **Репозиторий**: приватный, `https://github.com/ur3ley/flexitranslate` (`origin`, ветка `main`).
-  Push по HTTPS через keyring (`gh auth setup-git`); SSH-ключ к GitHub не привязан.
-- **Расположение**: `@HOME@/projects/flexitranslate`
+- **Стек**: C++20, Qt 6.12 / QML (QQC2, стиль Basic), CMake + Ninja, SQLite (QtSql)
+- **Лицензия**: GPL-3.0-or-later, код с нуля (не форк crow-translate)
+- **Репозиторий**: приватный, `https://github.com/ur3ley/flexitranslate` (`origin`, `main`)
 
-## Current Status
+## Текущее состояние (2026-11-08)
 
-### 2026-11-07 — старт проекта
-- Имя проверено на коллизии: GitHub — 0, AUR — 0, PyPI — 404, KDE Invent — 0.
-- Создан каркас: `README.md`, `docs/DESIGN.md` (разбор исходного окна + токены), `docs/ROADMAP.md`.
-- Макет главного окна `design/mockup.html`: режимы Перевод / OCR / Диктовка, тёмная и светлая темы,
-  скриншоты в `design/screenshots/`.
+Работает:
+- **Главное окно**: шапка (заголовок + ⚙), панель пресетов `1 2 3` (лимит 1–12 в настройках,
+  авто-подгонка по ширине, стрелки/колесо при переполнении), кнопка **«Обработать»** справа
+  (`Ctrl+Enter`), два поля с панелями действий: слева микрофон + открыть файл + вставить/очистить,
+  справа копировать + сохранить + прослушать (зеркально).
+- **Файлы**: открытие аудио/текста/картинок (мультивыбор), список файлов в обеих панелях,
+  просмотр результата с «назад», сохранение в `.txt`/`.md`. Один файл — не авто-открывается.
+- **Картинки**: одна — превью, несколько — сетка миниатюр (GridView) с «✕» при наведении.
+- **Темы**: Системная (по умолчанию) / Тёмная / Светлая, переключение без перезапуска,
+  `Ctrl+T`; палитра виджетных диалогов синхронизирована.
+- **Трей**: `QSystemTrayIcon`, меню (Показать/Скрыть, Настройки…, Выход); настройки — отдельное
+  окно (createObject(null)), открывается при скрытом главном.
+- **Настройки**: SQLite `~/.local/share/flexitranslate/flexitranslate.db`, таблица
+  `settings(key, value JSON, updated)` — строка на параметр; правка из окна, `--set`, sqlite3.
+  Разделы: Общие (тема, кнопки, язык, запускать свёрнутым, файлы настроек), Перевод, Провайдеры,
+  Распознавание, Диктовка, Горячие клавиши (UI есть, часть полей — заготовки).
+- **Локализация**: `qsTr()`, русский исходник + `i18n/flexitranslate_en.ts` (переведено),
+  выбор языка Системный/Русский/English с retranslate на лету.
+- **Иконка/ярлык**: `assets/icons/*` (SVG + PNG 22–512 + symbolic), `.desktop`, install-правила.
 
-### 2026-11-07 (позже) — рабочий каркас на Qt 6 / QML
-- **Стек**: C++20 + Qt 6.12 / QML (Qt Quick Controls 2, стиль Basic), CMake + Ninja.
-  Альтернативы (PySide6, Rust+GTK4, Tauri, Slint) рассмотрены и отклонены — обоснование в истории.
-- **Собирается и запускается**: `cmake -B build -G Ninja && cmake --build build && ./build/flexitranslate`.
-  Бинарь 111 КБ, до первого кадра ~93 мс, RSS ~150 МБ (QML-движок).
-- **Экраны**: Перевод (панели + строка языков + статус), OCR (документ с рамками + блоки),
-  Диктовка (микрофон/таймер/расшифровка/недавние). Тема — токены, `Ctrl+T`; режимы — `Ctrl+1..3`.
-- **Иконка**: `assets/icons/flexitranslate.svg` → PNG 22–512 + моно-версия для трея;
-  ярлык `io.github.flexitranslate.desktop`; установлено в `~/.local` (`bin/flexitranslate`).
-- **Что пока статика**: данные в окнах — заглушки, бэкенда нет (этап 2). Трей и глобальные
-  горячие клавиши — этап 1 (остаток).
+Не подключено (следующие этапы):
+- **Перевод** (HTTP к OpenAI-совместимым серверам) — «Обработать» пока копирует текст «как есть».
+- **OCR** (tesseract) для картинок; **STT** (whisper.cpp) для аудио; **TTS** (piper/edge-tts).
+- Пресеты: пока только выбор, без промптов/имени.
 
-### 2026-11-07 (вечер) — настройки и второе окно
-- **Настройки** — SQLite `~/.local/share/flexitranslate/flexitranslate.db`, таблица
-  `settings(key, value JSON, updated)`: одна строка = один параметр, апдейт точечный.
-  Правка из окна, через `--set ключ=значение` или `sqlite3`.
-- **Окно настроек** `qml/SettingsWindow.qml`: 6 разделов, карточки, `Ctrl+,`, открывается из
-  рейки и трея.
-- **Трей** работает: `QSystemTrayIcon`, меню, клик — свернуть/показать. Иконка видна только
-  при `QIcon::fromTheme("io.github.flexitranslate")` (IconName в SNI).
-- **Главное окно сведено к минимализму** (по просьбе пользователя): шапка с ⚙, панель кнопок
-  (`1`, `2`, `3`; лимит `toolbar.limit` 1–12 в настройках; ширина ≥ трёх букв) и два поля.
-  Режимы OCR/диктовки и языковая строка убраны из окна до отдельного решения.
+## Следующий шаг
+
+**Раздел «Провайдеры»**: список (Ollama, FastFlowLM, LM Studio + свой OpenAI-совместимый),
+у каждого адрес/таймаут и кнопка «Проверить» (`GET /v1/models`, у Ollama `/api/tags`);
+выбор активного провайдера и модели, которые подхватывает главное окно; API-ключ для custom.
+
+## Команды
+
+```bash
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+./run.sh                          # запуск из проекта
+cmake --install build --prefix ~/.local   # поставить бинарь/ярлык/иконки
+cmake --build build --target update_translations   # обновить .ts
+```
+
+Dev-флаги: `--set ключ=значение`, `--open ПУТЬ` (файлы), `--view-result N`, `--settings`,
+`--test-dialog`, `--test-popup`, `--hide-main`, `--show`, `--tray-settings`, `--tray-toggle`,
+`--lang-demo`, `--grab ПУТЬ [--grab-delay мс]`, `--print-geometry`, `--light`, `--selftest`.
 
 ## Known Issues
 
-- **Удалённый репозиторий**: `https://github.com/ur3ley/flexitranslate` (private), push по HTTPS
-  через keyring `gh`; SSH-ключ к GitHub не привязан.
-- **Микрофон/диктовка**: нужен выбор бэкенда STT (whisper.cpp vs облако) — не решено.
-- **Wayland**: снимок области экрана только через xdg-desktop-portal (KDE), нужен тест на Plasma 6.
-- **Трей и глобальные горячие клавиши** пока не реализованы (остаток этапа 1).
-- **Qt Quick Layouts**: не задавать `Layout.preferredWidth` одному элементу RowLayout, если у
-  соседа implicitWidth = 0 — сосед схлопывается в 1 px.
+- Тема/язык/старт свёрнутым зависят от `Component.onCompleted` — при правках не ломать порядок
+  объявления `args` (был баг: тема не применялась).
+- Widget-диалоги: тему иконок не подменять (иначе KFileDialog рисует контурные значки).
+- Перевод, OCR, STT, TTS ещё не реализованы — UI показывает заглушки/статусы.
 
 ## Key Paths
 
 | Путь | Что внутри |
 |------|-----------|
-| `src/main.cpp` | точка входа: стиль, иконка, dev-флаги, загрузка QML |
-| `qml/Main.qml` | всё окно: рейка, три экрана, темы |
-| `assets/icons/` | SVG-источник + PNG 22–512 + символическая версия |
-| `assets/io.github.flexitranslate.desktop` | ярлык запуска |
-| `design/mockup.html` | HTML-макет (источник визуальных решений) |
-| `design/screenshots/` | рендеры макета |
-| `design/Иконки образец/` | исходный лист вариантов иконок (Gemini) |
-| `docs/DESIGN.md` | UI-решения, токены темы, горячие клавиши |
-| `docs/ROADMAP.md` | этапы 0–6 |
+| `src/main.cpp` | точка входа, трей, переводы, тема виджетов, dev-флаги, `--grab` |
+| `src/configstore.*` | SQLite-настройки (QML-синглтон `Config`) |
+| `src/fileservice.*` | чтение/запись файлов (QML-синглтон `Files`) |
+| `qml/Main.qml` | главное окно: пресеты, файлы, картинки, панели действий |
+| `qml/SettingsWindow.qml` | окно настроек (6 разделов) |
+| `qml/ThemedCombo.qml` | ComboBox с цветами приложения |
+| `i18n/*.ts` | переводы (ru — исходник, en — перевод) |
+| `assets/icons/` | иконка приложения (SVG + PNG) |
+| `design/mockup.html`, `design/mockup-minimal.html` | макеты |
+| `docs/DESIGN.md`, `docs/ROADMAP.md` | UI-решения и этапы |
