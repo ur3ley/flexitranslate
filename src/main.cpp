@@ -31,7 +31,7 @@ bool isSelfTest(const QGuiApplication &app)
 }
 
 // Трей: тот же значок, что и в окне; меню — показать/скрыть, настройки, выход.
-void setupTray(QApplication &app, QWindow *window, const QIcon &icon)
+QAction *setupTray(QApplication &app, QWindow *window, QObject *qmlRoot, const QIcon &icon)
 {
     auto *tray = new QSystemTrayIcon(icon, &app);
     tray->setToolTip(QStringLiteral("FlexiTranslate"));
@@ -59,10 +59,12 @@ void setupTray(QApplication &app, QWindow *window, const QIcon &icon)
         syncToggleText();
     });
 
-    // Экран настроек появится на следующем шаге — пока просто поднимаем окно.
-    QObject::connect(settings, &QAction::triggered, &app, [window]() {
+    // Открываем именно окно настроек (QML-функция openSettings в корневом объекте).
+    QObject::connect(settings, &QAction::triggered, &app, [window, qmlRoot]() {
         window->show();
         window->requestActivate();
+        if (!QMetaObject::invokeMethod(qmlRoot, "openSettings"))
+            qWarning("Трей: не удалось вызвать openSettings() в QML");
     });
 
     QObject::connect(quit, &QAction::triggered, &app, &QCoreApplication::quit);
@@ -82,6 +84,7 @@ void setupTray(QApplication &app, QWindow *window, const QIcon &icon)
 
     tray->setContextMenu(menu);
     tray->show();
+    return settings;
 }
 
 } // namespace
@@ -161,8 +164,14 @@ int main(int argc, char *argv[])
     if (engine.rootObjects().isEmpty())
         return 1;
 
-    if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst()))
-        setupTray(app, window, QIcon::fromTheme(QStringLiteral("io.github.flexitranslate"), appIcon));
+    if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst())) {
+        QAction *settingsAction = setupTray(app, window, engine.rootObjects().constFirst(),
+                                            QIcon::fromTheme(QStringLiteral("io.github.flexitranslate"),
+                                                             appIcon));
+        // --tray-settings: проверить пункт меню трея без клика мышью
+        if (app.arguments().contains(QStringLiteral("--tray-settings")))
+            QTimer::singleShot(700, settingsAction, &QAction::trigger);
+    }
 
     // --grab ПУТЬ: сохранить содержимое окна в PNG (для скриншотов без композитора).
     const QStringList args = app.arguments();
