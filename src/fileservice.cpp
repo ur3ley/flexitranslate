@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "fileservice.h"
 
+#include <QClipboard>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
+#include <QImage>
+#include <QMimeData>
 #include <QStandardPaths>
 
 QString FileService::path(const QUrl &url) const
@@ -46,6 +51,69 @@ bool FileService::writeText(const QUrl &url, const QString &text) const
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate))
         return false;
     return file.write(text.toUtf8()) >= 0;
+}
+
+bool FileService::clipboardHasImage() const
+{
+    QClipboard *clipboard = QGuiApplication::clipboard();
+    if (!clipboard)
+        return false;
+    const QMimeData *mime = clipboard->mimeData();
+    if (!mime)
+        return false;
+    if (mime->hasImage())
+        return true;
+    const QList<QUrl> urls = mime->urls();
+    for (const QUrl &url : urls) {
+        if (url.isLocalFile() && QFileInfo(url.toLocalFile()).isFile())
+            return true;
+    }
+    return false;
+}
+
+QString FileService::saveClipboardImage() const
+{
+    QClipboard *clipboard = QGuiApplication::clipboard();
+    if (!clipboard)
+        return {};
+
+    const QMimeData *mime = clipboard->mimeData();
+    if (mime && mime->hasImage()) {
+        const QImage image = clipboard->image();
+        if (image.isNull())
+            return {};
+        const QString tempRoot = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
+        if (tempRoot.isEmpty())
+            return {};
+        const QString dirPath = QDir(tempRoot).filePath(QStringLiteral("flexitranslate"));
+        QDir dir;
+        if (!dir.exists(dirPath)) {
+            dir.mkpath(dirPath);
+            // личные данные: каталог только владельцу (0700)
+            QFile::setPermissions(dirPath, QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                                | QFileDevice::ExeOwner);
+        }
+        const QString fileName =
+            QStringLiteral("clipboard-%1.png")
+                .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss-zzz")));
+        const QString filePath = QDir(dirPath).filePath(fileName);
+        if (!image.save(filePath, "PNG"))
+            return {};
+        // содержимое буфера — личные данные: файл только владельцу (0600)
+        QFile::setPermissions(filePath,
+                              QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+        return QUrl::fromLocalFile(filePath).toString();
+    }
+
+    // Скопированный в файловом менеджере файл-картинка (или любой локальный файл).
+    if (mime) {
+        const QList<QUrl> urls = mime->urls();
+        for (const QUrl &url : urls) {
+            if (url.isLocalFile() && QFileInfo(url.toLocalFile()).isFile())
+                return url.toString();
+        }
+    }
+    return {};
 }
 
 QUrl FileService::suggestedSaveUrl(const QString &fileName) const

@@ -2,6 +2,7 @@
 // FlexiTranslate — окно настроек. Читает и пишет отдельные JSON-файлы через Config.
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import FlexiTranslate 1.0
 
@@ -27,6 +28,10 @@ Window {
     // читается функцией, а перечитывание привязывается к providerRevision:
     // её увеличивает обработчик Config.changed для ключей providers.*.
     property int providerRevision: 0
+    // Поводы пересчитать комбо «Тема»/«Язык интерфейса» (Config.value не реактивен,
+    // а label-модель пересобирается после retranslate).
+    property int themeRevision: 0
+    property int languageRevision: 0
     // профиль, выбранный в баре (id); это только выбор для редактирования,
     // а не «провайдер для работы» — тот будет в задачных вкладках
     property string providerSelectedId: ""
@@ -34,6 +39,42 @@ Window {
     property string formProfileId: ""
     // открытый мини-диалог: "" | "add" | "delete" | "add-text" | "delete-text"
     property string modalMode: ""
+
+    // ---------- языки Tesseract ----------
+    // Менеджер языков: две колонки, перетаскивание и кнопка «Применить».
+    // Изменения копятся в tessdataDialogLeft/Right, затем выполняются
+    // последовательной очередью (скачивание tessdata_best / удаление).
+    property bool tessdataDialogOpen: false
+    property var tessdataDialogLeft: []
+    property var tessdataDialogRight: []
+    property var tessdataDialogInitialRight: []
+    property var tessdataDialogInitialApp: []
+    property string tessdataStatus: ""
+    property bool tessdataStatusOk: true
+    property string tessdataSearch: ""
+    // Показывать системные языки в правой колонке. Выключено — справа только
+    // скачанные в приложение, а системные попадают влево (можно поставить
+    // улучшенную tessdata_best поверх системной).
+    property bool tessdataShowSystem: true
+    // окно «Хранилище…» (каталог моделей, открыть папку, выбрать/сбросить)
+    property bool tessdataStorageOpen: false
+    property int tessdataRevision: 0
+    // очередь операций: [{ op: "delete"|"download", code }]
+    property var tessdataQueue: []
+    property int tessdataQueueIndex: 0
+    property int tessdataQueueErrors: 0
+    property bool tessdataQueueBusy: false
+    property real tessdataQueueProgress: 0
+    property string tessdataQueueStatus: ""
+    // профиль, для которого применяли изменения (язык правим после удаления)
+    property string tessdataQueueProfileId: ""
+    // перетаскивание языков (ручное: Drag/DropArea вели себя нестабильно)
+    property string tessdataDragCode: ""
+    property string tessdataDragFrom: ""
+    property bool tessdataDragging: false
+    property string tessdataDragTarget: ""
+    property point tessdataDragStart: Qt.point(0, 0)
+    property point tessdataDragPos: Qt.point(0, 0)
 
     // ---------- профили текста ----------
     // Config.value() не реактивен — перечитывание привязано к textRevision
@@ -94,13 +135,15 @@ Window {
 
     // Типы по категориям: от категории зависит набор полей формы.
     readonly property var providerTypeKeys: ["ollama", "fastflowlm", "lmstudio", "openai",
-                                             "piper", "edge-tts", "whispercpp",
-                                             "libretranslate", "lingva", "custom"]
+                                             "piper", "edge-tts", "qt-tts", "whispercpp",
+                                             "libretranslate", "lingva", "tesseract", "custom"]
     readonly property var providerTypeLabels: [qsTr("ИИ · Ollama"), qsTr("ИИ · FastFlowLM"),
                                                qsTr("ИИ · LM Studio"), qsTr("ИИ · OpenAI-совместимый"),
                                                qsTr("TTS · Piper"), qsTr("TTS · edge-tts"),
+                                               qsTr("TTS · Qt (системный)"),
                                                qsTr("STT · whisper.cpp"),
                                                qsTr("Перевод · LibreTranslate"), qsTr("Перевод · Lingva"),
+                                               qsTr("OCR · Tesseract"),
                                                qsTr("Другое · свой URL")]
 
     readonly property var providerProfiles: {
@@ -135,12 +178,15 @@ Window {
             return "ai"
         case "piper":
         case "edge-tts":
+        case "qt-tts":
             return "tts"
         case "whispercpp":
             return "stt"
         case "libretranslate":
         case "lingva":
             return "translation"
+        case "tesseract":
+            return "ocr"
         default:
             return "other"
         }
@@ -162,7 +208,7 @@ Window {
             // миграция не удалась: иначе правка любого поля профиля потеряла бы
             // ключ. В интерфейсе это значение не показывается и не читается.
             const plaintextKey = sw.textOf(p.apiKey, "")
-            out.push({
+            const profile = {
                 id: sw.textOf(p.id, "p" + i),
                 name: sw.textOf(p.name, qsTr("Провайдер %1").arg(i + 1)),
                 type: sw.textOf(p.type, "custom"),
@@ -174,7 +220,14 @@ Window {
                 path: sw.textOf(p.path, ""),
                 voice: sw.textOf(p.voice, ""),
                 lang: sw.textOf(p.lang, "")
-            })
+            }
+            // Подготовка картинки есть только у OCR-профиля (по умолчанию вкл.),
+            // там же — необязательный каталог tessdata.
+            if (profile.type === "tesseract") {
+                profile.preprocess = p.preprocess !== false
+                profile.tessdata = sw.textOf(p.tessdata, "")
+            }
+            out.push(profile)
         }
         return out
     }
@@ -279,6 +332,25 @@ Window {
 
     function saveTextProfiles(list) {
         Config.setValue("text.profiles", list)
+    }
+
+    // Смена провайдера текстового профиля: model старого провайдера не подходит —
+    // пишем providerId и model="" одним сохранением (без мигания).
+    function setTextProvider(id, providerId) {
+        const p = sw.textCurrent
+        if (p === null || id.length === 0)
+            return
+        if (String(p.providerId) === String(providerId))
+            return
+        const list = sw.readTextProfiles()
+        for (let i = 0; i < list.length; ++i) {
+            if (String(list[i].id) !== String(id))
+                continue
+            list[i].providerId = providerId
+            list[i].model = ""
+            sw.saveTextProfiles(list)
+            return
+        }
     }
 
     function updateTextField(id, field, value) {
@@ -586,13 +658,12 @@ Window {
         const p = sw.textCurrent
         if (p === null)
             return -1
+        const saved = String(p.model)
+        if (saved.length === 0)
+            return -1 // пустая модель — placeholder «— выберите модель —»
         const opts = sw.textModelOptions()
-        const i = opts.indexOf(String(p.model))
-        if (i >= 0)
-            return i
-        // сохранённой модели нет в списке — первая модель; списка нет —
-        // комбо показывает «— нет данных —» (единственный элемент)
-        return 0
+        const i = opts.indexOf(saved)
+        return i >= 0 ? i : 0
     }
 
     function syncTextForm() {
@@ -605,6 +676,14 @@ Window {
         textFormReasoning.checked = p !== null ? !!p.disableReasoning : true
         textFormPrompt.text = sw.textPromptOf(p)
         sw.textFormSyncing = false
+    }
+
+    // Имя провайдера по id для ComboBox «Провайдер» (не имя профиля).
+    function providerDisplayName(id) {
+        sw.providerRevision
+        const provider = sw.profileById(String(id))
+        return provider !== null ? String(provider.name)
+                                 : qsTr("Не найден: %1").arg(id)
     }
 
     function openAddTextDialog() {
@@ -631,6 +710,868 @@ Window {
         sw.modalMode = ""
         if (id.length > 0)
             sw.removeTextProfile(id)
+    }
+
+    // ---------- профили изображений (vision) ----------
+    // Схема v5: {id,name,providerId,model,prompt,fallbackMode,
+    // disableReasoning,timeout}. providerId — только ИИ-провайдер (в т.ч.
+    // custom); tesseract — отдельный профиль провайдера категории OCR, его
+    // настройки (path/lang/timeout) живут в providers.profiles. Задачу профиля
+    // определяет промпт; язык результата — общий image.to (селектор в главном окне).
+    property int imageRevision: 0
+    // профиль, выбранный в баре «Изображения» (только для редактирования формы)
+    property string imageSelectedId: ""
+    // профиль, чьи данные сейчас в полях формы изображений
+    property string imageFormProfileId: ""
+    // true на время программного заполнения формы
+    property bool imageFormSyncing: false
+    // Режим fallback профиля изображений: none | ocr | translate.
+    readonly property var imageFallbackModes: ["none", "ocr", "translate"]
+    readonly property var imageFallbackLabels: [
+        qsTr("Без fallback — показать ошибку"),
+        qsTr("Tesseract: только OCR"),
+        qsTr("Tesseract: OCR + перевод")
+    ]
+
+    // Таймаут профиля: 1..3600 секунд, дефолт 120 (как у текста).
+    function imageTimeout(value) {
+        return sw.textIntOf(value, 120, 1, 3600)
+    }
+
+    // Старые базы хранят bool fallbackTesseract: true → translate, false → none.
+    function imageFallbackModeOf(p) {
+        if (p === null || p === undefined)
+            return "translate"
+        const mode = String(p.fallbackMode)
+        if (mode === "none" || mode === "ocr" || mode === "translate")
+            return mode
+        return p.fallbackTesseract === false ? "none" : "translate"
+    }
+
+    function readImageProfiles() {
+        const raw = Config.value("image.profiles", [])
+        const out = []
+        if (!raw || raw.length === undefined)
+            return out
+        for (let i = 0; i < raw.length; ++i) {
+            const p = raw[i]
+            if (!p)
+                continue
+            out.push({
+                id: sw.textOr(p.id, "i" + i),
+                name: sw.textOr(p.name, qsTr("Профиль %1").arg(i + 1)),
+                providerId: sw.textOr(p.providerId, ""),
+                model: sw.textOr(p.model, ""),
+                prompt: sw.textOr(p.prompt, ""),
+                fallbackPrompt: sw.textOr(p.fallbackPrompt, ""),
+                fallbackMode: sw.imageFallbackModeOf(p),
+                disableReasoning: p.disableReasoning === undefined
+                                  || p.disableReasoning === null
+                                  ? true : !!p.disableReasoning,
+                timeout: sw.imageTimeout(p.timeout)
+            })
+        }
+        return out
+    }
+
+    readonly property var imageProfiles: {
+        sw.imageRevision
+        return sw.readImageProfiles()
+    }
+
+    function imageProfileIndexById(id) {
+        const list = sw.imageProfiles
+        for (let i = 0; i < list.length; ++i) {
+            if (String(list[i].id) === String(id))
+                return i
+        }
+        return -1
+    }
+
+    function imageProfileById(id) {
+        const i = sw.imageProfileIndexById(id)
+        return i >= 0 ? sw.imageProfiles[i] : null
+    }
+
+    function saveImageProfiles(list) {
+        Config.setValue("image.profiles", list)
+    }
+
+    // Смена ИИ-провайдера изображения: model очищается тем же сохранением.
+    function setImageProvider(id, providerId) {
+        const p = sw.imageCurrent
+        if (p === null || id.length === 0)
+            return
+        if (String(p.providerId) === String(providerId))
+            return
+        const list = sw.readImageProfiles()
+        for (let i = 0; i < list.length; ++i) {
+            if (String(list[i].id) !== String(id))
+                continue
+            list[i].providerId = providerId
+            list[i].model = ""
+            sw.saveImageProfiles(list)
+            return
+        }
+    }
+
+    function updateImageField(id, field, value) {
+        const list = sw.readImageProfiles()
+        for (let i = 0; i < list.length; ++i) {
+            if (String(list[i].id) !== String(id))
+                continue
+            if (list[i][field] === value)
+                return
+            list[i][field] = value
+            sw.saveImageProfiles(list)
+            return
+        }
+    }
+
+    // Профиль, который главное окно будет использовать для изображений.
+    readonly property string imageActiveId: {
+        sw.imageRevision
+        return sw.textOf(Config.value("image.activeId", ""), "")
+    }
+
+    readonly property string imageCurrentId: {
+        const list = sw.imageProfiles
+        if (sw.imageSelectedId.length > 0 && sw.imageProfileIndexById(sw.imageSelectedId) >= 0)
+            return sw.imageSelectedId
+        return list.length > 0 ? String(list[0].id) : ""
+    }
+
+    readonly property var imageCurrent: sw.imageProfileById(sw.imageCurrentId)
+
+    function setImageActive(id) {
+        if (id.length > 0 && sw.imageActiveId !== id)
+            Config.setValue("image.activeId", id)
+    }
+
+    // Провайдер выбранного профиля (null — ссылка битая).
+    function imageProvider() {
+        const p = sw.imageCurrent
+        if (p === null)
+            return null
+        return sw.profileById(String(p.providerId))
+    }
+
+    // Провайдеры для картинок: категория ИИ (ollama/fastflowlm/lmstudio/openai)
+    // и custom. Tesseract — провайдер категории OCR, в image-профиль не входит.
+    function imageProviderEligible(type) {
+        return sw.categoryOfType(type) === "ai" || type === "custom"
+    }
+
+    function imageProviderOptions() {
+        const p = sw.imageCurrent
+        const savedId = p !== null ? String(p.providerId) : ""
+        const out = []
+        const list = sw.providerProfiles
+        for (let i = 0; i < list.length; ++i) {
+            const type = String(list[i].type)
+            if (!sw.imageProviderEligible(type))
+                continue
+            out.push({ id: String(list[i].id), name: String(list[i].name),
+                       type: type, missing: false })
+        }
+        // Провайдер удалён, а профиль на него ещё ссылается — показываем
+        // отдельным элементом, чтобы id не потерялся при правке.
+        if (savedId.length > 0) {
+            let found = false
+            for (let i = 0; i < out.length; ++i) {
+                if (out[i].id === savedId) {
+                    found = true
+                    break
+                }
+            }
+            if (!found)
+                out.unshift({ id: savedId, name: qsTr("Не найден: %1").arg(savedId),
+                              type: "", missing: true })
+        }
+        return out
+    }
+
+    function imageProviderLabels() {
+        // Только имя профиля, как в форме «Текст» (без суффикса типа).
+        const opts = sw.imageProviderOptions()
+        const out = []
+        for (let i = 0; i < opts.length; ++i)
+            out.push(opts[i].name)
+        return out
+    }
+
+    function imageProviderOptionIdAt(index) {
+        const opts = sw.imageProviderOptions()
+        if (index < 0 || index >= opts.length)
+            return ""
+        return opts[index].id
+    }
+
+    function imageProviderIndex() {
+        const p = sw.imageCurrent
+        const savedId = p !== null ? String(p.providerId) : ""
+        const opts = sw.imageProviderOptions()
+        for (let i = 0; i < opts.length; ++i) {
+            if (opts[i].id === savedId)
+                return i
+        }
+        return -1
+    }
+
+    function imageProviderStatusText() {
+        sw.providerStatusRevision
+        const p = sw.imageCurrent
+        if (p === null)
+            return ""
+        const id = String(p.providerId)
+        if (id.length === 0)
+            return qsTr("Подключить провайдера — во вкладке «Провайдеры»")
+        if (sw.profileIndexById(id) < 0)
+            return qsTr("Провайдер не найден: %1").arg(id)
+        return sw.providerStatusText(id)
+    }
+
+    function imageProviderStatusColor() {
+        sw.providerStatusRevision
+        const p = sw.imageCurrent
+        if (p === null)
+            return th.faint
+        const id = String(p.providerId)
+        if (id.length === 0)
+            return th.faint
+        if (sw.profileIndexById(id) < 0)
+            return th.danger
+        return sw.statusColor(sw.statusEntry(id).state)
+    }
+
+    // Точка в чипе профиля изображений: статус его провайдера.
+    function imageChipDotColor(profileId) {
+        const p = sw.imageProfileById(profileId)
+        if (p === null)
+            return ""
+        sw.providerStatusRevision
+        const providerId = String(p.providerId)
+        if (providerId.length === 0)
+            return ""
+        if (sw.profileIndexById(providerId) < 0)
+            return th.danger
+        return sw.statusColor(sw.statusEntry(providerId).state)
+    }
+
+    function imageChipTooltip(id) {
+        const p = sw.imageProfileById(id)
+        if (p === null)
+            return ""
+        let tip = String(p.name)
+        const provider = sw.profileById(String(p.providerId))
+        if (provider !== null)
+            tip += "\n" + qsTr("Движок: ИИ · %1").arg(provider.name)
+        if (sw.imageFallbackModeOf(p) === "ocr")
+            tip += "\n" + qsTr("Fallback: Tesseract (OCR)")
+        else if (sw.imageFallbackModeOf(p) === "translate")
+            tip += "\n" + qsTr("Fallback: Tesseract (OCR + перевод)")
+        if (String(p.providerId).length > 0)
+            tip += "\n" + sw.providerStatusText(String(p.providerId))
+        if (sw.imageActiveId === id)
+            tip += "\n" + qsTr("Активный для изображений")
+        return tip
+    }
+
+    // Модели: найденные проверкой провайдера + сохранённая (первой).
+    function imageModelOptions() {
+        sw.providerStatusRevision
+        const p = sw.imageCurrent
+        const out = []
+        if (p === null)
+            return out
+        const entry = sw.statusEntry(String(p.providerId))
+        for (let i = 0; i < entry.items.length; ++i) {
+            const value = String(entry.items[i])
+            if (out.indexOf(value) < 0)
+                out.push(value)
+        }
+        const saved = String(p.model).trim()
+        if (saved.length > 0 && out.indexOf(saved) < 0)
+            out.unshift(saved)
+        return out
+    }
+
+    function imageModelIndex() {
+        const p = sw.imageCurrent
+        if (p === null)
+            return -1
+        const saved = String(p.model).trim()
+        if (saved.length === 0)
+            return -1 // пустая модель — placeholder «— выберите модель —»
+        const opts = sw.imageModelOptions()
+        const i = opts.indexOf(saved)
+        return i >= 0 ? i : 0
+    }
+
+    // Дефолтный промпт картинки — ключ ConfigStore (запасная строка совпадает
+    // с C++). Задачу определяет промпт, подстановки — {target_lang}/{target_code}.
+    readonly property string imageDefaultPromptFallback: "Read all text in the image and translate it into {target_lang} ({target_code}). Preserve paragraphs, line breaks, lists and reading order. Return only the translation, without comments or markdown fences."
+
+    function imageDefaultPrompt() {
+        return sw.textOr(Config.value("image.defaultPrompt", ""), sw.imageDefaultPromptFallback)
+    }
+
+    // Пустой prompt в профиле показываем дефолтом, в БД не пишем.
+    function imagePromptOf(profile) {
+        return profile !== null ? sw.textOr(profile.prompt, sw.imageDefaultPrompt()) : ""
+    }
+
+    // «Сбросить промпт»: пусто = дефолт (image.defaultPrompt).
+    function resetImagePrompt() {
+        const p = sw.imageCurrent
+        if (p === null)
+            return
+        sw.updateImageField(p.id, "prompt", "")
+        imageFormPrompt.text = ""
+    }
+
+    // Промпт пост-обработки после tesseract: модель получает текст, поэтому
+    // свой шаблон — починить артефакты OCR и перевести. Пусто = дефолт.
+    readonly property string imageDefaultFallbackPromptFallback: "Below is text recognized from the image by OCR. Fix recognition artifacts, broken words, punctuation and typos, then produce the result only in {target_lang} ({target_code}). Preserve paragraphs, line breaks, lists and reading order. Return only one result, without comments or markdown fences, do not repeat the text."
+
+    function imageDefaultFallbackPrompt() {
+        return sw.textOr(Config.value("image.defaultFallbackPrompt", ""),
+                         sw.imageDefaultFallbackPromptFallback)
+    }
+
+    function imageFallbackPromptOf(profile) {
+        return profile !== null
+               ? sw.textOr(profile.fallbackPrompt, sw.imageDefaultFallbackPrompt()) : ""
+    }
+
+    function resetFallbackPrompt() {
+        const p = sw.imageCurrent
+        if (p === null)
+            return
+        sw.updateImageField(p.id, "fallbackPrompt", "")
+        imageFormFallbackPrompt.text = ""
+    }
+
+    // Первый провайдер категории ИИ/custom (для новых профилей).
+    function firstImageAiProviderId() {
+        const list = sw.providerProfiles
+        for (let i = 0; i < list.length; ++i) {
+            if (sw.imageProviderEligible(String(list[i].type)))
+                return String(list[i].id)
+        }
+        return ""
+    }
+
+    function syncImageForm() {
+        const p = sw.imageCurrent
+        sw.imageFormSyncing = true
+        sw.imageFormProfileId = p !== null ? String(p.id) : ""
+        imageFormName.text = p !== null ? String(p.name) : ""
+        imageFormTimeout.text = p !== null ? String(p.timeout) : "120"
+        imageFormReasoning.checked = p !== null ? !!p.disableReasoning : true
+        imageFormPrompt.text = sw.imagePromptOf(p)
+        imageFormFallbackPrompt.text = sw.imageFallbackPromptOf(p)
+        sw.imageFormSyncing = false
+    }
+
+    // Клик по чипу не снимает фокус с TextField — сохраняем форму вручную.
+    function flushImageForm() {
+        imagePromptSaveTimer.stop()
+        const p = sw.imageCurrent
+        if (p === null || sw.imageFormSyncing)
+            return
+        if (String(p.id) !== String(sw.imageFormProfileId))
+            return
+
+        const name = imageFormName.text.trim()
+        if (name.length > 0 && name !== String(p.name))
+            sw.updateImageField(p.id, "name", name)
+
+        const timeout = sw.imageTimeout(imageFormTimeout.text)
+        if (timeout !== p.timeout)
+            sw.updateImageField(p.id, "timeout", timeout)
+
+        const prompt = imageFormPrompt.text
+        if (prompt !== sw.imagePromptOf(p))
+            sw.updateImageField(p.id, "prompt", prompt)
+
+        const fallbackPrompt = imageFormFallbackPrompt.text
+        if (fallbackPrompt !== sw.imageFallbackPromptOf(p))
+            sw.updateImageField(p.id, "fallbackPrompt", fallbackPrompt)
+    }
+
+    // slug из имени для id профиля изображений: уникален среди image.profiles
+    function imageSlug(name) {
+        let slug = String(name).toLowerCase()
+        slug = slug.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32)
+        if (slug.length === 0 || /^[0-9]+$/.test(slug))
+            slug = "image"
+        let id = slug
+        let n = 2
+        while (sw.imageProfileIndexById(id) >= 0) {
+            id = slug + "-" + n
+            ++n
+        }
+        return id
+    }
+
+    function addImageProfile(name) {
+        sw.flushImageForm()
+        const list = sw.readImageProfiles()
+        const id = sw.imageSlug(name)
+        list.push({
+            id: id,
+            name: name,
+            providerId: sw.firstImageAiProviderId(),
+            model: "",
+            prompt: "",
+            fallbackPrompt: "",
+            fallbackMode: "translate",
+            disableReasoning: true,
+            timeout: 120
+        })
+        sw.imageSelectedId = id
+        sw.saveImageProfiles(list)
+        sw.syncImageForm()
+        imageBar.reveal(id)
+    }
+
+    function removeImageProfile(id) {
+        const list = sw.readImageProfiles()
+        const rest = []
+        for (let i = 0; i < list.length; ++i) {
+            if (String(list[i].id) !== id)
+                rest.push(list[i])
+        }
+        if (sw.imageSelectedId === id)
+            sw.imageSelectedId = rest.length > 0 ? String(rest[0].id) : ""
+        if (sw.imageActiveId === id) {
+            // активный удалён — активным становится первый оставшийся или пусто
+            Config.setValue("image.activeId", rest.length > 0 ? String(rest[0].id) : "")
+        }
+        sw.saveImageProfiles(rest)
+        sw.syncImageForm()
+        imageBar.reveal(sw.imageCurrentId)
+    }
+
+    function openAddImageDialog() {
+        const fallback = qsTr("Изображения %1").arg(sw.imageProfiles.length + 1)
+        addImageName.text = fallback
+        sw.modalMode = "add-image"
+        addImageName.forceActiveFocus()
+    }
+
+    function confirmAddImageProfile() {
+        const fallback = qsTr("Изображения %1").arg(sw.imageProfiles.length + 1)
+        const name = addImageName.text.trim().length > 0 ? addImageName.text.trim() : fallback
+        sw.modalMode = ""
+        sw.addImageProfile(name)
+    }
+
+    function openDeleteImageDialog() {
+        if (sw.imageCurrent !== null)
+            sw.modalMode = "delete-image"
+    }
+
+    function confirmDeleteImageProfile() {
+        const id = sw.imageCurrentId
+        sw.modalMode = ""
+        if (id.length > 0)
+            sw.removeImageProfile(id)
+    }
+
+    // ---------- языки документа OCR (профиль type=="tesseract") ----------
+    // lang — коды tessdata через «+» (rus+eng). Чипы — из tessdata по пути
+    // выбранного профиля, плюс ручной ввод для недоступных кодов.
+    function ocrLanguageList() {
+        const p = sw.providerCurrent
+        const raw = p !== null ? sw.textOf(p.lang, "") : ""
+        return String(raw).split("+").map(s => s.trim()).filter(s => s.length > 0)
+    }
+
+    function ocrLanguageSelected(code) {
+        return sw.ocrLanguageList().indexOf(code) >= 0
+    }
+
+    function ocrTessdataLanguages() {
+        sw.providerRevision
+        sw.tessdataRevision
+        const p = sw.providerCurrent
+        const path = p !== null ? String(p.path) : ""
+        const dir = p !== null ? sw.textOf(p.tessdata, "") : ""
+        return Providers.tessdataLanguages(path, dir)
+    }
+
+    // Минимум один язык: снять последний нельзя. Пишем поле lang профиля.
+    function toggleOcrLanguage(code) {
+        const p = sw.providerCurrent
+        if (p === null)
+            return
+        // Устаревший чип (язык уже удалён): не добавляем несуществующий код,
+        // а перерисовываем список.
+        if (sw.ocrTessdataLanguages().indexOf(code) < 0) {
+            sw.tessdataRevision++
+            sw.providerRevision++
+            return
+        }
+        let list = sw.ocrLanguageList()
+        const i = list.indexOf(code)
+        if (i >= 0) {
+            if (list.length <= 1)
+                return
+            list.splice(i, 1)
+        } else {
+            list.push(code)
+        }
+        const value = list.join("+")
+        sw.updateProviderField(p.id, "lang", value)
+        formOcrLang.text = value
+    }
+
+    // ---------- менеджер языков Tesseract ----------
+    // Код → имя: справочник tessdata_best (нативные названия из QLocale).
+    function tessdataNameMap() {
+        const out = ({})
+        const list = Tessdata.catalog()
+        for (let i = 0; i < list.length; ++i)
+            out[String(list[i].code)] = String(list[i].name)
+        return out
+    }
+
+    function tessdataName(code) {
+        const map = sw.tessdataNameMap()
+        return map[String(code)] !== undefined ? map[String(code)] : String(code)
+    }
+
+    // Языки, доступные OCR: приложение + системные каталоги профиля.
+    function tessdataAvailableCodes() {
+        sw.providerRevision
+        sw.tessdataRevision
+        const p = sw.providerCurrent
+        const path = p !== null ? String(p.path) : "tesseract"
+        const dir = p !== null ? sw.textOf(p.tessdata, "") : ""
+        return Providers.tessdataLanguages(path, dir)
+    }
+
+    function tessdataAppCodes() {
+        sw.tessdataRevision
+        return Tessdata.installedCodes()
+    }
+
+    // Правая колонка при открытии: всё, чем OCR уже может пользоваться.
+    // Пересобирает обе колонки по текущему режиму (системные вкл/выкл).
+    // Вызывается при открытии и при переключении «Системные»; невыполненные
+    // перетаскивания при этом сбрасываются.
+    function tessdataRebuildDialog() {
+        const app = sw.tessdataAppCodes()
+        const available = sw.tessdataAvailableCodes()
+        const systemOnly = available.filter(code => app.indexOf(String(code)) < 0)
+        const rightCodes = sw.tessdataShowSystem ? available : app
+        const right = []
+        for (let i = 0; i < rightCodes.length; ++i) {
+            const code = String(rightCodes[i])
+            right.push({
+                code: code,
+                name: sw.tessdataName(code),
+                origin: app.indexOf(code) >= 0 ? "app" : "system"
+            })
+        }
+        right.sort((a, b) => a.name.localeCompare(b.name))
+
+        const catalog = Tessdata.catalog()
+        const left = []
+        for (let i = 0; i < catalog.length; ++i) {
+            const code = String(catalog[i].code)
+            if (rightCodes.indexOf(code) >= 0)
+                continue
+            left.push({
+                code: code,
+                name: String(catalog[i].name),
+                origin: "new",
+                // системный, но не локальный: установка поставит лучшую версию
+                system: systemOnly.indexOf(code) >= 0
+            })
+        }
+        left.sort((a, b) => a.name.localeCompare(b.name))
+
+        sw.tessdataDialogInitialRight = right.map(item => ({ code: item.code }))
+        sw.tessdataDialogInitialApp = app
+        sw.tessdataDialogRight = right
+        sw.tessdataDialogLeft = left
+        sw.tessdataSearch = ""
+        tessdataSearchField.text = ""
+    }
+
+    function openTessdataDialog() {
+        if (sw.tessdataQueueBusy)
+            return
+        sw.tessdataShowSystem = true
+        sw.tessdataRebuildDialog()
+        sw.tessdataStatus = qsTr("Перетащите язык вправо, чтобы установить, влево — чтобы удалить. Системные можно заменить улучшенной версией: выключите «Системные».")
+        sw.tessdataStatusOk = true
+        sw.tessdataDialogOpen = true
+    }
+
+    // ---------- хранилище моделей Tesseract ----------
+    function tessdataStorageCustom() {
+        const p = sw.providerCurrent
+        return p !== null ? sw.textOf(p.tessdata, "").trim() : ""
+    }
+
+    function tessdataStoragePath() {
+        sw.providerRevision
+        const custom = sw.tessdataStorageCustom()
+        return custom.length > 0 ? custom : Tessdata.displayDirectory
+    }
+
+    function openTessdataStorageDialog() {
+        Tessdata.ensureDirectory()
+        sw.tessdataStorageOpen = true
+    }
+
+    function tessdataOpenStorageFolder() {
+        Tessdata.openDirectory(sw.tessdataStorageCustom())
+    }
+
+    function tessdataResetStorage() {
+        const p = sw.providerCurrent
+        if (p !== null)
+            sw.updateProviderField(p.id, "tessdata", "")
+    }
+
+    function tessdataInstalledCount() {
+        sw.tessdataRevision
+        return Tessdata.installedCodes().length
+    }
+
+    function tessdataRightCodes() {
+        return sw.tessdataDialogRight.map(item => String(item.code))
+    }
+
+    // ---------- ручное перетаскивание между колонками ----------
+    function tessdataZoneAt(point) {
+        function inside(item) {
+            const topLeft = item.mapToItem(tessdataModal, 0, 0)
+            return point.x >= topLeft.x && point.x <= topLeft.x + item.width
+                && point.y >= topLeft.y && point.y <= topLeft.y + item.height
+        }
+        if (inside(leftZone))
+            return "left"
+        if (inside(rightZone))
+            return "right"
+        return ""
+    }
+
+    function tessdataBeginDrag(code, from, point) {
+        sw.tessdataDragCode = String(code)
+        sw.tessdataDragFrom = from
+        sw.tessdataDragStart = point
+        sw.tessdataDragPos = point
+        sw.tessdataDragging = false
+        sw.tessdataDragTarget = ""
+    }
+
+    function tessdataUpdateDrag(point) {
+        if (sw.tessdataDragCode.length === 0)
+            return
+        const dx = point.x - sw.tessdataDragStart.x
+        const dy = point.y - sw.tessdataDragStart.y
+        if (!sw.tessdataDragging && Math.sqrt(dx * dx + dy * dy) < 6)
+            return
+        sw.tessdataDragging = true
+        sw.tessdataDragPos = point
+        sw.tessdataDragTarget = sw.tessdataZoneAt(point)
+    }
+
+    function tessdataEndDrag(point) {
+        const code = sw.tessdataDragCode
+        const from = sw.tessdataDragFrom
+        const dragged = sw.tessdataDragging
+        const target = sw.tessdataZoneAt(point)
+        sw.tessdataDragCode = ""
+        sw.tessdataDragFrom = ""
+        sw.tessdataDragging = false
+        sw.tessdataDragTarget = ""
+        if (!dragged || code.length === 0 || target.length === 0 || target === from)
+            return
+        if (from === "left" && target === "right")
+            sw.tessdataMoveToRight(code)
+        else if (from === "right" && target === "left")
+            sw.tessdataMoveToLeft(code)
+    }
+
+    function tessdataCancelDrag() {
+        sw.tessdataDragCode = ""
+        sw.tessdataDragFrom = ""
+        sw.tessdataDragging = false
+        sw.tessdataDragTarget = ""
+    }
+
+    // Фильтр «Доступных»: по названию (нативному) и коду.
+    function tessdataFilteredLeft() {
+        const query = sw.tessdataSearch.trim().toLowerCase()
+        if (query.length === 0)
+            return sw.tessdataDialogLeft
+        return sw.tessdataDialogLeft.filter(item => {
+            return String(item.code).indexOf(query) >= 0
+                || String(item.name).toLowerCase().indexOf(query) >= 0
+        })
+    }
+
+    // Слева → справа: пометить на скачивание (или вернуть удаляемый язык).
+    function tessdataMoveToRight(code) {
+        const wanted = String(code)
+        const left = sw.tessdataDialogLeft.filter(item => String(item.code) !== wanted)
+        let item = null
+        for (let i = 0; i < sw.tessdataDialogRight.length; ++i) {
+            if (String(sw.tessdataDialogRight[i].code) === wanted)
+                item = sw.tessdataDialogRight[i]
+        }
+        if (left.length === sw.tessdataDialogLeft.length && item === null)
+            return
+        const right = sw.tessdataDialogRight.slice()
+        if (item === null) {
+            const app = sw.tessdataDialogInitialApp
+            right.push({
+                code: wanted,
+                name: sw.tessdataName(wanted),
+                origin: app.indexOf(wanted) >= 0 ? "app" : "staged"
+            })
+        }
+        right.sort((a, b) => a.name.localeCompare(b.name))
+        sw.tessdataDialogLeft = left
+        sw.tessdataDialogRight = right
+    }
+
+    // Справа → слева: удалить можно только скачанное в приложение.
+    function tessdataMoveToLeft(code) {
+        const wanted = String(code)
+        let removed = null
+        const right = []
+        for (let i = 0; i < sw.tessdataDialogRight.length; ++i) {
+            const item = sw.tessdataDialogRight[i]
+            if (String(item.code) === wanted) {
+                removed = item
+                continue
+            }
+            right.push(item)
+        }
+        if (removed === null || removed.origin === "system")
+            return
+        const left = sw.tessdataDialogLeft.slice()
+        left.push({ code: wanted, name: removed.name, origin: "new" })
+        left.sort((a, b) => a.name.localeCompare(b.name))
+        sw.tessdataDialogRight = right
+        sw.tessdataDialogLeft = left
+    }
+
+    function tessdataChanges() {
+        const rightCodes = sw.tessdataRightCodes()
+        const app = sw.tessdataDialogInitialApp
+        const deletes = app.filter(code => rightCodes.indexOf(String(code)) < 0)
+        const downloads = []
+        for (let i = 0; i < sw.tessdataDialogRight.length; ++i) {
+            const item = sw.tessdataDialogRight[i]
+            if (item.origin === "staged")
+                downloads.push(String(item.code))
+        }
+        return { deletes: deletes.map(String), downloads: downloads }
+    }
+
+    function tessdataHasChanges() {
+        const changes = sw.tessdataChanges()
+        return changes.deletes.length + changes.downloads.length > 0
+    }
+
+    // «Применить»: закрыть диалог и выполнить операции по очереди.
+    function tessdataApplyDialog() {
+        const changes = sw.tessdataChanges()
+        const queue = []
+        for (let i = 0; i < changes.deletes.length; ++i)
+            queue.push({ op: "delete", code: String(changes.deletes[i]) })
+        for (let i = 0; i < changes.downloads.length; ++i)
+            queue.push({ op: "download", code: String(changes.downloads[i]) })
+        sw.tessdataDialogOpen = false
+        if (queue.length === 0)
+            return
+        const profile = sw.providerCurrent
+        sw.tessdataQueueProfileId = profile !== null ? String(profile.id) : ""
+        sw.tessdataQueue = queue
+        sw.tessdataQueueIndex = 0
+        sw.tessdataQueueErrors = 0
+        sw.tessdataQueueBusy = true
+        sw.tessdataQueueProgress = 0
+        sw.tessdataQueueStatus = qsTr("Подготовка…")
+        tessdataQueueHide.stop()
+        sw.tessdataRunQueue()
+    }
+
+    function tessdataFinishQueue() {
+        sw.tessdataQueueBusy = false
+        sw.tessdataQueueProgress = 1
+        sw.tessdataRevision++
+        sw.providerRevision++
+
+        // Удалённый язык мог остаться в поле «Языки документа» — иначе OCR
+        // упадёт с «language not found». Оставляем только доступные коды.
+        if (sw.tessdataQueueProfileId.length > 0) {
+            const profile = sw.profileById(sw.tessdataQueueProfileId)
+            if (profile !== null) {
+                const available = Providers.tessdataLanguages(
+                    String(sw.textOf(profile.path, "")),
+                    String(sw.textOf(profile.tessdata, "")))
+                const codes = String(sw.textOf(profile.lang, ""))
+                    .split("+")
+                    .map(s => s.trim())
+                    .filter(s => s.length > 0 && available.indexOf(s) >= 0)
+                let value = codes.join("+")
+                if (value.length === 0)
+                    value = available.length > 0 ? String(available[0]) : "eng"
+                if (value !== String(sw.textOf(profile.lang, ""))) {
+                    sw.updateProviderField(profile.id, "lang", value)
+                    formOcrLang.text = value
+                }
+            }
+        }
+
+        if (sw.tessdataQueueErrors > 0)
+            sw.tessdataQueueStatus = qsTr("Готово с ошибками: %1").arg(sw.tessdataQueueErrors)
+        else
+            sw.tessdataQueueStatus = qsTr("Готово")
+        tessdataQueueHide.restart()
+    }
+
+    function tessdataRunQueue() {
+        if (!sw.tessdataQueueBusy)
+            return
+        if (sw.tessdataQueueIndex >= sw.tessdataQueue.length) {
+            sw.tessdataFinishQueue()
+            return
+        }
+        const op = sw.tessdataQueue[sw.tessdataQueueIndex]
+        if (op.op === "delete") {
+            if (!Tessdata.remove(op.code))
+                sw.tessdataQueueErrors++
+            sw.tessdataQueueIndex++
+            sw.tessdataQueueProgress = sw.tessdataQueueIndex / sw.tessdataQueue.length
+            sw.tessdataRevision++
+            // Чипы «Языки документа» зависят от providerRevision: без этого
+            // удалённый язык оставался в списке до следующего изменения.
+            sw.providerRevision++
+            Qt.callLater(sw.tessdataRunQueue)
+            return
+        }
+        sw.tessdataQueueStatus = sw.tessdataQueue.length > 1
+            ? qsTr("Скачивание %1… (%2 из %3)")
+                  .arg(op.code).arg(sw.tessdataQueueIndex + 1).arg(sw.tessdataQueue.length)
+            : qsTr("Скачивание %1…").arg(op.code)
+        const problem = Tessdata.download(op.code, "best")
+        if (problem.length > 0) {
+            sw.tessdataQueueErrors++
+            sw.tessdataQueueIndex++
+            sw.tessdataQueueProgress = sw.tessdataQueueIndex / sw.tessdataQueue.length
+            Qt.callLater(sw.tessdataRunQueue)
+        }
     }
 
     // ---------- статус проверки ----------
@@ -745,9 +1686,11 @@ Window {
         case "openai": return qsTr("OpenAI-совместимый")
         case "piper": return "Piper"
         case "edge-tts": return "edge-tts"
+        case "qt-tts": return qsTr("Qt (системный)")
         case "whispercpp": return "whisper.cpp"
         case "libretranslate": return "LibreTranslate"
         case "lingva": return "Lingva"
+        case "tesseract": return "Tesseract"
         default: return qsTr("Провайдер %1").arg(number)
         }
     }
@@ -763,15 +1706,82 @@ Window {
         }
     }
 
-    // TTS/STT: пусто в поле — C++ ищет piper / edge-tts / whisper-cli в PATH,
-    // но при добавлении подставляем имя явно, чтобы его было видно в форме.
+    // TTS/STT/OCR: пусто в поле — C++ ищет piper / edge-tts / whisper-cli /
+    // tesseract в PATH, но при добавлении подставляем имя явно, чтобы его
+    // было видно в форме.
     function providerDefaultPath(type) {
         switch (type) {
         case "piper": return "piper"
         case "edge-tts": return "edge-tts"
         case "whispercpp": return "whisper-cli"
+        case "tesseract": return "tesseract"
         default: return ""
         }
+    }
+
+    // Языки OCR по умолчанию: rus+eng, если оба есть в tessdata; иначе первый
+    // доступный код; ничего не нашлось — eng.
+    function defaultTesseractLang() {
+        const langs = Providers.tessdataLanguages("tesseract")
+        if (langs.indexOf("rus") >= 0 && langs.indexOf("eng") >= 0)
+            return "rus+eng"
+        return langs.length > 0 ? String(langs[0]) : "eng"
+    }
+
+    // ---------- Qt Speech (провайдер qt-tts) ----------
+    // Списки берутся из синглтона Tts при каждом обращении: QTextToSpeech
+    // создаётся один раз, вызовы дешёвые. Языки/голоса — выбранного движка.
+    function ttsEngine() {
+        const p = sw.providerCurrent
+        return p !== null ? String(p.model) : ""
+    }
+
+    function ttsLanguageItems() {
+        return Tts.languages(sw.ttsEngine())
+    }
+
+    function ttsLanguageNames() {
+        const list = sw.ttsLanguageItems()
+        const out = []
+        for (let i = 0; i < list.length; ++i)
+            out.push(String(list[i].name))
+        return out
+    }
+
+    function ttsVoiceItems() {
+        const p = sw.providerCurrent
+        const lang = p !== null ? String(p.lang) : ""
+        return Tts.voices(lang, sw.ttsEngine())
+    }
+
+    function ttsVoiceNames() {
+        const list = sw.ttsVoiceItems()
+        const out = []
+        for (let i = 0; i < list.length; ++i)
+            out.push(String(list[i].name))
+        return out
+    }
+
+    function ttsVoiceLabels() {
+        const list = sw.ttsVoiceItems()
+        const out = []
+        for (let i = 0; i < list.length; ++i)
+            out.push(String(list[i].display))
+        return out
+    }
+
+    // Индекс значения профиля в списке строк (пусто/нет — -1).
+    function indexOfValue(values, value, ignoreCase) {
+        const wanted = String(value)
+        if (wanted.length === 0)
+            return -1
+        for (let i = 0; i < values.length; ++i) {
+            const current = String(values[i])
+            if (ignoreCase === true ? current.toLowerCase() === wanted.toLowerCase()
+                                    : current === wanted)
+                return i
+        }
+        return -1
     }
 
     function addProviderProfile(name, type) {
@@ -790,7 +1800,11 @@ Window {
             model: "",
             path: sw.providerDefaultPath(type),
             voice: "",
-            lang: ""
+            lang: type === "tesseract" ? sw.defaultTesseractLang() : "",
+            // у OCR-профиля: готовить картинку перед tesseract
+            preprocess: true,
+            // у OCR-профиля: свой каталог tessdata (пусто — автоопределение)
+            tessdata: ""
         })
         sw.providerSelectedId = id
         sw.saveProviderProfiles(list)
@@ -851,6 +1865,7 @@ Window {
         formPath.text = has ? p.path : ""
         formVoice.text = has ? p.voice : ""
         formLang.text = has ? p.lang : ""
+        formOcrLang.text = has ? p.lang : ""
         formModel.text = has ? p.model : ""
         formTimeout.text = has ? String(p.timeout) : "60"
         // сам ключ в форму не попадает: поле всегда пустое, состояние — по hasApiKey
@@ -905,25 +1920,33 @@ Window {
             sw.confirmDeleteProfile()
         else if (sw.modalMode === "delete-text")
             sw.confirmDeleteTextProfile()
+        else if (sw.modalMode === "delete-image")
+            sw.confirmDeleteImageProfile()
         else if (sw.modalMode === "add-text")
             sw.confirmAddTextProfile()
+        else if (sw.modalMode === "add-image")
+            sw.confirmAddImageProfile()
         else
             sw.confirmAddProfile()
     }
 
-    // Выбор раздела/показ окна — повод перепроверить всех. Разделу «Текст»
-    // статусы провайдеров нужны для точек в чипах и списка моделей.
+    // Выбор раздела/показ окна — повод перепроверить всех. Разделам «Текст» и
+    // «Изображения» статусы провайдеров нужны для точек в чипах и списков.
     onSectionChanged: {
-        if (sw.section === 1 || sw.section === 2)
+        if (sw.section === 1 || sw.section === 2 || sw.section === 3)
             sw.scheduleProbeAll()
         if (sw.section !== 2)
             sw.flushTextPrompt()
+        if (sw.section !== 3)
+            sw.flushImageForm()
     }
     onVisibleChanged: {
         if (sw.visible)
             sw.scheduleProbeAll()
-        else
+        else {
             sw.flushTextPrompt()
+            sw.flushImageForm()
+        }
     }
 
     Timer {
@@ -932,6 +1955,16 @@ Window {
         repeat: false
         running: false
         onTriggered: sw.flushTextPrompt()
+    }
+
+    // TextArea промпта картинок: у TextArea нет editingFinished, сохраняем по
+    // паузе ввода и перед сменой профиля/раздела/закрытием окна.
+    Timer {
+        id: imagePromptSaveTimer
+        interval: 500
+        repeat: false
+        running: false
+        onTriggered: sw.flushImageForm()
     }
 
     Timer {
@@ -954,6 +1987,7 @@ Window {
         sw.syncProviderForm()
         sw.revealProviderChip(sw.providerCurrentId)
         sw.syncTextForm()
+        sw.syncImageForm()
         // окно настроек обычно открывается видимым — тогда проверка стартует сразу
         sw.scheduleProbeAll()
         if (Qt.application.arguments.indexOf("--test-popup") >= 0)
@@ -989,10 +2023,61 @@ Window {
     Shortcut {
         sequences: ["Esc"]
         onActivated: {
-            if (sw.modalMode !== "")
+            if (sw.tessdataStorageOpen)
+                sw.tessdataStorageOpen = false
+            else if (sw.tessdataDialogOpen)
+                sw.tessdataDialogOpen = false
+            else if (sw.modalMode !== "")
                 sw.modalMode = ""
             else
                 sw.visible = false
+        }
+    }
+
+    // Очередь языков Tesseract: прогресс и результат одной загрузки.
+    Connections {
+        target: Tessdata
+        function onProgress(code, received, total) {
+            if (!sw.tessdataQueueBusy || sw.tessdataQueueIndex >= sw.tessdataQueue.length)
+                return
+            const op = sw.tessdataQueue[sw.tessdataQueueIndex]
+            if (op.op !== "download" || op.code !== code)
+                return
+            const fraction = total > 0 ? received / total : 0
+            sw.tessdataQueueProgress =
+                (sw.tessdataQueueIndex + fraction) / sw.tessdataQueue.length
+            sw.tessdataQueueStatus = total > 0
+                ? qsTr("Скачивание %1: %2%").arg(code).arg(Math.floor(fraction * 100))
+                : qsTr("Скачивание %1…").arg(code)
+        }
+        function onFinished(code, ok, error) {
+            if (!sw.tessdataQueueBusy || sw.tessdataQueueIndex >= sw.tessdataQueue.length)
+                return
+            const op = sw.tessdataQueue[sw.tessdataQueueIndex]
+            if (op.op !== "download" || op.code !== code)
+                return
+            if (!ok) {
+                sw.tessdataQueueErrors++
+                sw.tessdataQueueStatus = qsTr("Ошибка (%1): %2").arg(code, error)
+            }
+            sw.tessdataQueueIndex++
+            sw.tessdataQueueProgress = sw.tessdataQueueIndex / sw.tessdataQueue.length
+            sw.tessdataRevision++
+            // Чипы «Языки документа» зависят от providerRevision.
+            sw.providerRevision++
+            Qt.callLater(sw.tessdataRunQueue)
+        }
+    }
+
+    Timer {
+        id: tessdataQueueHide
+        interval: 6000
+        repeat: false
+        onTriggered: {
+            if (!sw.tessdataQueueBusy) {
+                sw.tessdataQueueStatus = ""
+                sw.tessdataQueueProgress = 0
+            }
         }
     }
 
@@ -1001,6 +2086,9 @@ Window {
         function onChanged(key) {
             if (key === "ui.theme") {
                 sw.refreshTheme()
+                sw.themeRevision++
+            } else if (key === "ui.language") {
+                sw.languageRevision++
             } else if (key.indexOf("providers.") === 0) {
                 sw.providerRevision++
                 // перечитываем форму только при смене профиля: иначе запись одного
@@ -1014,6 +2102,10 @@ Window {
                 // поля формы обновляем только при смене профиля (как у провайдеров)
                 if (sw.textCurrentId !== sw.textFormProfileId)
                     sw.syncTextForm()
+            } else if (key.indexOf("image.") === 0) {
+                sw.imageRevision++
+                if (sw.imageCurrentId !== sw.imageFormProfileId)
+                    sw.syncImageForm()
             }
         }
     }
@@ -1112,7 +2204,7 @@ Window {
                 }
 
                 Repeater {
-                    model: [qsTr("Общие"), qsTr("Провайдеры"), qsTr("Текст"), qsTr("Распознавание"), qsTr("Диктовка"), qsTr("Горячие клавиши")]
+                    model: [qsTr("Общие"), qsTr("Провайдеры"), qsTr("Текст"), qsTr("Изображения"), qsTr("Диктовка"), qsTr("Горячие клавиши")]
                     delegate: Rectangle {
                         required property int index
                         required property string modelData
@@ -1176,7 +2268,7 @@ Window {
                     anchors.left: parent.left
                     anchors.leftMargin: 20
                     anchors.verticalCenter: parent.verticalCenter
-                    text: [qsTr("Общие"), qsTr("Провайдеры"), qsTr("Текст"), qsTr("Распознавание"), qsTr("Диктовка"), qsTr("Горячие клавиши")][sw.section]
+                    text: [qsTr("Общие"), qsTr("Провайдеры"), qsTr("Текст"), qsTr("Изображения"), qsTr("Диктовка"), qsTr("Горячие клавиши")][sw.section]
                     color: th.text
                     font.pixelSize: 15
                     font.bold: true
@@ -1212,11 +2304,15 @@ Window {
                                 id: themeCombo
                                 theme: th
                                 Layout.preferredWidth: 180
-                                model: [qsTr("Системная"), qsTr("Тёмная"), qsTr("Светлая")]
-                                currentIndex: sw.modeIndex(sw.themeMode())
-                                onActivated: Config.setValue("ui.theme",
-                                                             currentIndex === 0 ? "system"
-                                                                                : (currentIndex === 1 ? "dark" : "light"))
+                                // стабильные id + локализуемые подписи (retranslate
+                                // не сбрасывает currentIndex через setModel)
+                                model: ["system", "dark", "light"]
+                                labels: [qsTr("Системная"), qsTr("Тёмная"), qsTr("Светлая")]
+                                currentIndex: {
+                                    sw.themeRevision
+                                    return sw.modeIndex(sw.themeMode())
+                                }
+                                onActivated: (index) => Config.setValue("ui.theme", model[index])
                             }
                         }
 
@@ -1226,14 +2322,14 @@ Window {
                             ThemedCombo {
                                 theme: th
                                 Layout.preferredWidth: 200
-                                model: [qsTr("Системный"), qsTr("Русский"), "English"]
+                                model: ["system", "ru", "en"]
+                                labels: [qsTr("Системный"), qsTr("Русский"), qsTr("English")]
                                 currentIndex: {
-                                    const l = Config.value("ui.language", "system")
+                                    sw.languageRevision
+                                    const l = sw.textOf(Config.value("ui.language", "system"), "system")
                                     return l === "ru" ? 1 : (l === "en" ? 2 : 0)
                                 }
-                                onActivated: Config.setValue("ui.language",
-                                                             currentIndex === 0 ? "system"
-                                                                                : (currentIndex === 1 ? "ru" : "en"))
+                                onActivated: (index) => Config.setValue("ui.language", model[index])
                             }
                         }
 
@@ -1395,11 +2491,12 @@ Window {
                                         theme: th
                                         Layout.preferredWidth: 240
                                         model: sw.providerTypeLabels
-                                        onActivated: {
+                                        onActivated: (index) => {
                                             const p = sw.providerCurrent
-                                            if (p === null)
+                                            if (p === null || index < 0
+                                                    || index >= sw.providerTypeKeys.length)
                                                 return
-                                            const type = sw.providerTypeKeys[currentIndex]
+                                            const type = sw.providerTypeKeys[index]
                                             sw.updateProviderField(p.id, "type", type)
                                             // дефолты подставляем только в пустые поля
                                             if (formUrl.text.trim().length === 0) {
@@ -1439,10 +2536,54 @@ Window {
                                     }
                                 }
 
-                                // ---- поля TTS/STT ----
+                                // ---- поля Qt Speech ----
+                                FormRow {
+                                    label: qsTr("Движок")
+                                    visible: sw.providerCurrentType === "qt-tts"
+                                    ThemedCombo {
+                                        id: formTtsEngine
+                                        theme: th
+                                        Layout.fillWidth: true
+                                        managedIndex: true
+                                        placeholder: qsTr("движок по умолчанию")
+                                        model: Tts.engines()
+                                        displayValue: {
+                                            sw.providerRevision
+                                            const p = sw.providerCurrent
+                                            return p !== null ? String(p.model) : ""
+                                        }
+                                        valueIndex: {
+                                            sw.providerRevision
+                                            const p = sw.providerCurrent
+                                            return p !== null
+                                                   ? sw.indexOfValue(Tts.engines(), p.model, false)
+                                                   : -1
+                                        }
+                                        onActivated: (index) => {
+                                            const p = sw.providerCurrent
+                                            const list = Tts.engines()
+                                            if (p === null || index < 0 || index >= list.length)
+                                                return
+                                            sw.updateProviderField(p.id, "model", String(list[index]))
+                                        }
+                                    }
+                                    Text {
+                                        visible: Tts.engines().length === 0
+                                        Layout.fillWidth: true
+                                        text: qsTr("Движки Qt Speech не найдены (установите speech-dispatcher или flite)")
+                                        color: th.warn
+                                        font.pixelSize: 11
+                                        wrapMode: Text.WordWrap
+                                    }
+                                }
+
+                                // ---- поля TTS/STT/OCR ----
                                 FormRow {
                                     label: qsTr("Команда/путь")
-                                    visible: sw.providerCategory === "tts" || sw.providerCategory === "stt"
+                                    visible: (sw.providerCategory === "tts"
+                                              && sw.providerCurrentType !== "qt-tts")
+                                             || sw.providerCategory === "stt"
+                                             || sw.providerCategory === "ocr"
                                     TextField {
                                         id: formPath
                                         Layout.fillWidth: true
@@ -1458,11 +2599,201 @@ Window {
                                     }
                                 }
 
+                                // ---- языки документа OCR (Tesseract) ----
+                                FormRow {
+                                    label: qsTr("Языки документа")
+                                    visible: sw.providerCategory === "ocr"
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+
+                                        Flow {
+                                            Layout.fillWidth: true
+                                            spacing: 6
+                                            visible: sw.ocrTessdataLanguages().length > 0
+
+                                            Repeater {
+                                                model: {
+                                                    sw.providerRevision
+                                                    return sw.ocrTessdataLanguages()
+                                                }
+                                                delegate: Rectangle {
+                                                    id: ocrLangChip
+                                                    required property string modelData
+
+                                                    readonly property bool on: sw.ocrLanguageSelected(modelData)
+
+                                                    height: 26
+                                                    radius: 7
+                                                    implicitWidth: ocrLangChipText.implicitWidth + 20
+                                                    color: ocrLangChip.on ? th.accentSoft : th.panel2
+                                                    border.color: ocrLangChip.on ? th.accent : th.line
+
+                                                    Text {
+                                                        id: ocrLangChipText
+                                                        anchors.centerIn: parent
+                                                        text: ocrLangChip.modelData
+                                                        color: ocrLangChip.on ? th.accent : th.dim
+                                                        font.pixelSize: 11
+                                                    }
+
+                                                    MouseArea {
+                                                        anchors.fill: parent
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: sw.toggleOcrLanguage(ocrLangChip.modelData)
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // всегда доступен ручной ввод кодов,
+                                        // в том числе для языков вне tessdata
+                                        TextField {
+                                            id: formOcrLang
+                                            Layout.fillWidth: true
+                                            placeholderText: "rus+eng"
+                                            onEditingFinished: {
+                                                const p = sw.providerCurrent
+                                                if (p === null)
+                                                    return
+                                                const value = text.trim().length > 0
+                                                              ? text.trim() : "eng"
+                                                text = value
+                                                sw.updateProviderField(p.id, "lang", value)
+                                            }
+                                        }
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: qsTr("Коды через «+», например rus+eng")
+                                            color: th.faint
+                                            font.pixelSize: 11
+                                            wrapMode: Text.WordWrap
+                                        }
+                                    }
+                                }
+
+                                // ---- модели Tesseract: управление и хранилище ----
+                                FormRow {
+                                    label: qsTr("Модели Tesseract")
+                                    visible: sw.providerCategory === "ocr"
+                                    FormButton {
+                                        label: qsTr("Управление моделями…")
+                                        onClicked: sw.openTessdataDialog()
+                                    }
+                                    FormButton {
+                                        label: qsTr("Хранилище…")
+                                        onClicked: sw.openTessdataStorageDialog()
+                                    }
+                                }
+
+                                // прогресс очереди установки/удаления языков
+                                FormRow {
+                                    label: ""
+                                    visible: sw.tessdataQueueBusy || sw.tessdataQueueStatus.length > 0
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 4
+
+                                        ProgressBar {
+                                            id: tessdataProgressBar
+                                            Layout.fillWidth: true
+                                            from: 0
+                                            to: 1
+                                            value: sw.tessdataQueueProgress
+                                            background: Rectangle {
+                                                implicitHeight: 6
+                                                radius: 3
+                                                color: th.panel2
+                                                border.color: th.line
+                                            }
+                                            contentItem: Item {
+                                                Rectangle {
+                                                    width: tessdataProgressBar.visualPosition
+                                                           * parent.width
+                                                    height: parent.height
+                                                    radius: 3
+                                                    color: th.accent
+                                                }
+                                            }
+                                        }
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: sw.tessdataQueueStatus
+                                            color: (!sw.tessdataQueueBusy && sw.tessdataQueueErrors > 0)
+                                                   ? th.warn : th.faint
+                                            font.pixelSize: 11
+                                            wrapMode: Text.WordWrap
+                                        }
+                                    }
+                                }
+
+                                // подготовка картинки перед tesseract
+                                FormRow {
+                                    label: qsTr("Улучшать изображение")
+                                    visible: sw.providerCategory === "ocr"
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+                                        Switch {
+                                            id: formOcrPreprocess
+                                            checked: {
+                                                sw.providerRevision
+                                                const p = sw.providerCurrent
+                                                return p === null ? true : p.preprocess !== false
+                                            }
+                                            onToggled: {
+                                                const p = sw.providerCurrent
+                                                if (p !== null)
+                                                    sw.updateProviderField(p.id, "preprocess", checked)
+                                            }
+                                        }
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: qsTr("Канал с лучшим контрастом, инверсия тёмного фона и увеличение мелкого текста перед распознаванием")
+                                            color: th.faint
+                                            font.pixelSize: 11
+                                            wrapMode: Text.WordWrap
+                                        }
+                                    }
+                                }
+
                                 FormRow {
                                     label: qsTr("Голос")
                                     visible: sw.providerCategory === "tts"
+                                    ThemedCombo {
+                                        id: formVoiceCombo
+                                        theme: th
+                                        visible: sw.providerCurrentType === "qt-tts"
+                                        Layout.fillWidth: true
+                                        managedIndex: true
+                                        placeholder: qsTr("голос по умолчанию")
+                                        model: sw.ttsVoiceNames()
+                                        labels: sw.ttsVoiceLabels()
+                                        displayValue: {
+                                            sw.providerRevision
+                                            const p = sw.providerCurrent
+                                            return p !== null ? String(p.voice) : ""
+                                        }
+                                        valueIndex: {
+                                            sw.providerRevision
+                                            const p = sw.providerCurrent
+                                            return p !== null
+                                                   ? sw.indexOfValue(sw.ttsVoiceNames(), p.voice, true)
+                                                   : -1
+                                        }
+                                        onActivated: (index) => {
+                                            const p = sw.providerCurrent
+                                            const names = sw.ttsVoiceNames()
+                                            if (p === null || index < 0 || index >= names.length)
+                                                return
+                                            sw.updateProviderField(p.id, "voice", String(names[index]))
+                                        }
+                                    }
                                     TextField {
                                         id: formVoice
+                                        visible: sw.providerCurrentType !== "qt-tts"
                                         Layout.fillWidth: true
                                         placeholderText: qsTr("голос синтезатора, например ru_RU-irina-medium")
                                         onEditingFinished: {
@@ -1491,8 +2822,69 @@ Window {
                                 FormRow {
                                     label: qsTr("Язык")
                                     visible: sw.providerCategory === "tts" || sw.providerCategory === "stt"
+                                    ThemedCombo {
+                                        id: formLangCombo
+                                        theme: th
+                                        visible: sw.providerCurrentType === "qt-tts"
+                                        Layout.fillWidth: true
+                                        managedIndex: true
+                                        placeholder: qsTr("язык движка")
+                                        model: sw.ttsLanguageNames()
+                                        labels: sw.ttsLanguageNames()
+                                        displayValue: {
+                                            sw.providerRevision
+                                            const p = sw.providerCurrent
+                                            if (p === null)
+                                                return ""
+                                            const code = String(p.lang)
+                                            if (code.length === 0)
+                                                return ""
+                                            const items = sw.ttsLanguageItems()
+                                            for (let i = 0; i < items.length; ++i) {
+                                                if (String(items[i].code).toLowerCase()
+                                                        === code.toLowerCase())
+                                                    return String(items[i].name)
+                                            }
+                                            return code
+                                        }
+                                        valueIndex: {
+                                            sw.providerRevision
+                                            const p = sw.providerCurrent
+                                            if (p === null)
+                                                return -1
+                                            const codes = []
+                                            const items = sw.ttsLanguageItems()
+                                            for (let i = 0; i < items.length; ++i)
+                                                codes.push(String(items[i].code))
+                                            return sw.indexOfValue(codes, p.lang, true)
+                                        }
+                                        onActivated: (index) => {
+                                            const p = sw.providerCurrent
+                                            const items = sw.ttsLanguageItems()
+                                            if (p === null || index < 0 || index >= items.length)
+                                                return
+                                            const code = String(items[index].code)
+                                            sw.updateProviderField(p.id, "lang", code)
+                                            // Голос, которого нет для нового языка, сбрасываем.
+                                            const voice = String(p.voice)
+                                            if (voice.length === 0)
+                                                return
+                                            const voices = Tts.voices(code, sw.ttsEngine())
+                                            let keeps = false
+                                            for (let i = 0; i < voices.length; ++i) {
+                                                if (String(voices[i].name).toLowerCase()
+                                                        === voice.toLowerCase()) {
+                                                    keeps = true
+                                                    break
+                                                }
+                                            }
+                                            if (!keeps)
+                                                sw.updateProviderField(p.id, "voice", "")
+                                        }
+                                    }
                                     TextField {
                                         id: formLang
+                                        visible: sw.providerCurrentType !== "qt-tts"
                                         Layout.preferredWidth: 120
                                         placeholderText: "ru, en"
                                         onEditingFinished: {
@@ -1509,11 +2901,21 @@ Window {
                                     TextField {
                                         id: formTimeout
                                         Layout.preferredWidth: 90
-                                        validator: IntValidator { bottom: 1; top: 600 }
+                                        validator: IntValidator {
+                                            bottom: sw.providerCategory === "ocr" ? 5 : 1
+                                            top: 600
+                                        }
                                         onEditingFinished: {
                                             const p = sw.providerCurrent
-                                            if (p !== null)
-                                                sw.updateProviderField(p.id, "timeout", parseInt(text) || 60)
+                                            if (p === null)
+                                                return
+                                            let value = parseInt(text)
+                                            if (isNaN(value))
+                                                value = 60
+                                            if (sw.providerCategory === "ocr")
+                                                value = Math.min(600, Math.max(5, value))
+                                            text = String(value)
+                                            sw.updateProviderField(p.id, "timeout", value)
                                         }
                                     }
                                 }
@@ -1642,13 +3044,18 @@ Window {
                                     }
                                 }
 
-                                // найденный исполняемый файл у TTS/STT
+                                // найденный исполняемый файл у TTS/STT/OCR
                                 Text {
                                     Layout.fillWidth: true
                                     Layout.leftMargin: 162
-                                    visible: (sw.providerCategory === "tts" || sw.providerCategory === "stt")
+                                    visible: (sw.providerCategory === "tts"
+                                              || sw.providerCategory === "stt"
+                                              || sw.providerCategory === "ocr")
                                              && sw.statusEntry(sw.providerCurrentId).items.length > 0
-                                    text: qsTr("Найдено: %1").arg(sw.statusEntry(sw.providerCurrentId).items[0])
+                                    // Qt Speech: показываем все движки, у TTS/STT — путь к бинарю.
+                                    text: sw.providerCurrentType === "qt-tts"
+                                          ? qsTr("Движки: %1").arg(sw.statusEntry(sw.providerCurrentId).items.join(", "))
+                                          : qsTr("Найдено: %1").arg(sw.statusEntry(sw.providerCurrentId).items[0])
                                     color: th.faint
                                     font.pixelSize: 11
                                     elide: Text.ElideMiddle
@@ -1872,13 +3279,20 @@ Window {
                                         theme: th
                                         Layout.preferredWidth: 260
                                         model: sw.textProviderLabels()
-                                        currentIndex: sw.textProviderIndex()
-                                        onActivated: {
+                                        displayValue: {
                                             const p = sw.textCurrent
-                                            if (p === null)
+                                            return p === null || String(p.providerId).length === 0
+                                                ? "" : sw.providerDisplayName(p.providerId)
+                                        }
+                                        managedIndex: true
+                                        valueIndex: sw.textProviderIndex()
+                                        placeholder: qsTr("— выберите провайдера —")
+                                        onActivated: (index) => {
+                                            const p = sw.textCurrent
+                                            const opts = sw.textProviderOptions()
+                                            if (p === null || index < 0 || index >= opts.length)
                                                 return
-                                            sw.updateTextField(p.id, "providerId",
-                                                               sw.textProviderOptionIdAt(currentIndex))
+                                            sw.setTextProvider(p.id, opts[index].id)
                                             sw.scheduleProbeAll()
                                         }
                                     }
@@ -1905,18 +3319,37 @@ Window {
                                         id: textFormModel
                                         theme: th
                                         Layout.preferredWidth: 260
-                                        model: {
-                                            const opts = sw.textModelOptions()
-                                            return opts.length > 0 ? opts : [qsTr("— нет данных —")]
-                                        }
-                                        currentIndex: sw.textModelIndex()
-                                        onActivated: {
+                                        // Показываем модель профиля напрямую: индексы
+                                        // после setModel() могут «залипать».
+                                        displayValue: sw.textCurrent !== null
+                                                      ? String(sw.textCurrent.model) : ""
+                                        model: sw.textModelOptions()
+                                        managedIndex: true
+                                        valueIndex: sw.textModelIndex()
+                                        placeholder: sw.textModelOptions().length > 0
+                                                     ? qsTr("— выберите модель —")
+                                                     : qsTr("— нет данных —")
+                                        onActivated: (index) => {
                                             const p = sw.textCurrent
-                                            if (p === null || sw.textModelOptions().length === 0)
+                                            const opts = sw.textModelOptions()
+                                            if (p === null || index < 0 || index >= opts.length)
                                                 return
-                                            sw.updateTextField(p.id, "model", currentText)
+                                            sw.updateTextField(p.id, "model", opts[index])
                                         }
                                     }
+                                }
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    Layout.leftMargin: 162
+                                    visible: !sw.textIsTranslator()
+                                             && sw.textCurrent !== null
+                                             && String(sw.textCurrent.model).length === 0
+                                             && sw.textModelOptions().length > 0
+                                    text: qsTr("Модель не выбрана — выберите её в списке")
+                                    color: th.warn
+                                    font.pixelSize: 11
+                                    wrapMode: Text.WordWrap
                                 }
 
                                 Text {
@@ -2084,41 +3517,408 @@ Window {
                         }
                     }
 
-                    // ---- OCR ----
+                    // ---- ИЗОБРАЖЕНИЯ (vision) ----
+                    // Профиль как у текста: имя, ИИ-провайдер, модель, таймаут,
+                    // reasoning и промпт (он определяет задачу). Язык результата
+                    // выбирается в главном окне; tesseract — провайдер категории OCR.
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 10
                         visible: sw.section === 3
 
-                        SettingCard {
-                            label: qsTr("Движок")
-                            hint: qsTr("tesseract — быстро и локально; LLM — раскладка блоков и перевод.")
-                            ThemedCombo {
+                        Text {
+                            Layout.fillWidth: true
+                            text: qsTr("Распознавание текста на картинках: движок, модель и промпт. Язык результата выбирается в главном окне.")
+                            color: th.faint
+                            font.pixelSize: 11
+                            wrapMode: Text.WordWrap
+                        }
+
+                        // бар профилей изображений + «Добавить…» (тот же ProfileBar,
+                        // что в «Провайдерах»; галочка — активный для изображений)
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Layout.topMargin: 2
+                            spacing: 8
+
+                            ProfileBar {
+                                id: imageBar
                                 theme: th
-                                Layout.preferredWidth: 200
-                                model: ["tesseract", "tesseract + LLM"]
-                                currentIndex: Config.value("ocr.engine", "tesseract") === "tesseract" ? 0 : 1
-                                onActivated: Config.setValue("ocr.engine",
-                                                             currentIndex === 0 ? "tesseract" : "tesseract+llm")
+                                Layout.fillWidth: true
+                                items: sw.imageProfiles
+                                currentId: sw.imageCurrentId
+                                idRole: "id"
+                                labelRole: "name"
+                                activeMarkId: sw.imageActiveId
+                                statusColorFor: (id) => sw.imageChipDotColor(id)
+                                tooltipFor: (id) => sw.imageChipTooltip(id)
+                                statusRevision: sw.providerStatusRevision
+                                onActivated: (id) => {
+                                    sw.flushImageForm()
+                                    sw.imageSelectedId = id
+                                    sw.syncImageForm()
+                                }
+                            }
+
+                            // главное действие раздела — в стиле «Обработать»
+                            Rectangle {
+                                id: addImageBtn
+                                implicitWidth: addImageLabel.implicitWidth + 34
+                                Layout.preferredHeight: 38
+                                Layout.alignment: Qt.AlignVCenter
+                                radius: 10
+                                color: addImageHover.hovered ? Qt.lighter(th.accent, 1.12) : th.accent
+
+                                Text {
+                                    id: addImageLabel
+                                    anchors.centerIn: parent
+                                    text: qsTr("Добавить…")
+                                    color: "#ffffff"
+                                    font.pixelSize: 13
+                                    font.bold: true
+                                }
+
+                                HoverHandler { id: addImageHover }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: sw.openAddImageDialog()
+                                }
+
+                                ToolTip.visible: addImageHover.hovered
+                                ToolTip.delay: 500
+                                ToolTip.text: qsTr("Новый профиль изображений")
                             }
                         }
 
-                        SettingCard {
-                            label: qsTr("Язык документа")
-                            hint: qsTr("auto или код языка, например eng, rus")
-                            TextField {
-                                Layout.preferredWidth: 160
-                                text: Config.value("ocr.lang", "auto")
-                                onEditingFinished: Config.setValue("ocr.lang", text)
-                            }
+                        Text {
+                            Layout.fillWidth: true
+                            visible: sw.imageProfiles.length === 0
+                            text: qsTr("Профилей изображений пока нет — нажмите «Добавить…».")
+                            color: th.faint
+                            font.pixelSize: 12
+                            wrapMode: Text.WordWrap
                         }
 
-                        SettingCard {
-                            label: qsTr("Сразу переводить")
-                            hint: qsTr("Показывать перевод рядом с распознанным текстом.")
-                            Switch {
-                                checked: Config.value("ocr.translate", true)
-                                onToggled: Config.setValue("ocr.translate", checked)
+                        // форма выбранного профиля (выбор ≠ активность профиля)
+                        Rectangle {
+                            Layout.fillWidth: true
+                            visible: sw.imageCurrent !== null
+                            implicitHeight: imageFormColumn.implicitHeight + 32
+                            radius: 12
+                            color: th.panel
+                            border.color: th.line
+
+                            ColumnLayout {
+                                id: imageFormColumn
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: 16
+                                spacing: 10
+
+                                FormRow {
+                                    label: qsTr("Имя")
+                                    TextField {
+                                        id: imageFormName
+                                        Layout.fillWidth: true
+                                        placeholderText: qsTr("Имя профиля")
+                                        onEditingFinished: {
+                                            const p = sw.imageCurrent
+                                            if (p !== null && text.trim().length > 0)
+                                                sw.updateImageField(p.id, "name", text.trim())
+                                        }
+                                    }
+                                }
+
+                                FormRow {
+                                    label: qsTr("Провайдер")
+                                    ThemedCombo {
+                                        id: imageFormProvider
+                                        theme: th
+                                        Layout.preferredWidth: 300
+                                        model: sw.imageProviderLabels()
+                                        displayValue: {
+                                            const p = sw.imageCurrent
+                                            return p === null || String(p.providerId).length === 0
+                                                ? "" : sw.providerDisplayName(p.providerId)
+                                        }
+                                        managedIndex: true
+                                        valueIndex: sw.imageProviderIndex()
+                                        placeholder: qsTr("— выберите провайдера —")
+                                        onActivated: (index) => {
+                                            const p = sw.imageCurrent
+                                            const opts = sw.imageProviderOptions()
+                                            if (p === null || index < 0 || index >= opts.length)
+                                                return
+                                            sw.setImageProvider(p.id, opts[index].id)
+                                            sw.scheduleProbeAll()
+                                        }
+                                    }
+                                }
+
+                                FormRow {
+                                    label: ""
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: sw.imageProviderStatusText()
+                                        color: sw.imageProviderStatusColor()
+                                        font.pixelSize: 11
+                                        wrapMode: Text.WordWrap
+                                    }
+                                }
+
+                                // модель vision: список из проверки провайдера
+                                FormRow {
+                                    label: qsTr("Модель")
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 4
+                                        ThemedCombo {
+                                            id: imageFormModel
+                                            theme: th
+                                            Layout.preferredWidth: 300
+                                            displayValue: sw.imageCurrent !== null
+                                                          ? String(sw.imageCurrent.model).trim() : ""
+                                            model: sw.imageModelOptions()
+                                            managedIndex: true
+                                            valueIndex: sw.imageModelIndex()
+                                            placeholder: sw.imageModelOptions().length > 0
+                                                         ? qsTr("— выберите модель —")
+                                                         : qsTr("— нет данных —")
+                                            onActivated: (index) => {
+                                                const p = sw.imageCurrent
+                                                const opts = sw.imageModelOptions()
+                                                if (p === null || index < 0 || index >= opts.length)
+                                                    return
+                                                sw.updateImageField(p.id, "model", opts[index])
+                                            }
+                                        }
+                                        Text {
+                                            Layout.fillWidth: true
+                                            visible: sw.imageCurrent !== null
+                                                     && String(sw.imageCurrent.model).trim().length === 0
+                                            text: qsTr("Модель не выбрана — выберите её в списке (нужна поддержка изображений)")
+                                            color: th.warn
+                                            font.pixelSize: 11
+                                            wrapMode: Text.WordWrap
+                                        }
+                                        Text {
+                                            Layout.fillWidth: true
+                                            visible: sw.imageModelOptions().length === 0
+                                            text: qsTr("Выберите модель с поддержкой изображений (vision) — проверьте провайдера")
+                                            color: th.faint
+                                            font.pixelSize: 11
+                                            wrapMode: Text.WordWrap
+                                        }
+                                    }
+                                }
+
+                                // таймаут запроса: 1..3600 секунд (как у текста)
+                                FormRow {
+                                    label: qsTr("Таймаут, сек")
+                                    TextField {
+                                        id: imageFormTimeout
+                                        Layout.preferredWidth: 90
+                                        placeholderText: "120"
+                                        validator: IntValidator { bottom: 1; top: 3600 }
+                                        onEditingFinished: {
+                                            const p = sw.imageCurrent
+                                            if (p === null)
+                                                return
+                                            const value = sw.imageTimeout(text)
+                                            text = String(value)
+                                            sw.updateImageField(p.id, "timeout", value)
+                                        }
+                                    }
+                                }
+
+                                // reasoning-модели: по умолчанию не тратить токены
+                                FormRow {
+                                    label: qsTr("Отключить reasoning")
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+                                        Switch {
+                                            id: imageFormReasoning
+                                            onToggled: {
+                                                const p = sw.imageCurrent
+                                                if (p === null || sw.imageFormSyncing)
+                                                    return
+                                                sw.updateImageField(p.id, "disableReasoning", checked)
+                                            }
+                                        }
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: qsTr("Для reasoning-моделей: не тратить токены на рассуждения")
+                                            color: th.faint
+                                            font.pixelSize: 11
+                                            wrapMode: Text.WordWrap
+                                        }
+                                    }
+                                }
+
+                                // промпт определяет задачу; пусто — image.defaultPrompt
+                                FormRow {
+                                    label: qsTr("Промпт")
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+
+                                        TextArea {
+                                            id: imageFormPrompt
+                                            Layout.fillWidth: true
+                                            Layout.preferredHeight: Math.max(130, implicitHeight)
+                                            wrapMode: TextArea.Wrap
+                                            leftPadding: 10
+                                            topPadding: 8
+                                            rightPadding: 10
+                                            bottomPadding: 8
+                                            placeholderText: sw.imageDefaultPrompt()
+                                            background: Rectangle {
+                                                radius: 8
+                                                color: th.panel2
+                                                border.color: imageFormPrompt.activeFocus ? th.accent : th.line
+                                            }
+                                            onTextChanged: {
+                                                if (!sw.imageFormSyncing)
+                                                    imagePromptSaveTimer.restart()
+                                            }
+                                            onActiveFocusChanged: if (!activeFocus) sw.flushImageForm()
+                                        }
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 8
+                                            Text {
+                                                Layout.fillWidth: true
+                                                Layout.preferredWidth: 0
+                                                Layout.minimumWidth: 0
+                                                text: qsTr("Подстановки: {target_lang}, {target_code}. Промпт определяет задачу: OCR, перевод, переписывание…")
+                                                color: th.faint
+                                                font.pixelSize: 11
+                                                wrapMode: Text.WordWrap
+                                            }
+                                            FormButton {
+                                                label: qsTr("Сбросить промпт")
+                                                onClicked: sw.resetImagePrompt()
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // что делать, если ИИ-зрение не справилось
+                                FormRow {
+                                    label: qsTr("Если ИИ не справился")
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+                                        ThemedCombo {
+                                            id: imageFormFallbackMode
+                                            theme: th
+                                            Layout.preferredWidth: 320
+                                            model: sw.imageFallbackLabels
+                                            currentIndex: {
+                                                sw.imageRevision
+                                                const p = sw.imageCurrent
+                                                const mode = sw.imageFallbackModeOf(p)
+                                                const index = sw.imageFallbackModes.indexOf(mode)
+                                                return index >= 0 ? index : 2
+                                            }
+                                            onActivated: (index) => {
+                                                const p = sw.imageCurrent
+                                                if (p === null || sw.imageFormSyncing)
+                                                    return
+                                                if (index < 0 || index >= sw.imageFallbackModes.length)
+                                                    return
+                                                sw.updateImageField(p.id, "fallbackMode",
+                                                                    sw.imageFallbackModes[index])
+                                            }
+                                        }
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: qsTr("Настройки Tesseract — в разделе «Провайдеры» (тип OCR · Tesseract)")
+                                            color: th.faint
+                                            font.pixelSize: 11
+                                            wrapMode: Text.WordWrap
+                                        }
+                                    }
+                                }
+
+                                // промпт пост-обработки: модель получает текст, а не картинку
+                                FormRow {
+                                    label: qsTr("Промпт для OCR-текста")
+                                    visible: sw.imageFallbackModeOf(sw.imageCurrent) === "translate"
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+
+                                        TextArea {
+                                            id: imageFormFallbackPrompt
+                                            Layout.fillWidth: true
+                                            Layout.preferredHeight: Math.max(110, implicitHeight)
+                                            wrapMode: TextArea.Wrap
+                                            leftPadding: 10
+                                            topPadding: 8
+                                            rightPadding: 10
+                                            bottomPadding: 8
+                                            placeholderText: sw.imageDefaultFallbackPrompt()
+                                            background: Rectangle {
+                                                radius: 8
+                                                color: th.panel2
+                                                border.color: imageFormFallbackPrompt.activeFocus ? th.accent : th.line
+                                            }
+                                            onTextChanged: {
+                                                if (!sw.imageFormSyncing)
+                                                    imagePromptSaveTimer.restart()
+                                            }
+                                            onActiveFocusChanged: if (!activeFocus) sw.flushImageForm()
+                                        }
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 8
+                                            Text {
+                                                Layout.fillWidth: true
+                                                Layout.preferredWidth: 0
+                                                Layout.minimumWidth: 0
+                                                text: qsTr("Подстановки: {target_lang}, {target_code}, {text}. {text} — распознанный текст; если его нет, текст добавляется в конец")
+                                                color: th.faint
+                                                font.pixelSize: 11
+                                                wrapMode: Text.WordWrap
+                                            }
+                                            FormButton {
+                                                label: qsTr("Сбросить промпт")
+                                                onClicked: sw.resetFallbackPrompt()
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // активный профиль изображений (тот, что возьмёт главное окно)
+                                FormRow {
+                                    label: qsTr("Для работы")
+                                    Text {
+                                        Layout.fillWidth: true
+                                        visible: sw.imageActiveId === sw.imageCurrentId
+                                        text: qsTr("Активный для изображений")
+                                        color: th.accent
+                                        font.pixelSize: 12
+                                        font.bold: true
+                                    }
+                                    FormButton {
+                                        visible: sw.imageActiveId !== sw.imageCurrentId
+                                        label: qsTr("Использовать для изображений")
+                                        onClicked: sw.setImageActive(sw.imageCurrentId)
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    FormButton {
+                                        label: qsTr("Удалить")
+                                        danger: true
+                                        onClicked: sw.openDeleteImageDialog()
+                                    }
+                                }
                             }
                         }
                     }
@@ -2270,6 +4070,7 @@ Window {
                 Text {
                     text: sw.modalMode === "add" ? qsTr("Новый провайдер")
                           : sw.modalMode === "add-text" ? qsTr("Новый профиль текста")
+                          : sw.modalMode === "add-image" ? qsTr("Новый профиль изображений")
                           : qsTr("Удалить профиль?")
                     color: th.text
                     font.pixelSize: 14
@@ -2330,6 +4131,25 @@ Window {
                     }
                 }
 
+                // профиль изображений: только имя (язык/перевод — в форме)
+                ColumnLayout {
+                    visible: sw.modalMode === "add-image"
+                    spacing: 6
+
+                    Text {
+                        text: qsTr("Имя")
+                        color: th.dim
+                        font.pixelSize: 12
+                    }
+
+                    TextField {
+                        id: addImageName
+                        Layout.preferredWidth: 300
+                        placeholderText: qsTr("Имя профиля")
+                        onAccepted: sw.confirmAddImageProfile()
+                    }
+                }
+
                 Text {
                     visible: sw.modalMode === "delete"
                     Layout.preferredWidth: 340
@@ -2372,6 +4192,27 @@ Window {
                     wrapMode: Text.WordWrap
                 }
 
+                Text {
+                    visible: sw.modalMode === "delete-image"
+                    Layout.preferredWidth: 340
+                    text: qsTr("Профиль «%1» будет удалён. Действие нельзя отменить.")
+                              .arg(sw.imageCurrent !== null ? sw.imageCurrent.name : "")
+                    color: th.dim
+                    font.pixelSize: 12
+                    wrapMode: Text.WordWrap
+                }
+
+                Text {
+                    visible: sw.modalMode === "delete-image"
+                             && sw.imageCurrent !== null
+                             && sw.imageCurrentId === sw.imageActiveId
+                    Layout.preferredWidth: 340
+                    text: qsTr("Это активный профиль изображений — активным станет первый оставшийся.")
+                    color: th.faint
+                    font.pixelSize: 11
+                    wrapMode: Text.WordWrap
+                }
+
                 RowLayout {
                     Layout.fillWidth: true
                     Layout.topMargin: 4
@@ -2391,7 +4232,9 @@ Window {
                         Layout.preferredHeight: 34
                         radius: 9
                         color: {
-                            const removing = sw.modalMode === "delete" || sw.modalMode === "delete-text"
+                            const removing = sw.modalMode === "delete"
+                                             || sw.modalMode === "delete-text"
+                                             || sw.modalMode === "delete-image"
                             const base = removing ? th.danger : th.accent
                             return modalAcceptHover.hovered ? Qt.lighter(base, 1.12) : base
                         }
@@ -2399,7 +4242,8 @@ Window {
                         Text {
                             id: modalAcceptLabel
                             anchors.centerIn: parent
-                            text: (sw.modalMode === "delete" || sw.modalMode === "delete-text")
+                            text: (sw.modalMode === "delete" || sw.modalMode === "delete-text"
+                                   || sw.modalMode === "delete-image")
                                   ? qsTr("Удалить") : qsTr("Добавить")
                             color: "#ffffff"
                             font.pixelSize: 13
@@ -2416,6 +4260,495 @@ Window {
                     }
                 }
             }
+        }
+    }
+
+    // ---------- менеджер языков Tesseract: две колонки и «Применить» ----------
+    // Слева — языки из tessdata_best, которых ещё нет; справа — доступные OCR
+    // (скачанные в приложение и системные). Перетаскивание меняет только
+    // локальные списки; по «Применить» диалог закрывается и очередь
+    // последовательно скачивает/удаляет файлы с прогрессом в форме.
+    Rectangle {
+        id: tessdataModal
+        anchors.fill: parent
+        z: 110
+        visible: sw.tessdataDialogOpen
+        color: "#00000066"
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: sw.tessdataDialogOpen = false
+        }
+
+        Rectangle {
+            id: tessdataCard
+            anchors.centerIn: parent
+            width: Math.min(sw.width - 40, 840)
+            height: Math.min(sw.height - 40, 600)
+            radius: 14
+            color: th.panel
+            border.color: th.line
+
+            MouseArea { anchors.fill: parent }
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 18
+                spacing: 10
+
+                RowLayout {
+                    Layout.fillWidth: true
+
+                    Text {
+                        text: qsTr("Языки Tesseract")
+                        color: th.text
+                        font.pixelSize: 15
+                        font.bold: true
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    Text {
+                        text: qsTr("Системные")
+                        color: th.dim
+                        font.pixelSize: 12
+                    }
+
+                    Switch {
+                        checked: sw.tessdataShowSystem
+                        onToggled: {
+                            sw.tessdataShowSystem = checked
+                            sw.tessdataRebuildDialog()
+                        }
+                    }
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: qsTr("Слева — доступные языки, справа — уже доступные OCR. Перетащите вправо, чтобы скачать, влево — чтобы удалить. Выключите «Системные», чтобы поставить улучшенную версию вместо системной.")
+                    color: th.dim
+                    font.pixelSize: 12
+                    wrapMode: Text.WordWrap
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    spacing: 12
+
+                    // ---------- доступные ----------
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        spacing: 6
+
+                        Text {
+                            text: qsTr("Доступные (%1)").arg(sw.tessdataDialogLeft.length)
+                            color: th.text
+                            font.pixelSize: 12
+                            font.bold: true
+                        }
+
+                        TextField {
+                            id: tessdataSearchField
+                            Layout.fillWidth: true
+                            placeholderText: qsTr("Поиск языка…")
+                            text: sw.tessdataSearch
+                            onTextChanged: sw.tessdataSearch = text
+                        }
+
+                        Item {
+                            id: leftZone
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+
+                            ListView {
+                                id: tessdataLeftList
+                                anchors.fill: parent
+                                clip: true
+                                spacing: 4
+                                boundsBehavior: Flickable.StopAtBounds
+                                model: sw.tessdataFilteredLeft()
+                                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                                delegate: Item {
+                                    id: leftCell
+                                    required property var modelData
+                                    width: ListView.view ? ListView.view.width : 0
+                                    height: 46
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: 8
+                                        color: leftHover.hovered ? th.panel2 : "transparent"
+                                        border.color: th.line
+                                    }
+
+                                    Column {
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: 10
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        spacing: 2
+                                        Text {
+                                            text: leftCell.modelData.name
+                                            color: th.text
+                                            font.pixelSize: 13
+                                        }
+                                        Text {
+                                            text: leftCell.modelData.code
+                                            color: th.faint
+                                            font.pixelSize: 10
+                                        }
+                                    }
+
+                                    Text {
+                                        anchors.right: parent.right
+                                        anchors.rightMargin: 10
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        visible: leftCell.modelData.system === true
+                                        text: qsTr("системный")
+                                        color: th.faint
+                                        font.pixelSize: 10
+                                    }
+
+                                    HoverHandler { id: leftHover }
+
+                                    MouseArea {
+                                        id: leftDrag
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        preventStealing: true
+                                        onPressed: (mouse) => sw.tessdataBeginDrag(
+                                            leftCell.modelData.code, "left",
+                                            leftCell.mapToItem(tessdataModal, mouse.x, mouse.y))
+                                        onPositionChanged: (mouse) => {
+                                            if (pressed)
+                                                sw.tessdataUpdateDrag(
+                                                    leftCell.mapToItem(tessdataModal, mouse.x, mouse.y))
+                                        }
+                                        onReleased: (mouse) => sw.tessdataEndDrag(
+                                            leftCell.mapToItem(tessdataModal, mouse.x, mouse.y))
+                                        onCanceled: sw.tessdataCancelDrag()
+                                        onDoubleClicked: sw.tessdataMoveToRight(leftCell.modelData.code)
+                                    }
+                                }
+                            }
+
+                            Text {
+                                anchors.centerIn: parent
+                                visible: sw.tessdataDialogLeft.length === 0
+                                        || sw.tessdataFilteredLeft().length === 0
+                                text: sw.tessdataDialogLeft.length === 0
+                                      ? qsTr("Все языки уже доступны")
+                                      : qsTr("Ничего не найдено")
+                                color: th.faint
+                                font.pixelSize: 12
+                            }
+
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: 1
+                                radius: 10
+                                color: "transparent"
+                                border.width: 2
+                                border.color: th.accent
+                                visible: sw.tessdataDragging
+                                         && sw.tessdataDragTarget === "left"
+                            }
+                        }
+                    }
+
+                    // ---------- доступные OCR / установленные ----------
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        spacing: 6
+
+                        Text {
+                            text: qsTr("Установленные (%1)").arg(sw.tessdataDialogRight.length)
+                            color: th.text
+                            font.pixelSize: 12
+                            font.bold: true
+                        }
+
+                        Item {
+                            id: rightZone
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+
+                            ListView {
+                                id: tessdataRightList
+                                anchors.fill: parent
+                                clip: true
+                                spacing: 4
+                                boundsBehavior: Flickable.StopAtBounds
+                                model: sw.tessdataDialogRight
+                                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                                delegate: Item {
+                                    id: rightCell
+                                    required property var modelData
+                                    width: ListView.view ? ListView.view.width : 0
+                                    height: 46
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: 8
+                                        color: rightHover.hovered ? th.panel2 : "transparent"
+                                        border.color: th.line
+                                    }
+
+                                    Column {
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: 10
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        spacing: 2
+                                        Text {
+                                            text: rightCell.modelData.name
+                                            color: th.text
+                                            font.pixelSize: 13
+                                        }
+                                        Text {
+                                            text: rightCell.modelData.code
+                                            color: th.faint
+                                            font.pixelSize: 10
+                                        }
+                                    }
+
+                                    Text {
+                                        anchors.right: parent.right
+                                        anchors.rightMargin: 10
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: rightCell.modelData.origin === "system"
+                                              ? qsTr("системный")
+                                              : rightCell.modelData.origin === "staged"
+                                                ? qsTr("скачать")
+                                                : qsTr("в приложении")
+                                        color: rightCell.modelData.origin === "system"
+                                               ? th.faint
+                                               : rightCell.modelData.origin === "staged"
+                                                 ? th.accent : th.ok
+                                        font.pixelSize: 10
+                                    }
+
+                                    HoverHandler { id: rightHover }
+
+                                    MouseArea {
+                                        id: rightDrag
+                                        anchors.fill: parent
+                                        cursorShape: rightCell.modelData.origin === "system"
+                                                     ? Qt.ArrowCursor : Qt.PointingHandCursor
+                                        enabled: rightCell.modelData.origin !== "system"
+                                        preventStealing: true
+                                        onPressed: (mouse) => {
+                                            if (rightCell.modelData.origin !== "system")
+                                                sw.tessdataBeginDrag(
+                                                    rightCell.modelData.code, "right",
+                                                    rightCell.mapToItem(tessdataModal, mouse.x, mouse.y))
+                                        }
+                                        onPositionChanged: (mouse) => {
+                                            if (pressed && sw.tessdataDragFrom === "right")
+                                                sw.tessdataUpdateDrag(
+                                                    rightCell.mapToItem(tessdataModal, mouse.x, mouse.y))
+                                        }
+                                        onReleased: (mouse) => sw.tessdataEndDrag(
+                                            rightCell.mapToItem(tessdataModal, mouse.x, mouse.y))
+                                        onCanceled: sw.tessdataCancelDrag()
+                                        onDoubleClicked: sw.tessdataMoveToLeft(rightCell.modelData.code)
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: 1
+                                radius: 10
+                                color: "transparent"
+                                border.width: 2
+                                border.color: th.accent
+                                visible: sw.tessdataDragging
+                                         && sw.tessdataDragTarget === "right"
+                            }
+                        }
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Text {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: sw.tessdataStatus
+                        color: sw.tessdataStatusOk ? th.faint : th.danger
+                        font.pixelSize: 11
+                        wrapMode: Text.WordWrap
+                    }
+
+                    Button {
+                        text: qsTr("Отмена")
+                        onClicked: sw.tessdataDialogOpen = false
+                    }
+
+                    // акцентная кнопка «Применить»
+                    Rectangle {
+                        id: tessdataApplyBtn
+                        readonly property bool canApply: sw.tessdataHasChanges()
+                                                            && !sw.tessdataQueueBusy
+                        implicitWidth: tessdataApplyLabel.implicitWidth + 30
+                        implicitHeight: 34
+                        radius: 9
+                        color: !tessdataApplyBtn.canApply
+                               ? th.panel2
+                               : (tessdataApplyHover.hovered ? Qt.lighter(th.accent, 1.12) : th.accent)
+                        border.color: tessdataApplyBtn.canApply ? "transparent" : th.line
+
+                        Text {
+                            id: tessdataApplyLabel
+                            anchors.centerIn: parent
+                            text: qsTr("Применить")
+                            color: tessdataApplyBtn.canApply ? "#ffffff" : th.faint
+                            font.pixelSize: 13
+                            font.bold: true
+                        }
+
+                        HoverHandler { id: tessdataApplyHover }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            enabled: tessdataApplyBtn.canApply
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: sw.tessdataApplyDialog()
+                        }
+                    }
+                }
+            }
+        }
+
+        // «призрак» перетаскиваемого языка (ручное перетаскивание)
+        Rectangle {
+            id: tessdataDragGhost
+            width: 240
+            height: 40
+            radius: 8
+            color: th.panel2
+            border.color: th.accent
+            visible: sw.tessdataDragging
+            z: 200
+            x: Math.min(sw.tessdataDragPos.x + 14,
+                        tessdataModal.width - width - 8)
+            y: Math.min(sw.tessdataDragPos.y + 14,
+                        tessdataModal.height - height - 8)
+
+            Text {
+                anchors.centerIn: parent
+                text: sw.tessdataName(sw.tessdataDragCode)
+                color: th.text
+                font.pixelSize: 13
+            }
+        }
+    }
+
+    // ---------- хранилище моделей Tesseract ----------
+    Rectangle {
+        id: tessdataStorageModal
+        anchors.fill: parent
+        z: 111
+        visible: sw.tessdataStorageOpen
+        color: "#00000066"
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: sw.tessdataStorageOpen = false
+        }
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(sw.width - 80, 560)
+            height: storageColumn.implicitHeight + 40
+            radius: 14
+            color: th.panel
+            border.color: th.line
+
+            MouseArea { anchors.fill: parent }
+
+            ColumnLayout {
+                id: storageColumn
+                anchors.centerIn: parent
+                width: parent.width - 36
+                spacing: 10
+
+                Text {
+                    text: qsTr("Хранилище моделей Tesseract")
+                    color: th.text
+                    font.pixelSize: 15
+                    font.bold: true
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: qsTr("Каталог:")
+                    color: th.faint
+                    font.pixelSize: 11
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: sw.tessdataStoragePath()
+                    color: th.text
+                    font.pixelSize: 12
+                    wrapMode: Text.WrapAnywhere
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: qsTr("Скачано моделей: %1").arg(sw.tessdataInstalledCount())
+                    color: th.faint
+                    font.pixelSize: 11
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    FormButton {
+                        label: qsTr("Открыть папку")
+                        onClicked: sw.tessdataOpenStorageFolder()
+                    }
+
+                    FormButton {
+                        label: qsTr("Выбрать…")
+                        onClicked: tessdataFolderDialog.open()
+                    }
+
+                    FormButton {
+                        label: qsTr("Сбросить")
+                        visible: sw.tessdataStorageCustom().length > 0
+                        onClicked: sw.tessdataResetStorage()
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    FormButton {
+                        label: qsTr("Закрыть")
+                        onClicked: sw.tessdataStorageOpen = false
+                    }
+                }
+            }
+        }
+    }
+
+    // Выбор своего каталога tessdata (по умолчанию — каталог приложения).
+    FolderDialog {
+        id: tessdataFolderDialog
+        parentWindow: sw
+        title: qsTr("Каталог tessdata")
+        onAccepted: {
+            const p = sw.providerCurrent
+            if (p === null)
+                return
+            sw.updateProviderField(p.id, "tessdata", Files.path(selectedFolder))
         }
     }
 

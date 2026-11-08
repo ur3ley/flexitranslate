@@ -94,9 +94,9 @@ Item {
         if (index > 0 && chip.x <= 0)
             return
         const margin = 8
-        // Ширина видимой части ещё изменится: при contentX > 0 слева
-        // появляется стрелка и забирает 30 px — считаем по «конечной» ширине.
-        const viewW = barFlick.width - (barFlick.canLeft ? 0 : 30)
+        // Желоба под стрелки зарезервированы всегда, ширина Flickable уже
+        // без них — ничего пересчитывать не нужно.
+        const viewW = barFlick.width
         let x = barFlick.contentX
         if (chip.x < x + margin)
             x = chip.x - margin
@@ -130,12 +130,81 @@ Item {
         }
     }
 
+    // Подравнивание после прокрутки: direction < 0 — к началу (левый край
+    // встаёт на начало чипа), direction > 0 — вправо (правый край — на конец
+    // чипа). Чипы целиком, без «половинок» у границ.
+    function snapTo(direction) {
+        const viewW = barFlick.width
+        if (viewW <= 0 || barRow.width <= viewW) {
+            barFlick.contentX = 0
+            return
+        }
+        const count = chipRepeater.count
+        let target = barFlick.contentX
+        if (direction < 0) {
+            target = 0
+            for (let i = 0; i < count; ++i) {
+                const chip = chipRepeater.itemAt(i)
+                if (!chip)
+                    continue
+                if (chip.x <= barFlick.contentX + 1)
+                    target = chip.x
+                else
+                    break
+            }
+        } else {
+            const viewRight = barFlick.contentX + viewW
+            let best = -1
+            for (let i = 0; i < count; ++i) {
+                const chip = chipRepeater.itemAt(i)
+                if (!chip)
+                    continue
+                const right = chip.x + chip.width
+                if (right <= viewRight + 1)
+                    best = right
+                else
+                    break
+            }
+            target = best < 0 ? 0 : best - viewW
+        }
+        const max = Math.max(0, barFlick.contentWidth - viewW)
+        target = Math.max(0, Math.min(max, target))
+        snapAnimation.stop()
+        snapAnimation.to = target
+        snapAnimation.start()
+    }
+
+    function scrollPage(direction) {
+        const viewW = barFlick.width
+        const max = Math.max(0, barFlick.contentWidth - viewW)
+        let target = barFlick.contentX + direction * viewW * 0.8
+        target = Math.max(0, Math.min(max, target))
+        barFlick.contentX = target
+        snapTo(direction)
+    }
+
+    Timer {
+        id: snapTimer
+        interval: 140
+        repeat: false
+        property int direction: 1
+        onTriggered: profileBar.snapTo(snapTimer.direction)
+    }
+
+    NumberAnimation {
+        id: snapAnimation
+        target: barFlick
+        property: "contentX"
+        duration: 140
+        easing.type: Easing.OutCubic
+    }
+
     Flickable {
         id: barFlick
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         anchors.left: parent.left
-        anchors.leftMargin: barFlick.canLeft ? 30 : 0
+        anchors.leftMargin: 30
         anchors.right: parent.right
         anchors.rightMargin: 30
         contentWidth: barRow.width
@@ -152,8 +221,21 @@ Item {
                 const max = Math.max(0, barFlick.contentWidth - barFlick.width)
                 const delta = event.angleDelta.y !== 0 ? event.angleDelta.y
                                                       : event.angleDelta.x
+                if (delta === 0)
+                    return
+                // delta > 0 — листаем влево (к началу), иначе вправо.
+                snapTimer.direction = delta > 0 ? -1 : 1
                 barFlick.contentX = Math.max(0, Math.min(max, barFlick.contentX - delta))
+                snapTimer.restart()
             }
+        }
+
+        // Перетаскивание/флик: после остановки подравниваем край к чипу.
+        property real dragStartX: 0
+        onMovementStarted: dragStartX = contentX
+        onMovementEnded: {
+            if (Math.abs(contentX - dragStartX) > 1)
+                profileBar.snapTo(contentX > dragStartX ? 1 : -1)
         }
 
         Row {
@@ -255,7 +337,7 @@ Item {
         MouseArea {
             anchors.fill: parent
             cursorShape: Qt.PointingHandCursor
-            onClicked: barFlick.contentX = Math.max(0, barFlick.contentX - barFlick.width * 0.8)
+            onClicked: profileBar.scrollPage(-1)
         }
     }
 
@@ -273,8 +355,7 @@ Item {
         MouseArea {
             anchors.fill: parent
             cursorShape: Qt.PointingHandCursor
-            onClicked: barFlick.contentX = Math.min(barFlick.contentWidth - barFlick.width,
-                                                   barFlick.contentX + barFlick.width * 0.8)
+            onClicked: profileBar.scrollPage(1)
         }
     }
 }

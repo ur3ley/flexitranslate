@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Проверка доступности провайдеров для окна настроек (QML-синглтон Providers).
 // Сетевые типы опрашиваются короткими GET-запросами, локальные (TTS/STT) —
-// поиском исполняемого файла в PATH. Результат приходит сигналом finished();
+// поиском исполняемого файла в PATH; qt-tts — по списку движков Qt Speech.
+// Результат приходит сигналом finished();
 // повторный probe для того же id отменяет предыдущий запрос.
 // API-ключ проверка берёт из keyring самостоятельно (Secrets), из QML он не приходит.
 #pragma once
@@ -15,6 +16,29 @@
 class QNetworkAccessManager;
 class QNetworkReply;
 class Secrets;
+
+// Языки tesseract из каталога tessdata: используется и синглтоном Providers
+// (список языков в настройках), и миграцией ConfigStore (язык по умолчанию),
+// чтобы поиск каталогов не дублировался.
+namespace TesseractData {
+
+// Коды языков (имя *.traineddata без расширения, кроме osd) из первого
+// найденного каталога: preferredDir (если задан и непуст), каталог приложения
+// (<GenericData>/flexitranslate/tessdata), TESSDATA_PREFIX,
+// ~/.local/share/tessdata, /usr/share/tessdata,
+// /usr/share/tesseract-ocr/<версия>/tessdata. Пусто — данных нет.
+QStringList languages(const QString &exePath = QString(),
+                      const QString &preferredDir = QString());
+
+// «rus+eng», если есть оба языка; иначе первый код; пусто — ничего нет.
+QString preferredLanguage(const QString &exePath = QString());
+
+// Каталог, где есть ВСЕ <lang>.traineddata: preferredDir → каталог приложения
+// → остальные корни. Пусто — ни один не подходит (tesseract ищет сам).
+QString dataDir(const QString &exePath, const QStringList &langs,
+                const QString &preferredDir = QString());
+
+} // namespace TesseractData
 
 class ProviderProbe : public QObject
 {
@@ -31,6 +55,12 @@ public:
                            const QString &path, int timeoutSec = 5);
     Q_INVOKABLE void abort(const QString &id);
     Q_INVOKABLE void clear();
+
+    // Языки из tessdata (без osd) для чипов «Языки документа» в профиле OCR.
+    // exePath — путь к tesseract из профиля провайдера (может быть пустым),
+    // preferredDir — каталог tessdata профиля (пусто — автоопределение).
+    Q_INVOKABLE QStringList tessdataLanguages(const QString &exePath = QString(),
+                                              const QString &preferredDir = QString()) const;
 
 signals:
     void started(const QString &id);

@@ -3,6 +3,10 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QClipboard>
+#include <QKeyEvent>
+#include <QMimeData>
+#include <QPointer>
 #include <QLocale>
 #include <QTranslator>
 #include <QDir>
@@ -11,6 +15,7 @@
 #include <QQmlEngine>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QHash>
 #include <QIcon>
 #include <QMenu>
@@ -18,15 +23,19 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QSystemTrayIcon>
+#include <QTextToSpeech>
 #include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
 
 #include "configstore.h"
 #include "fileservice.h"
+#include "ocr.h"
 #include "providerprobe.h"
 #include "secrets.h"
+#include "tessdata.h"
 #include "translator.h"
+#include "tts.h"
 
 #include <cstdio>
 
@@ -181,6 +190,312 @@ int runTranslateTest(ConfigStore &config, Translator &translator, const QString 
     loop.exec();
     return code;
 }
+
+// --ocr-test PATH: активный (или первый) профиль изображений, провайдер/fallback
+// из конфига, промпт с подстановками как в Main.qml. Печать OCR-OK/FAIL, код 0/4.
+int runOcrTest(ConfigStore &config, Ocr &ocr, const QString &imagePath)
+{
+    const auto fail = [](const QString &error) {
+        std::printf("OCR-FAIL: %s\n", qPrintable(error));
+        std::fflush(stdout);
+        return 4;
+    };
+
+    if (imagePath.isEmpty() || !QFileInfo::exists(imagePath))
+        return fail(QStringLiteral("файл изображения не найден"));
+
+    const QVariantList profiles =
+        config.value(QStringLiteral("image.profiles"), QVariantList{}).toList();
+    const QString activeId = config.value(QStringLiteral("image.activeId"), QString()).toString();
+    QVariantMap profile;
+    for (const auto &value : profiles) {
+        const QVariantMap map = value.toMap();
+        if (map.value(QStringLiteral("id")).toString() == activeId) {
+            profile = map;
+            break;
+        }
+    }
+    if (profile.isEmpty() && !profiles.isEmpty())
+        profile = profiles.constFirst().toMap();
+    if (profile.isEmpty())
+        return fail(QStringLiteral("нет профиля изображений"));
+
+    const QString providerId = profile.value(QStringLiteral("providerId")).toString();
+    const QVariantList providers =
+        config.value(QStringLiteral("providers.profiles"), QVariantList{}).toList();
+    const auto providerById = [&providers](const QString &id) {
+        for (const auto &value : providers) {
+            const QVariantMap map = value.toMap();
+            if (map.value(QStringLiteral("id")).toString() == id)
+                return map;
+        }
+        return QVariantMap{};
+    };
+    const QVariantMap provider = providerById(providerId);
+    if (provider.isEmpty())
+        return fail(QStringLiteral("провайдер не найден: %1").arg(providerId));
+
+    // Язык результата — глобальный image.to (селектор в главном окне).
+    const QString rawPrompt = profile.value(QStringLiteral("prompt")).toString();
+    const QString defaultPrompt = config.value(QStringLiteral("image.defaultPrompt"), QString())
+                                      .toString();
+    QString prompt = rawPrompt.isEmpty() ? defaultPrompt : rawPrompt;
+    const QString to = config.value(QStringLiteral("image.to"), QStringLiteral("ru"))
+                           .toString()
+                           .toLower();
+    prompt.replace(QStringLiteral("{target_lang}"), languageNameForCode(to));
+    prompt.replace(QStringLiteral("{target_code}"), to);
+
+    // Промпт пост-обработки OCR-текста: модель получает текст, а не картинку,
+    // поэтому у fallback отдельный шаблон (пусто = image.defaultFallbackPrompt).
+    const QString rawPostPrompt = profile.value(QStringLiteral("fallbackPrompt")).toString();
+    const QString defaultPostPrompt =
+        config.value(QStringLiteral("image.defaultFallbackPrompt"), QString()).toString();
+    QString postPrompt = rawPostPrompt.isEmpty() ? defaultPostPrompt : rawPostPrompt;
+    postPrompt.replace(QStringLiteral("{target_lang}"), languageNameForCode(to));
+    postPrompt.replace(QStringLiteral("{target_code}"), to);
+
+    const QString type = provider.value(QStringLiteral("type")).toString();
+    // fallbackMode: "none" — ошибка ИИ как есть, "ocr" — сырой текст,
+    // "translate" — OCR + пост-обработка промптом (обычно перевод).
+    QString fallbackMode = profile.value(QStringLiteral("fallbackMode")).toString();
+    if (fallbackMode != QLatin1String("none") && fallbackMode != QLatin1String("ocr")
+        && fallbackMode != QLatin1String("translate")) {
+        fallbackMode = profile.value(QStringLiteral("fallbackTesseract"), true).toBool()
+                           ? QStringLiteral("translate")
+                           : QStringLiteral("none");
+    }
+    const bool useFallback = fallbackMode != QLatin1String("none");
+    const bool postProcess = useFallback && fallbackMode == QLatin1String("translate")
+                             && !postPrompt.trimmed().isEmpty();
+
+    // Tesseract-fallback: язык/путь/таймаут берём из первого профиля
+    // провайдера type=="tesseract" (категория OCR). Нет профиля — дефолты.
+    QString fallbackPath = QStringLiteral("tesseract");
+    QString fallbackLang;
+    QString tessdataDir;
+    int fallbackTimeoutSec = 60;
+    bool preprocess = true;
+    for (const auto &value : providers) {
+        const QVariantMap map = value.toMap();
+        if (map.value(QStringLiteral("type")).toString() != QLatin1String("tesseract"))
+            continue;
+        const QString path = map.value(QStringLiteral("path")).toString().trimmed();
+        if (!path.isEmpty())
+            fallbackPath = path;
+        fallbackLang = map.value(QStringLiteral("lang")).toString().trimmed();
+        tessdataDir = map.value(QStringLiteral("tessdata")).toString().trimmed();
+        fallbackTimeoutSec =
+            qBound(5, map.value(QStringLiteral("timeout"), 60).toInt(), 600);
+        preprocess = map.value(QStringLiteral("preprocess"), true).toBool();
+        break;
+    }
+
+    QVariantMap params;
+    params.insert(QStringLiteral("providerId"), providerId);
+    params.insert(QStringLiteral("type"), type);
+    params.insert(QStringLiteral("url"), provider.value(QStringLiteral("url")).toString());
+    params.insert(QStringLiteral("path"), provider.value(QStringLiteral("path")).toString());
+    params.insert(QStringLiteral("model"), profile.value(QStringLiteral("model")).toString());
+    params.insert(QStringLiteral("prompt"), prompt);
+    params.insert(QStringLiteral("postPrompt"), postPrompt);
+    params.insert(QStringLiteral("imagePath"), imagePath);
+    params.insert(QStringLiteral("lang"), fallbackLang);
+    params.insert(QStringLiteral("tessdataDir"), tessdataDir);
+    params.insert(QStringLiteral("fallbackType"),
+                  useFallback ? QStringLiteral("tesseract") : QString());
+    params.insert(QStringLiteral("fallbackPath"), fallbackPath);
+    params.insert(QStringLiteral("fallbackTimeoutSec"), fallbackTimeoutSec);
+    params.insert(QStringLiteral("preprocess"), preprocess);
+    params.insert(QStringLiteral("disableReasoning"),
+                  profile.value(QStringLiteral("disableReasoning"), true).toBool());
+    params.insert(QStringLiteral("postProcessOcr"), postProcess);
+    const int timeout =
+        qBound(1, profile.value(QStringLiteral("timeout"), 120).toInt(), 3600);
+    params.insert(QStringLiteral("timeoutSec"), timeout);
+
+    int code = 4;
+    QString requestId;
+    QEventLoop loop;
+    requestId = ocr.process(params);
+
+    QObject::connect(&ocr, &Ocr::finished, &loop,
+                     [&](const QString &id, bool ok, const QString &text, const QString &error) {
+                         if (id != requestId)
+                             return;
+                         if (ok) {
+                             std::printf("OCR-OK: %s\n", text.toUtf8().constData());
+                             code = 0;
+                         } else {
+                             std::printf("OCR-FAIL: %s\n", qPrintable(error));
+                             code = 4;
+                         }
+                         std::fflush(stdout);
+                         loop.quit();
+                     });
+
+    // Видение + возможный fallback + пост-обработка: запас на каждый этап.
+    QTimer::singleShot((timeout * 3 + 10) * 1000, &loop, [&]() {
+        std::printf("OCR-FAIL: таймаут\n");
+        std::fflush(stdout);
+        code = 4;
+        loop.quit();
+    });
+
+    loop.exec();
+    return code;
+}
+
+// --tts-test "ТЕКСТ": произнести текст системным движком Qt Speech.
+// Печать TTS-OK/TTS-FAIL, код 0/4.
+int runTtsTest(Tts &tts, const QString &text)
+{
+    const QStringList engines = tts.engines();
+    if (engines.isEmpty()) {
+        std::printf("TTS-FAIL: %s\n",
+                    qPrintable(QCoreApplication::translate(
+                        "main",
+                        "Qt Speech: не найдены движки синтеза речи (установите speech-dispatcher или flite)")));
+        std::fflush(stdout);
+        return 4;
+    }
+    if (text.trimmed().isEmpty()) {
+        std::printf("TTS-FAIL: не задан текст\n");
+        std::fflush(stdout);
+        return 4;
+    }
+
+    int code = 4;
+    bool finished = false;
+    bool started = false;
+    QEventLoop loop;
+
+    const auto fail = [&](const QString &error) {
+        if (finished)
+            return;
+        finished = true;
+        std::printf("TTS-FAIL: %s\n", qPrintable(error));
+        std::fflush(stdout);
+        code = 4;
+        loop.quit();
+    };
+
+    QObject::connect(&tts, &Tts::stateChanged, &loop, [&]() {
+        const int state = tts.state();
+        if (state == static_cast<int>(QTextToSpeech::Speaking)) {
+            started = true;
+            return;
+        }
+        if (started && state == static_cast<int>(QTextToSpeech::Ready)) {
+            if (finished)
+                return;
+            finished = true;
+            std::printf("TTS-OK\n");
+            std::fflush(stdout);
+            code = 0;
+            loop.quit();
+            return;
+        }
+        if (state == static_cast<int>(QTextToSpeech::Error))
+            fail(tts.lastError().isEmpty() ? QStringLiteral("ошибка движка синтеза")
+                                           : tts.lastError());
+    });
+    QObject::connect(&tts, &Tts::errorOccurred, &loop,
+                     [&](const QString &message) { fail(message); });
+
+    QTimer::singleShot(60 * 1000, &loop, [&]() { fail(QStringLiteral("таймаут")); });
+
+    tts.speak(text);
+    loop.exec();
+    return code;
+}
+
+// --tessdata-download КОД: скачать языковые данные tesseract (best) в каталог
+// приложения. Печать TESSDATA-OK/FAIL, код 0/4, таймаут 300 с.
+int runTessdataDownloadTest(Tessdata &tessdata, const QString &rawCode)
+{
+    const QString code = rawCode.trimmed();
+    if (code.isEmpty()) {
+        std::printf("TESSDATA-FAIL: не задан код языка\n");
+        std::fflush(stdout);
+        return 4;
+    }
+
+    int exitCode = 4;
+    bool done = false;
+    QEventLoop loop;
+    QObject::connect(&tessdata, &Tessdata::finished, &loop,
+                     [&](const QString &finishedCode, bool ok, const QString &error) {
+                         if (done || finishedCode != code)
+                             return;
+                         done = true;
+                         if (ok) {
+                             const QString path = QDir(tessdata.directory())
+                                                      .filePath(code + QStringLiteral(".traineddata"));
+                             std::printf("TESSDATA-OK: %s\n", qPrintable(path));
+                             exitCode = 0;
+                         } else {
+                             std::printf("TESSDATA-FAIL: %s\n", qPrintable(error));
+                             exitCode = 4;
+                         }
+                         std::fflush(stdout);
+                         loop.quit();
+                     });
+    QTimer::singleShot(300 * 1000, &loop, [&]() {
+        if (done)
+            return;
+        done = true;
+        std::printf("TESSDATA-FAIL: таймаут\n");
+        std::fflush(stdout);
+        loop.quit();
+    });
+
+    const QString problem = tessdata.download(code);
+    if (!problem.isEmpty()) {
+        std::printf("TESSDATA-FAIL: %s\n", qPrintable(problem));
+        std::fflush(stdout);
+        return 4;
+    }
+
+    loop.exec();
+    return exitCode;
+}
+
+// Перехват Ctrl+V с картинкой в главном окне: QML-Shortcut/Keys зависят от
+// фокуса (он может быть в read-only TextArea или скрытом поле). Фильтр ловит
+// KeyPress раньше QML-элементов; текст без картинки не трогаем — нативный paste.
+class PasteImageFilter : public QObject
+{
+public:
+    explicit PasteImageFilter(QObject *root, QObject *parent)
+        : QObject(parent)
+        , m_root(root)
+    {
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        Q_UNUSED(watched)
+        if (event->type() != QEvent::KeyPress)
+            return false;
+        auto *keyEvent = static_cast<QKeyEvent *>(event);
+        if (!keyEvent->matches(QKeySequence::Paste))
+            return false;
+        const QMimeData *mime = QGuiApplication::clipboard()->mimeData();
+        // Как у кнопки «Вставить»: QImage или локальные URL (Spectacle,
+        // файловые менеджеры). Если URL не подойдёт, pasteFromClipboard сам
+        // вставит текст в текстовом режиме.
+        if (!mime || !(mime->hasImage() || mime->hasUrls()) || m_root.isNull())
+            return false;
+        if (QMetaObject::invokeMethod(m_root, "pasteFromClipboard", Qt::DirectConnection))
+            return true;
+        return false;
+    }
+
+private:
+    QPointer<QObject> m_root;
+};
 
 // --selftest: печатает время до первого кадра и RSS, затем выходит.
 // Используется только для замеров при разработке.
@@ -361,6 +676,16 @@ int main(int argc, char *argv[])
     // синглтонов и app.exec(), чтобы главное окно видело готовый text.activeId.
     config.migrateTextProfiles();
 
+    // Изображения: старые ocr.* однократно переносятся в профиль image.profiles,
+    // затем профили приводятся к актуальной схеме (mode/prompt/fallback). До app.exec().
+    config.migrateImageProfiles();
+    config.normalizeImageProfiles();
+
+    // Tesseract: старые ключи tesseract.* однократно переносятся в профиль
+    // провайдера type=="tesseract" (категория OCR). До app.exec(), чтобы окно
+    // настроек и главное окно видели готовый профиль.
+    config.migrateTesseractProvider();
+
     qmlRegisterSingletonInstance("FlexiTranslate", 1, 0, "Config", &config);
 
     FileService files;
@@ -389,6 +714,20 @@ int main(int argc, char *argv[])
     Translator translator(&secrets);
     qmlRegisterSingletonInstance("FlexiTranslate", 1, 0, "Translator", &translator);
 
+    // Распознавание текста на картинках: tesseract и/или vision-модель.
+    Ocr ocr(&secrets);
+    qmlRegisterSingletonInstance("FlexiTranslate", 1, 0, "Ocr", &ocr);
+
+    // Синтез речи: системный Qt Speech (провайдеры типа qt-tts и кнопка
+    // «Прослушать перевод» в главном окне).
+    Tts tts;
+    qmlRegisterSingletonInstance("FlexiTranslate", 1, 0, "Tts", &tts);
+
+    // Данные Tesseract в каталоге приложения: скачивание tessdata_best и
+    // проверка установленных языков (форма «OCR · Tesseract»).
+    Tessdata tessdata;
+    qmlRegisterSingletonInstance("FlexiTranslate", 1, 0, "Tessdata", &tessdata);
+
     // --translate-test "ТЕКСТ": проверка перевода без UI (Ollama/переводчик).
     const QStringList testArgs = app.arguments();
     const int translateTestIndex = testArgs.indexOf(QStringLiteral("--translate-test"));
@@ -399,6 +738,39 @@ int main(int argc, char *argv[])
             return 4;
         }
         return runTranslateTest(config, translator, testArgs.at(translateTestIndex + 1));
+    }
+
+    // --ocr-test PATH: проверка распознавания картинки без UI.
+    const int ocrTestIndex = testArgs.indexOf(QStringLiteral("--ocr-test"));
+    if (ocrTestIndex >= 0) {
+        if (ocrTestIndex + 1 >= testArgs.size()) {
+            std::printf("OCR-FAIL: не задан путь к изображению\n");
+            std::fflush(stdout);
+            return 4;
+        }
+        return runOcrTest(config, ocr, testArgs.at(ocrTestIndex + 1));
+    }
+
+    // --tts-test "ТЕКСТ": проверка синтеза речи без UI.
+    const int ttsTestIndex = testArgs.indexOf(QStringLiteral("--tts-test"));
+    if (ttsTestIndex >= 0) {
+        if (ttsTestIndex + 1 >= testArgs.size()) {
+            std::printf("TTS-FAIL: не задан текст\n");
+            std::fflush(stdout);
+            return 4;
+        }
+        return runTtsTest(tts, testArgs.at(ttsTestIndex + 1));
+    }
+
+    // --tessdata-download КОД: скачать язык tesseract в каталог приложения.
+    const int tessdataTestIndex = testArgs.indexOf(QStringLiteral("--tessdata-download"));
+    if (tessdataTestIndex >= 0) {
+        if (tessdataTestIndex + 1 >= testArgs.size()) {
+            std::printf("TESSDATA-FAIL: не задан код языка\n");
+            std::fflush(stdout);
+            return 4;
+        }
+        return runTessdataDownloadTest(tessdata, testArgs.at(tessdataTestIndex + 1));
     }
 
     QQmlApplicationEngine engine;
@@ -418,6 +790,9 @@ int main(int argc, char *argv[])
         return 1;
 
     if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst())) {
+        // Ctrl+V с картинкой — независимо от того, где фокус (srcText/dstText/viewText).
+        window->installEventFilter(
+            new PasteImageFilter(engine.rootObjects().constFirst(), window));
         QAction *settingsAction = setupTray(app, window, engine.rootObjects().constFirst(),
                                             QIcon::fromTheme(QStringLiteral("io.github.flexitranslate"),
                                                              appIcon));

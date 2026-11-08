@@ -815,6 +815,7 @@ Produce only the {target_lang} translation, without any explanations or commenta
                   <option>TTS · Piper</option>
                   <option>TTS · edge-tts</option>
                   <option>STT · whisper.cpp</option>
+                  <option>OCR · Tesseract</option>
                   <option>Перевод · LibreTranslate</option>
                   <option>Перевод · Lingva</option>
                   <option>Другое · свой URL</option>
@@ -880,6 +881,35 @@ Produce only the {target_lang} translation, without any explanations or commenta
               <div class="set-row">
                 <span class="set-label">Статус</span>
                 <span style="flex:1;font-size:12px;color:var(--danger)">Недоступен: команда не найдена: piper</span>
+                <button class="btn" style="height:30px">Проверить</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <span class="label">Пример · OCR (Tesseract)</span>
+            </div>
+            <div class="set-form">
+              <div class="set-row">
+                <span class="set-label">Команда/путь</span>
+                <input class="field" value="tesseract">
+              </div>
+              <div class="set-row" style="align-items:flex-start">
+                <span class="set-label" style="padding-top:4px">Языки документа</span>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;flex:1;min-width:0">
+                  <span class="model-chip">rus</span>
+                  <span class="model-chip">eng</span>
+                  <span class="model-chip">deu</span>
+                </div>
+              </div>
+              <div class="set-row">
+                <span class="set-label">Таймаут, сек</span>
+                <input class="field narrow" value="60">
+              </div>
+              <div class="set-row">
+                <span class="set-label">Статус</span>
+                <span style="flex:1;font-size:12px;color:var(--ok)">Онлайн</span>
                 <button class="btn" style="height:30px">Проверить</button>
               </div>
             </div>

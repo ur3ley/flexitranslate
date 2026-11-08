@@ -48,6 +48,31 @@ public:
     // text.activeId. Идемпотентно.
     void migrateTextProfiles();
 
+    // Одноразовая миграция настроек OCR (ocr.*) в профили image.profiles
+    // "default": профиль создаётся на первом ИИ-провайдере (или пустом), язык
+    // результата — глобальный image.to. ocr.translate/ocr.engine в промпт не
+    // превращаются: tesseract промпт не использует, задачу профиля задаёт
+    // пользователь. Ключи ocr.* остаются в БД. image.activeId — первый профиль;
+    // image.migrated = true. Вызывать после migrateTextProfiles(), до app.exec().
+    // Идемпотентно.
+    void migrateImageProfiles();
+
+    // Приведение image.profiles к схеме v5 {id,name,providerId,model,prompt,
+    // fallbackMode,disableReasoning,timeout}: язык/to из старых профилей
+    // переносятся в image.to и tesseract.languages, старый bool fallbackTesseract
+    // превращается в fallbackMode ("translate"/"none"), «мёртвые» профили
+    // переключаются на первый ИИ-провайдер. Tesseract-профили провайдеров не
+    // трогаются: это легальные провайдеры категории OCR. Вызывать после
+    // migrateImageProfiles() при каждом старте. Идемпотентно.
+    void normalizeImageProfiles();
+
+    // Одноразовая миграция старых настроек вкладки Tesseract (tesseract.path/
+    // languages/timeout) в профиль провайдера type=="tesseract" (категория OCR,
+    // поля path/lang/timeout). Флаг tesseract.migrated; если профиль уже есть —
+    // только флаг. Старые ключи остаются в БД. Вызывать после
+    // normalizeImageProfiles(), до app.exec(). Идемпотентно.
+    void migrateTesseractProvider();
+
 signals:
     void changed(const QString &key);
 

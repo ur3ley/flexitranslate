@@ -25,11 +25,19 @@ ApplicationWindow {
     // Config.value() не реактивен: счётчик правок text.* — повод перечитать
     // профили, активный профиль и язык результата.
     property int profileRevision: 0
+    // Статусы провайдеров (как в настройках): probe в главном окне, чтобы
+    // скрывать профили с недоступным/удалённым провайдером.
+    property var providerStatus: ({})
+    property int providerStatusRevision: 0
+    property int providersRevision: 0
 
     // Идёт перевод (текстовое поле или очередь текстовых файлов).
     property bool translating: false
     // id текущего запроса Translator: чужие/устаревшие finished игнорируются.
     property string pendingRequestId: ""
+    // id текущего запроса Ocr и индекс файла-картинки (для статусов этапов).
+    property string pendingOcrRequestId: ""
+    property int ocrFileIndex: -1
     // Очередь частей: [{fileIndex, chunkIndex, chunkCount, text, tail}];
     // fileIndex < 0 — текстовое поле, иначе индекс файла во sourceFiles.
     // Один запрос за раз; text уходит в перевод, tail копится для склейки.
@@ -43,20 +51,87 @@ ApplicationWindow {
     // Прогресс текстового поля: «Перевод… 2/5» в placeholder.
     property int textChunkIndex: 0
     property int textChunkCount: 0
-    // «Перевод отменён» в placeholder правого поля (пара секунд).
+    // «Перевод отменён» / «Обработка отменена» в placeholder правого поля
+    // (пара секунд). cancelHintText — что именно отменяли.
     property bool cancelHint: false
+    property string cancelHintText: ""
 
     // Короткое сообщение в шапке (например, итог сохранения в папку).
     property string notice: ""
     property bool noticeError: false
 
     // входные файлы: {url, name, ext, size, state, error}
-    // state: "" (не обработан) | "queued" | "translating" | "done" | "error" | "ocr" | "stt"
+    // state: "" (не обработан) | "queued" | "translating" | "vision" | "tesseract"
+    //        | "post" | "done" | "error" | "stt"
     property var sourceFiles: []
     // только готовые результаты: {url, name, ext, text, chars, done:true, state:"done"}.
     // Ошибки остаются в статусе входного файла, в результаты не попадают.
     property var resultFiles: []
     readonly property bool fileMode: sourceFiles.length > 0
+    // одна картинка: результат — сразу текст справа, без строки-файла
+    readonly property bool singleImage: win.allImages && win.sourceFiles.length === 1
+    // есть готовые результаты (для правой панели после очистки исходников)
+    readonly property bool hasResults: win.resultFiles.length > 0
+    readonly property bool resultMode: win.hasResults && !win.fileMode
+    // Пакетная обработка: несколько исходников или несколько результатов —
+    // сохранение идёт в папку (exportDialog), иначе — файлом (saveDialog).
+    readonly property bool batchMode: win.sourceFiles.length > 1
+                                      || win.resultFiles.length > 1
+
+    // Результат конкретного исходника (null — ещё нет).
+    function resultForSource(f) {
+        if (f === null || f === undefined)
+            return null
+        const i = win.resultIndexByUrl(f.url)
+        return i >= 0 ? win.resultFiles[i] : null
+    }
+
+    // Единственный результат для сохранения файлом (в пакете — null).
+    function singleSaveTarget() {
+        if (win.batchMode)
+            return null
+        if (win.sourceFiles.length === 1) {
+            const r = win.resultForSource(win.sourceFiles[0])
+            if (r !== null)
+                return r
+        }
+        if (win.resultFiles.length === 1 && (!win.fileMode || win.sourceFiles.length <= 1))
+            return win.resultFiles[0]
+        return null
+    }
+
+    readonly property bool saveCanSave: win.viewIndex >= 0
+                                        || win.singleSaveTarget() !== null
+                                        || (win.batchMode && win.resultFiles.some(r => r.done))
+                                        || (!win.fileMode && dstText.text.length > 0)
+
+    // «Сохранить» справа: просмотр — файлом; один результат — файлом;
+    // пакет — папка с экспортом всех; текст — файл.
+    function saveResultAction() {
+        if (win.viewIndex >= 0) {
+            const r = win.resultFiles[win.viewIndex]
+            if (r !== undefined && r !== null)
+                win.saveText(r.text, win.resultSaveName(r))
+            return
+        }
+        if (win.batchMode) {
+            if (win.resultFiles.some(r => r.done))
+                exportDialog.open()
+            else
+                win.showNotice(qsTr("Нет готовых результатов для сохранения"), true)
+            return
+        }
+        const single = win.singleSaveTarget()
+        if (single !== null) {
+            win.saveText(single.text, win.resultSaveName(single))
+            return
+        }
+        if (!win.fileMode && dstText.text.length > 0) {
+            win.saveText(dstText.text, win.suggestedSaveName())
+            return
+        }
+        win.showNotice(qsTr("Нет готовых результатов для сохранения"), true)
+    }
     // индекс файла, который сейчас открыт в просмотре (-1 — список)
     property int viewIndex: -1
     // просмотр исходного текстового файла в левой панели (независимо от viewIndex)
@@ -70,8 +145,12 @@ ApplicationWindow {
     readonly property string inputKind: win.detectInputKind()
     // Профили для текущего типа входа. Пока реальны только текстовые:
     // image/audio появятся вместе с OCR/STT (ключи image.profiles, audio.profiles).
-    readonly property var inputProfiles: win.profilesForKind(win.inputKind)
+    readonly property var inputProfiles: win.visibleProfilesFor(win.inputKind)
     readonly property bool hasProfilesForInput: win.inputProfiles.length > 0
+    // Активный профиль текущего типа входа: для текста — text.activeId,
+    // для картинок — image.activeId (аудио пока без профилей).
+    readonly property string activeInputId: win.activeIdFor(win.inputKind)
+    readonly property var activeInputProfile: win.activeProfileFor(win.inputKind)
 
     // ---------- токены темы ----------
     QtObject {
@@ -87,6 +166,7 @@ ApplicationWindow {
         readonly property color accentSoft: win.light ? "#dbe6ff" : "#1e2a4d"
         readonly property color ok: win.light ? "#1f9e6a" : "#3ddc97"
         readonly property color warn: win.light ? "#b8730f" : "#e0a44a"
+        readonly property color danger: win.light ? "#c0392b" : "#ff6b6b"
     }
 
     // ---------- сохранение геометрии ----------
@@ -150,9 +230,10 @@ ApplicationWindow {
 
         // активный профиль должен указывать на существующий (иначе — первый)
         win.ensureActiveProfile()
+        win.scheduleProbeProviders()
         Qt.callLater(() => {
             win.ensureActiveProfile()
-            mainProfileBar.reveal(win.activeProfileId)
+            mainProfileBar.reveal(win.activeInputId)
         })
     }
 
@@ -183,6 +264,8 @@ ApplicationWindow {
             })
         }
         win.sourceFiles = list
+        // скрытое поле не должно удерживать фокус (иначе Ctrl+V уходит в него)
+        srcText.focus = false
         srcText.text = ""
         // по умолчанию показываем список файлов; содержимое открывает пользователь
         win.viewIndex = -1
@@ -251,6 +334,13 @@ ApplicationWindow {
         return "text"
     }
 
+    // Смена типа входа (текст ↔ картинки ↔ аудио): активный профиль своего
+    // ключа (text./image.), бар прокручивается к нему. Чужой activeId не пишем.
+    onInputKindChanged: {
+        win.ensureActiveProfile()
+        mainProfileBar.reveal(win.activeInputId)
+    }
+
     readonly property bool allImages: sourceFiles.length > 0
                                       && sourceFiles.every(f => isImageFile(f.ext))
 
@@ -270,10 +360,109 @@ ApplicationWindow {
     }
 
     // Добавить/обновить готовый результат по URL (без дубликатов).
+    // Имя без последнего расширения (учитываем точки в имени; пути не трогаем).
+    function baseName(name) {
+        const text = String(name)
+        const dot = text.lastIndexOf(".")
+        return dot > 0 ? text.slice(0, dot) : text
+    }
+
+    // Текст результата справа: выбранный файл, одиночная картинка или поле перевода.
+    function currentResultText() {
+        if (win.viewIndex >= 0 && win.resultFiles[win.viewIndex])
+            return String(win.resultFiles[win.viewIndex].text)
+        // Один результат — в т.ч. после очистки исходника (viewText).
+        if (win.resultFiles.length === 1)
+            return String(win.resultFiles[0].text)
+        return dstText.text
+    }
+
+    function copyResultText() {
+        // Текст лежит в viewText для просмотра и одиночного результата
+        // (singleImage или после clearSource), иначе — в dstText.
+        const inView = win.viewIndex >= 0
+                       || (win.resultFiles.length === 1 && (win.singleImage || !win.fileMode))
+        const src = inView ? viewText : dstText
+        src.selectAll()
+        src.copy()
+        src.deselect()
+    }
+
+    // Профиль Qt Speech: движок хранится в model, голос — в voice, язык — в lang.
+    function ttsProfile() {
+        win.providersRevision
+        const raw = Config.value("providers.profiles", [])
+        if (!raw || raw.length === undefined)
+            return null
+        for (let i = 0; i < raw.length; ++i) {
+            const p = raw[i]
+            if (p && String(p.type) === "qt-tts") {
+                return { engine: win.textOf(p.model, ""), voice: win.textOf(p.voice, ""),
+                         lang: win.textOf(p.lang, "") }
+            }
+        }
+        return null
+    }
+
+    // Профиль Tesseract: провайдер типа tesseract (категория OCR). Путь может
+    // быть пустым — тогда берётся команда tesseract из PATH.
+    function tesseractProfile() {
+        win.providersRevision
+        const raw = Config.value("providers.profiles", [])
+        if (!raw || raw.length === undefined)
+            return null
+        for (let i = 0; i < raw.length; ++i) {
+            const p = raw[i]
+            if (p && String(p.type) === "tesseract") {
+                const path = win.textOf(p.path, "").trim()
+                return { path: path.length > 0 ? path : "tesseract",
+                         lang: win.textOf(p.lang, ""),
+                         tessdata: win.textOf(p.tessdata, "").trim(),
+                         timeout: win.clampTesseractTimeout(p.timeout),
+                         preprocess: p.preprocess !== false }
+            }
+        }
+        return null
+    }
+
+    // Режим fallback изображений: "none" | "ocr" | "translate". Старые базы
+    // хранят bool fallbackTesseract (true → translate, false → none).
+    function fallbackModeOf(profile) {
+        if (profile === null || profile === undefined)
+            return "translate"
+        const mode = String(profile.fallbackMode)
+        if (mode === "none" || mode === "ocr" || mode === "translate")
+            return mode
+        return profile.fallbackTesseract === false ? "none" : "translate"
+    }
+
+    // Озвучить результат; повторный клик во время речи останавливает её.
+    function speakResult() {
+        if (Tts.speaking) {
+            Tts.stop()
+            return
+        }
+        const text = win.currentResultText()
+        if (text.trim().length === 0)
+            return
+        const profile = win.ttsProfile()
+        const profileLang = profile !== null ? String(profile.lang) : ""
+        // Язык — как у селектора результата; профиль — только запасной вариант.
+        const lang = win.resultLanguageCode.length > 0 ? win.resultLanguageCode : profileLang
+        Tts.speak(text,
+                  profile !== null ? String(profile.engine) : "",
+                  profile !== null ? String(profile.voice) : "",
+                  lang)
+    }
+
     function upsertResult(f, text) {
         const res = win.resultFiles.slice()
+        // Картинка: результат — текст, поэтому имя с .txt и бейдж TXT (url — исходный).
+        const isImage = win.isImageFile(f.ext)
         const item = {
-            url: f.url, name: f.name, ext: f.ext,
+            url: f.url,
+            name: isImage ? win.baseName(f.name) + ".txt" : f.name,
+            ext: isImage ? "txt" : f.ext,
             text: text, chars: text.length, done: true, state: "done"
         }
         const i = win.resultIndexByUrl(f.url)
@@ -284,11 +473,26 @@ ApplicationWindow {
         win.resultFiles = res
     }
 
-    function clearFiles() {
+    // Вставка: сначала картинка из буфера (QImage → временный PNG или
+    // локальный URL файла), затем — обычный текст в текстовом режиме.
+    function pasteFromClipboard() {
+        const url = Files.saveClipboardImage()
+        if (url.length > 0) {
+            win.addFiles([url])
+            return
+        }
+        if (!win.fileMode)
+            srcText.paste()
+    }
+
+    // Левая очистка: только исходник. Результаты справа не трогаем.
+    function clearSource() {
         win.cancelTranslation()
+        if (!win.fileMode) {
+            srcText.text = ""
+            return
+        }
         win.sourceFiles = []
-        win.resultFiles = []
-        win.viewIndex = -1
         win.sourceViewIndex = -1
         win.sourceViewText = ""
     }
@@ -323,10 +527,25 @@ ApplicationWindow {
     function viewSource(index) {
         if (index < 0 || index >= win.sourceFiles.length)
             return
-        if (!win.isTextFile(win.sourceFiles[index].ext))
+        const f = win.sourceFiles[index]
+        if (win.isImageFile(f.ext)) {
+            win.viewImageSource(index)
+            return
+        }
+        if (!win.isTextFile(f.ext))
             return
         win.sourceViewIndex = index
-        win.sourceViewText = Files.readText(win.sourceFiles[index].url)
+        win.sourceViewText = Files.readText(f.url)
+    }
+
+    // Полноразмерный просмотр картинки в левой панели (из сетки/строки).
+    function viewImageSource(index) {
+        if (index < 0 || index >= win.sourceFiles.length)
+            return
+        if (!win.isImageFile(win.sourceFiles[index].ext))
+            return
+        win.sourceViewIndex = index
+        win.sourceViewText = ""
     }
 
     function closeSourceView() {
@@ -357,8 +576,6 @@ ApplicationWindow {
         switch (r.state) {
         case "done":
             return qsTr("готово · %1 символов").arg(r.chars)
-        case "ocr":
-            return qsTr("OCR ещё не подключён")
         case "stt":
             return qsTr("расшифровка ещё не подключена")
         case "queued":
@@ -374,6 +591,8 @@ ApplicationWindow {
 
     // Статус входного файла в левой панели (state).
     function sourceStateText(f) {
+        if (f === null || f === undefined)
+            return ""
         switch (f.state) {
         case "queued":
             return qsTr("в очереди")
@@ -383,13 +602,17 @@ ApplicationWindow {
             return qsTr("Перевод…")
         case "done": {
             const i = win.resultIndexByUrl(f.url)
-            return i >= 0 ? qsTr("готово · %1 символов").arg(win.resultFiles[i].chars)
-                          : qsTr("готово")
+            // результат мог быть очищен справа — не висим «готово»
+            return i >= 0 ? qsTr("готово · %1 символов").arg(win.resultFiles[i].chars) : ""
         }
         case "error":
             return qsTr("Ошибка: %1").arg(f.error || "")
-        case "ocr":
-            return qsTr("OCR ещё не подключён")
+        case "vision":
+            return qsTr("Распознавание…")
+        case "tesseract":
+            return qsTr("Распознавание (tesseract)…")
+        case "post":
+            return qsTr("Обработка текста…")
         case "stt":
             return qsTr("расшифровка ещё не подключена")
         default:
@@ -397,17 +620,57 @@ ApplicationWindow {
         }
     }
 
+    // Короткий бейдж статуса картинки для превью/миниатюр (в списке — полный текст).
+    function imageStateBadge(f) {
+        if (f === null || f === undefined)
+            return ""
+        switch (f.state) {
+        case "queued":
+            return qsTr("в очереди")
+        case "vision":
+            return qsTr("Распознавание…")
+        case "tesseract":
+            return qsTr("Tesseract…")
+        case "post":
+            return qsTr("Обработка текста…")
+        case "done": {
+            const i = win.resultIndexByUrl(f.url)
+            return i >= 0 ? qsTr("готово · %1 символов").arg(win.resultFiles[i].chars) : ""
+        }
+        case "error":
+            return qsTr("Ошибка")
+        default:
+            return ""
+        }
+    }
+
+    function imageProcessing(f) {
+        if (f === null || f === undefined)
+            return false
+        return f.state === "vision" || f.state === "tesseract" || f.state === "post"
+    }
+
     function sourceStateColor(f) {
+        if (f === null || f === undefined)
+            return th.faint
         switch (f.state) {
         case "translating":
+        case "vision":
+        case "tesseract":
+        case "post":
             return th.accent
         case "done":
-            return th.ok
+            return win.resultIndexByUrl(f.url) >= 0 ? th.ok : th.faint
         case "error":
             return th.warn
         default:
             return th.faint
         }
+    }
+
+    // Цвет бейджа картинки — тот же, что у статуса в списке файлов.
+    function imageStateColor(f) {
+        return win.sourceStateColor(f)
     }
 
     readonly property string saveFilterText: qsTr("Текст (*.txt)")
@@ -419,9 +682,10 @@ ApplicationWindow {
         const lower = name.toLowerCase()
         const markdown = lower.endsWith(".md") || lower.endsWith(".markdown")
         saveDialog.pendingSuffix = markdown ? "md" : "txt"
-        saveDialog.selectedNameFilter = markdown ? win.saveFilterMarkdown
-                                                 : win.saveFilterText
-        saveDialog.currentFile = Files.suggestedSaveUrl(name)
+        // Qt 6: selectedNameFilter — групповое свойство (index), строка → TypeError.
+        // Порядок nameFilters: [Текст, Markdown].
+        saveDialog.selectedNameFilter.index = markdown ? 1 : 0
+        saveDialog.selectedFile = Files.suggestedSaveUrl(name)
         saveDialog.open()
     }
 
@@ -578,12 +842,117 @@ ApplicationWindow {
         return -1
     }
 
-    // Профили по типу входа. У «Распознавания» и «Диктовки» профилей ещё нет:
-    // архитектура готова — сюда придут image.profiles / audio.profiles.
+    // ---------- профили изображений (image.*, схема v5) ----------
+    // {id,name,providerId,model,prompt,fallbackMode,disableReasoning,timeout}.
+    // providerId — только ИИ (vision); tesseract — провайдер категории OCR,
+    // его путь/языки/таймаут берутся из tesseractProfile(). Язык результата —
+    // глобальный image.to. fallbackMode: "none" | "ocr" | "translate".
+    function clampImageTimeout(value) {
+        const n = parseInt(value)
+        if (isNaN(n))
+            return 60
+        return Math.min(600, Math.max(5, n))
+    }
+
+    // Таймаут tesseract-профиля: 5..600 (как в src/ocr.cpp), дефолт 60.
+    function clampTesseractTimeout(value) {
+        const n = parseInt(value)
+        if (isNaN(n))
+            return 60
+        return Math.min(600, Math.max(5, n))
+    }
+
+    function readImageProfiles() {
+        const raw = Config.value("image.profiles", [])
+        const out = []
+        if (!raw || raw.length === undefined)
+            return out
+        for (let i = 0; i < raw.length; ++i) {
+            const p = raw[i]
+            if (!p)
+                continue
+            out.push({
+                id: win.textOf(p.id, "i" + i),
+                name: win.textOf(p.name, qsTr("Профиль %1").arg(i + 1)),
+                providerId: win.textOf(p.providerId, ""),
+                model: win.textOf(p.model, ""),
+                prompt: win.textOf(p.prompt, ""),
+                fallbackPrompt: win.textOf(p.fallbackPrompt, ""),
+                fallbackMode: win.fallbackModeOf(p),
+                disableReasoning: p.disableReasoning === undefined || p.disableReasoning === null
+                                  ? true : !!p.disableReasoning,
+                timeout: win.clampImageTimeout(p.timeout)
+            })
+        }
+        return out
+    }
+
+    readonly property var imageProfiles: {
+        win.profileRevision
+        return win.readImageProfiles()
+    }
+
+    function imageProfileIndexById(id) {
+        const list = win.imageProfiles
+        for (let i = 0; i < list.length; ++i) {
+            if (String(list[i].id) === String(id))
+                return i
+        }
+        return -1
+    }
+
+    // Профили по типу входа: текст — text.profiles, картинки — image.profiles.
+    // У аудио профилей ещё нет (audio.profiles зарезервирован под STT).
     function profilesForKind(kind) {
-        if (kind === "image" || kind === "audio")
+        if (kind === "image")
+            return win.imageProfiles
+        if (kind === "audio")
             return []
         return win.textProfiles
+    }
+
+    // Профили, у которых провайдер задан, существует и не offline.
+    // idle/checking оставляем: до первого probe список не должен пустеть.
+    function visibleProfilesFor(kind) {
+        win.profileRevision
+        win.providerStatusRevision
+        win.providersRevision
+        const list = win.profilesForKind(kind)
+        const out = []
+        for (let i = 0; i < list.length; ++i) {
+            const pid = String(list[i].providerId)
+            if (pid.length === 0)
+                continue
+            const provider = win.providerById(pid)
+            if (provider === null)
+                continue
+            if (win.statusEntry(pid).state === "offline")
+                continue
+            out.push(list[i])
+        }
+        return out
+    }
+
+    function providerStatusColor(id) {
+        win.providerStatusRevision
+        win.providersRevision
+        return win.statusColorOf(win.statusEntry(id).state)
+    }
+
+    // Цвет точки провайдера профиля (id профиля, не провайдера).
+    function profileStatusColor(id) {
+        win.providerStatusRevision
+        win.providersRevision
+        const list = win.inputProfiles
+        for (let i = 0; i < list.length; ++i) {
+            if (String(list[i].id) !== String(id))
+                continue
+            const provider = win.providerById(list[i].providerId)
+            if (provider === null)
+                return th.danger
+            return win.statusColorOf(win.statusEntry(String(provider.id)).state)
+        }
+        return th.faint
     }
 
     // Профиль, который использует главное окно: text.activeId; если он пуст
@@ -610,19 +979,148 @@ ApplicationWindow {
             Config.setValue("text.activeId", target)
     }
 
-    // activeId пуст/невалиден — активным считаем первый профиль и записываем его.
-    function ensureActiveProfile() {
-        if (win.inputKind !== "text" || win.textProfiles.length === 0)
+    // ---------- активный профиль по типу входа ----------
+    // Ключ activeId зависит от типа: text.activeId / image.activeId.
+    function activeIdKeyFor(kind) {
+        if (kind === "image")
+            return "image.activeId"
+        if (kind === "text")
+            return "text.activeId"
+        return ""
+    }
+
+    // activeId пуст или указывает на удалённый профиль — первый из списка.
+    function activeIdFor(kind) {
+        win.profileRevision
+        win.providerStatusRevision
+        win.providersRevision
+        const key = win.activeIdKeyFor(kind)
+        if (key.length === 0)
+            return ""
+        const list = win.visibleProfilesFor(kind)
+        const id = win.textOf(Config.value(key, ""), "")
+        for (let i = 0; i < list.length; ++i) {
+            if (String(list[i].id) === id)
+                return id
+        }
+        return list.length > 0 ? String(list[0].id) : ""
+    }
+
+    function activeProfileFor(kind) {
+        const list = win.visibleProfilesFor(kind)
+        const id = win.activeIdFor(kind)
+        for (let i = 0; i < list.length; ++i) {
+            if (String(list[i].id) === id)
+                return list[i]
+        }
+        return list.length > 0 ? list[0] : null
+    }
+
+    // Клик по чипу: для текста — text.activeId, для картинок — image.activeId.
+    function activateProfileFor(kind, id) {
+        const target = String(id)
+        const key = win.activeIdKeyFor(kind)
+        if (target.length === 0 || key.length === 0)
             return
-        const id = win.textOf(Config.value("text.activeId", ""), "")
-        if (win.textProfileIndexById(id) < 0)
-            Config.setValue("text.activeId", String(win.textProfiles[0].id))
+        if (String(Config.value(key, "")) !== target)
+            Config.setValue(key, target)
+    }
+
+    // activeId пуст/невалиден — активным считаем первый профиль и записываем его.
+    // Для текущего типа входа: картинки не должны трогать text.activeId.
+    function ensureActiveProfileFor(kind) {
+        const key = win.activeIdKeyFor(kind)
+        if (key.length === 0)
+            return
+        const list = win.visibleProfilesFor(kind)
+        // Нет видимых — activeId не затираем: вернётся, когда провайдер онлайн.
+        if (list.length === 0)
+            return
+        const id = win.textOf(Config.value(key, ""), "")
+        let currentVisible = false
+        let firstOnline = ""
+        for (let i = 0; i < list.length; ++i) {
+            const pid = String(list[i].id)
+            if (pid === id)
+                currentVisible = true
+            if (firstOnline.length === 0
+                    && win.statusEntry(String(list[i].providerId)).state === "online")
+                firstOnline = pid
+        }
+        if (currentVisible)
+            return
+        // Пока провайдеры проверяются, не переключаемся на «ещё не offline»:
+        // ждём первый online, иначе оставляем activeId как есть.
+        if (firstOnline.length > 0 && firstOnline !== id)
+            Config.setValue(key, firstOnline)
+    }
+
+    function ensureActiveProfile() {
+        if (win.inputKind === "image")
+            win.ensureActiveProfileFor("image")
+        else if (win.inputKind === "text")
+            win.ensureActiveProfileFor("text")
+    }
+
+    // Подсказка чипа профиля: текст — имя; изображения — движок, языки, to.
+    function profileTooltip(id) {
+        const list = win.inputProfiles
+        for (let i = 0; i < list.length; ++i) {
+            if (String(list[i].id) !== String(id))
+                continue
+            let tip = String(list[i].name)
+            if (win.inputKind === "image") {
+                const provider = win.providerById(list[i].providerId)
+                if (provider !== null) {
+                    tip += "\n" + (String(provider.type) === "tesseract"
+                                   ? qsTr("Движок: tesseract")
+                                   : qsTr("Движок: ИИ · %1").arg(provider.name))
+                }
+                if (list[i].fallbackMode === "ocr")
+                    tip += "\n" + qsTr("Fallback: Tesseract (OCR)")
+                else if (list[i].fallbackMode === "translate")
+                    tip += "\n" + qsTr("Fallback: Tesseract (OCR + перевод)")
+            }
+            return tip
+        }
+        return ""
+    }
+
+    // Модель image-профиля: своя, иначе модель провайдера (как у текстового
+    // профиля) — модель может быть задана на уровне провайдера.
+    function imageModel(profile) {
+        if (profile === null || profile === undefined)
+            return ""
+        const own = String(win.textOf(profile.model, "")).trim()
+        if (own.length > 0)
+            return own
+        const provider = win.providerById(profile.providerId)
+        return provider !== null ? String(win.textOf(provider.model, "")).trim() : ""
+    }
+
+    // Готовность профиля изображений: пустая строка — можно обрабатывать.
+    function imageReadiness(profile) {
+        if (profile === null || profile === undefined)
+            return qsTr("Нет профиля для изображений — добавьте во вкладке „Изображения“")
+        const provider = win.providerById(profile.providerId)
+        if (provider === null)
+            return qsTr("Провайдер не найден: %1").arg(profile.providerId)
+        const isTesseract = String(provider.type) === "tesseract"
+        if (!isTesseract) {
+            if (win.imageModel(profile).length === 0)
+                return qsTr("Не выбрана модель изображений — откройте вкладку „Изображения“")
+            // У tesseract вместо URL — команда/путь, URL не нужен.
+            if (String(provider.url).trim().length === 0)
+                return qsTr("Не задан URL провайдера")
+        }
+        return ""
     }
 
     // ---------- провайдеры (для перевода) ----------
     // Копия providers.profiles в нормализованном виде (как в окне настроек).
     // Config.value() не реактивен: список читается только в момент запроса.
     function readProviderProfiles() {
+        win.providersRevision
         const raw = Config.value("providers.profiles", [])
         const out = []
         if (!raw || raw.length === undefined)
@@ -637,13 +1135,15 @@ ApplicationWindow {
                 type: win.textOf(p.type, "custom"),
                 url: win.textOf(p.url, ""),
                 timeout: parseInt(p.timeout) || 60,
-                model: win.textOf(p.model, "")
+                model: win.textOf(p.model, ""),
+                path: win.textOf(p.path, "")
             })
         }
         return out
     }
 
     function providerById(id) {
+        win.providersRevision
         const list = win.readProviderProfiles()
         for (let i = 0; i < list.length; ++i) {
             if (String(list[i].id) === String(id))
@@ -651,6 +1151,50 @@ ApplicationWindow {
         }
         return null
     }
+
+    // ---------- статусы провайдеров (probe как в настройках) ----------
+    function statusEntry(id) {
+        const entry = win.providerStatus[id]
+        return entry === undefined ? { state: "idle", items: [], error: "" } : entry
+    }
+
+    function statusColorOf(state) {
+        if (state === "online")
+            return th.ok
+        if (state === "offline")
+            return th.danger
+        if (state === "checking")
+            return th.warn
+        return th.faint
+    }
+
+    function setProviderStatus(id, state, items, error) {
+        const next = {}
+        for (const key in win.providerStatus)
+            next[key] = win.providerStatus[key]
+        next[id] = { state: state, items: items === undefined ? [] : items,
+                     error: error === undefined ? "" : error }
+        win.providerStatus = next
+        win.providerStatusRevision++
+    }
+
+    function probeProviders() {
+        const list = win.readProviderProfiles()
+        for (let i = 0; i < list.length; ++i) {
+            const p = list[i]
+            win.setProviderStatus(String(p.id), "checking", [], "")
+            Providers.probe(String(p.id), String(p.type), String(p.url),
+                            String(p.path), parseInt(p.timeout) || 5)
+        }
+    }
+
+    function scheduleProbeProviders() {
+        if (!win.visible)
+            return
+        probeDebounce.start()
+    }
+
+    onProviderStatusRevisionChanged: win.ensureActiveProfile()
 
     // Переводчики формируют запрос сами: модель и промпт им не нужны.
     function isTranslatorType(type) {
@@ -695,9 +1239,14 @@ ApplicationWindow {
     // placeholder правого поля на пару секунд показывает «Перевод отменён».
     function cancelTranslation(showHint) {
         const wasTranslating = win.translating
+        const wasOcr = win.pendingOcrRequestId.length > 0 || win.ocrFileIndex >= 0
         if (win.pendingRequestId.length > 0)
             Translator.abort(win.pendingRequestId)
         win.pendingRequestId = ""
+        if (win.pendingOcrRequestId.length > 0)
+            Ocr.abort(win.pendingOcrRequestId)
+        win.pendingOcrRequestId = ""
+        win.ocrFileIndex = -1
         win.fileQueue = []
         win.activeFileIndex = -1
         win.activeChunk = null
@@ -707,6 +1256,7 @@ ApplicationWindow {
         win.translating = false
         win.resetTransientStates()
         if (showHint === true && wasTranslating) {
+            win.cancelHintText = wasOcr ? qsTr("Обработка отменена") : qsTr("Перевод отменён")
             win.cancelHint = true
             cancelHintTimer.restart()
         }
@@ -716,10 +1266,11 @@ ApplicationWindow {
     // промежуточные статусы (готово/ошибка/OCR/STT не трогаем).
     function resetTransientStates() {
         let changed = false
+        const transient = ["queued", "translating", "vision", "tesseract", "post"]
         const list = win.sourceFiles.slice()
         for (let i = 0; i < list.length; ++i) {
             const f = list[i]
-            if (f.state === "queued" || f.state === "translating") {
+            if (transient.indexOf(f.state) >= 0) {
                 list[i] = {
                     url: f.url, name: f.name, ext: f.ext, size: f.size, chars: f.chars || 0,
                     state: "", error: ""
@@ -733,23 +1284,14 @@ ApplicationWindow {
 
     // «Очистить» в панели результата: текст — просто поле; файлы — удаляем
     // готовые результаты и сбрасываем статусы входа, оставляя сами файлы.
+    // Правая очистка: только результаты. Исходники и их статусы не трогаем
+    // (статус «готово» без результата показывается нейтрально).
     function clearResults() {
         win.cancelTranslation()
-        if (!win.fileMode) {
-            dstText.text = ""
-            return
-        }
-        const list = win.sourceFiles.slice()
-        for (let i = 0; i < list.length; ++i) {
-            const f = list[i]
-            list[i] = {
-                url: f.url, name: f.name, ext: f.ext, size: f.size, chars: f.chars || 0,
-                state: "", error: ""
-            }
-        }
-        win.sourceFiles = list
         win.resultFiles = []
         win.viewIndex = -1
+        if (!win.fileMode)
+            dstText.text = ""
     }
 
     // ---------- разбиение текста на части ----------
@@ -1084,7 +1626,7 @@ ApplicationWindow {
     // входном списке («Перевод… (2/5)»). Картинки и аудио сразу получают ocr/stt.
     function processFiles() {
         win.cancelTranslation()
-        const queue = []
+        let queue = []
         const limit = win.profileChunkChars(win.activeProfile)
         for (let i = 0; i < win.sourceFiles.length; ++i) {
             const f = win.sourceFiles[i]
@@ -1111,7 +1653,13 @@ ApplicationWindow {
                     })
                 }
             } else if (win.isImageFile(f.ext)) {
-                win.setSourceState(i, "ocr", "")
+                // Один элемент очереди на картинку; порядок файлов сохраняется.
+                const imageProblem = win.imageReadiness(win.activeProfileFor("image"))
+                if (imageProblem.length > 0)
+                    win.setSourceState(i, "error", imageProblem)
+                else
+                    queue.push({ fileIndex: i, ocr: true, chunkIndex: 0, chunkCount: 0,
+                                 text: "", tail: "" })
             } else if (win.isAudioFile(f.ext)) {
                 win.setSourceState(i, "stt", "")
             }
@@ -1119,18 +1667,33 @@ ApplicationWindow {
         if (queue.length === 0)
             return
 
-        const profile = win.activeProfile
-        const problem = win.translateReadiness(profile)
-        if (problem.length > 0) {
-            const marked = {}
-            for (let i = 0; i < queue.length; ++i) {
-                const index = queue[i].fileIndex
-                if (marked[index] === true)
-                    continue
-                marked[index] = true
-                win.setSourceState(index, "error", problem)
+        // Текстовые элементы: если профиль перевода не готов, они получают
+        // ошибку, а картинки (свой профиль) продолжают очередь.
+        let hasTextItems = false
+        for (let i = 0; i < queue.length; ++i) {
+            if (queue[i].ocr !== true)
+                hasTextItems = true
+        }
+        if (hasTextItems) {
+            const problem = win.translateReadiness(win.activeProfile)
+            if (problem.length > 0) {
+                const kept = []
+                const marked = {}
+                for (let i = 0; i < queue.length; ++i) {
+                    const item = queue[i]
+                    if (item.ocr === true) {
+                        kept.push(item)
+                        continue
+                    }
+                    if (marked[item.fileIndex] === true)
+                        continue
+                    marked[item.fileIndex] = true
+                    win.setSourceState(item.fileIndex, "error", problem)
+                }
+                queue = kept
+                if (queue.length === 0)
+                    return
             }
-            return
         }
 
         const queued = {}
@@ -1149,7 +1712,7 @@ ApplicationWindow {
     }
 
     function startNextChunk() {
-        if (win.pendingRequestId.length > 0)
+        if (win.pendingRequestId.length > 0 || win.pendingOcrRequestId.length > 0)
             return
         if (!win.translating) {
             win.fileQueue = []
@@ -1163,6 +1726,12 @@ ApplicationWindow {
 
         const item = win.fileQueue[0]
         win.fileQueue = win.fileQueue.slice(1)
+
+        // Картинка: отдельный движок (tesseract/vision), перевод не участвует.
+        if (item.ocr === true) {
+            win.startOcr(item)
+            return
+        }
 
         const profile = win.activeProfile
         const problem = win.translateReadiness(profile)
@@ -1186,6 +1755,163 @@ ApplicationWindow {
                                          win.renderPrompt(item.text, profile), item.text)) {
             win.failChunk(item, qsTr("не удалось создать запрос"))
         }
+    }
+
+    // ---------- распознавание картинки (Ocr) ----------
+    // Дефолтный OCR-промпт — ключ image.defaultPrompt (запасная строка как в C++).
+    readonly property string defaultImagePromptFallback: "Read all text in the image and translate it into {target_lang} ({target_code}). Preserve paragraphs, line breaks, lists and reading order. Return only the translation, without comments or markdown fences."
+    // Промпт пост-обработки после tesseract: модель получает текст, а не картинку.
+    readonly property string defaultImageFallbackPromptFallback: "Below is text recognized from the image by OCR. Fix recognition artifacts, broken words, punctuation and typos, then produce the result only in {target_lang} ({target_code}). Preserve paragraphs, line breaks, lists and reading order. Return only one result, without comments or markdown fences, do not repeat the text."
+
+    function imageDefaultPrompt() {
+        return win.textOf(Config.value("image.defaultPrompt", ""), win.defaultImagePromptFallback)
+    }
+
+    function imageDefaultFallbackPrompt() {
+        return win.textOf(Config.value("image.defaultFallbackPrompt", ""),
+                          win.defaultImageFallbackPromptFallback)
+    }
+
+    // Язык результата картинок — глобальный image.to (селектор в главном окне).
+    function imageTargetCode() {
+        // Config.value() не реактивен: profileRevision — повод пересчитать
+        // язык результата (селектор в главном окне) после setValue("image.to").
+        const _rev = win.profileRevision
+        return win.textOf(Config.value("image.to", ""), "ru").toLowerCase()
+    }
+
+    // Подстановки: {lang} — язык документа, {target_lang} — нативное название
+    // целевого языка, {target_code} — его код; неизвестные не трогаем.
+    // {text} подставляет C++ на шаге пост-обработки OCR-текста.
+    function renderImagePrompt(profile) {
+        if (profile === null || profile === undefined)
+            return ""
+        let template = String(profile.prompt)
+        if (template.length === 0)
+            template = win.imageDefaultPrompt()
+        // Язык результата — общий image.to (селектор в главном окне).
+        const code = win.imageTargetCode()
+        const values = {
+            target_lang: win.languageName(code),
+            target_code: code
+        }
+        return template.replace(/\{([a-zA-Z_][a-zA-Z0-9_]*)\}/g, function (match, name) {
+            return Object.prototype.hasOwnProperty.call(values, name) ? values[name] : match
+        })
+    }
+
+    // Промпт шага пост-обработки (tesseract → текст): свой шаблон с просьбой
+    // починить артефакты OCR; пусто в профиле = image.defaultFallbackPrompt.
+    function renderFallbackPrompt(profile) {
+        if (profile === null || profile === undefined)
+            return ""
+        let template = String(profile.fallbackPrompt)
+        if (template.length === 0)
+            template = win.imageDefaultFallbackPrompt()
+        const code = win.imageTargetCode()
+        const values = {
+            target_lang: win.languageName(code),
+            target_code: code
+        }
+        return template.replace(/\{([a-zA-Z_][a-zA-Z0-9_]*)\}/g, function (match, name) {
+            return Object.prototype.hasOwnProperty.call(values, name) ? values[name] : match
+        })
+    }
+
+    // Запуск OCR/vision для файла-картинки: активный image-профиль, его провайдер
+    // и tesseract-fallback. Результат придёт сигналом Ocr.finished.
+    function startOcr(item) {
+        const index = item.fileIndex
+        try {
+            const profile = win.activeProfileFor("image")
+            const provider = profile !== null ? win.providerById(profile.providerId) : null
+            const problem = win.imageReadiness(profile)
+            if (problem.length > 0 || provider === null) {
+                win.failOcr(item, problem.length > 0 ? problem : qsTr("Провайдер не найден"))
+                return
+            }
+            if (index < 0 || index >= win.sourceFiles.length) {
+                win.failOcr(item, qsTr("файл не найден"))
+                return
+            }
+
+            // Сначала все значения запроса: если что-то бросит исключение,
+            // состояние ещё не выставлено и очередь не залипнет.
+            const fallbackMode = win.fallbackModeOf(profile)
+            const useFallback = fallbackMode !== "none"
+            const tess = win.tesseractProfile()
+            const prompt = win.renderImagePrompt(profile)
+            // "translate" — OCR + отдельный промпт пост-обработки (обычно
+            // перевод), "ocr" — сырой текст, "none" — ошибка ИИ как есть.
+            const postPrompt = win.renderFallbackPrompt(profile)
+            const postProcess = useFallback && fallbackMode === "translate"
+                                && postPrompt.trim().length > 0
+            const params = {
+                providerId: String(provider.id),
+                type: String(provider.type),
+                url: String(provider.url),
+                path: String(provider.path),
+                model: win.imageModel(profile),
+                prompt: prompt,
+                postPrompt: postPrompt,
+                imagePath: Files.path(win.sourceFiles[index].url),
+                lang: tess !== null ? tess.lang : "",
+                tessdataDir: tess !== null ? tess.tessdata : "",
+                fallbackType: useFallback ? "tesseract" : "",
+                fallbackUrl: "",
+                fallbackPath: tess !== null ? tess.path : "tesseract",
+                fallbackTimeoutSec: tess !== null ? tess.timeout : 60,
+                preprocess: tess !== null ? tess.preprocess : true,
+                disableReasoning: profile.disableReasoning !== false,
+                postProcessOcr: postProcess,
+                timeoutSec: profile.timeout
+            }
+
+            win.ocrFileIndex = index
+            win.translating = true
+            win.setSourceState(index, "vision", "")
+            win.pendingOcrRequestId = Ocr.process(params)
+        } catch (e) {
+            // Сбой подготовки/запуска: не оставляем залипший статус "vision",
+            // файл — ошибка, очередь идёт к следующему элементу.
+            if (win.pendingOcrRequestId.length > 0) {
+                Ocr.abort(win.pendingOcrRequestId)
+                win.pendingOcrRequestId = ""
+            }
+            win.ocrFileIndex = -1
+            win.translating = true
+            if (index >= 0 && index < win.sourceFiles.length)
+                win.setSourceState(index, "error",
+                                   qsTr("Не удалось запустить распознавание: %1").arg(String(e)))
+            win.startNextChunk()
+        }
+    }
+
+    function failOcr(item, error) {
+        win.pendingOcrRequestId = ""
+        win.ocrFileIndex = -1
+        if (item !== null && item !== undefined && item.fileIndex >= 0)
+            win.setSourceState(item.fileIndex, "error", error)
+        win.startNextChunk()
+    }
+
+    // Ocr.finished: результат картинки — текст в правой панели (upsertResult).
+    function onOcrFinished(requestId, ok, text, error) {
+        if (requestId !== win.pendingOcrRequestId)
+            return
+        const index = win.ocrFileIndex
+        win.pendingOcrRequestId = ""
+        win.ocrFileIndex = -1
+        if (index >= 0 && index < win.sourceFiles.length) {
+            const f = win.sourceFiles[index]
+            if (ok) {
+                win.upsertResult(f, text)
+                win.setSourceState(index, "done", "")
+            } else {
+                win.setSourceState(index, "error", error)
+            }
+        }
+        win.startNextChunk()
     }
 
     // Все части обработаны (или очередь опустела после ошибок).
@@ -1330,8 +2056,10 @@ ApplicationWindow {
     }
 
     // код языка — всегда нижним регистром (как в text.profiles)
-    readonly property string resultLanguageCode: win.activeProfile !== null
-                                                ? String(win.activeProfile.to).toLowerCase() : ""
+    readonly property string resultLanguageCode: win.inputKind === "image"
+                                                ? win.imageTargetCode()
+                                                : (win.activeProfile !== null
+                                                   ? String(win.activeProfile.to).toLowerCase() : "")
 
     // Профиль может хранить код вне списка — добавляем его первым, чтобы
     // значение не терялось ни в подписи, ни в списке.
@@ -1343,14 +2071,20 @@ ApplicationWindow {
         return [{ code: code, name: code.toUpperCase() }].concat(list)
     }
 
-    readonly property bool showResultLanguage: win.inputKind === "text"
-                                               && win.activeProfile !== null
+    readonly property bool showResultLanguage: (win.inputKind === "text"
+                                                && win.activeProfile !== null)
+                                               || win.inputKind === "image"
 
-    // Выбор языка записывает to активного профиля (нижним регистром).
+    // Выбор языка: для картинок — image.to, для текста — to активного профиля.
     function setResultLanguage(code) {
         const target = String(code).toLowerCase()
         if (target.length === 0)
             return
+        if (win.inputKind === "image") {
+            if (win.imageTargetCode() !== target)
+                Config.setValue("image.to", target)
+            return
+        }
         const id = win.activeProfileId
         if (id.length === 0)
             return
@@ -1369,9 +2103,12 @@ ApplicationWindow {
     Connections {
         target: Config
         function onChanged(key) {
-            if (key.indexOf("text.") === 0) {
+            if (key.indexOf("text.") === 0 || key.indexOf("image.") === 0) {
                 win.profileRevision++
                 win.ensureActiveProfile()
+            } else if (key.indexOf("providers.") === 0) {
+                win.providersRevision++
+                win.scheduleProbeProviders()
             } else if (key === "ui.theme") {
                 win.applyTheme()
             }
@@ -1382,6 +2119,50 @@ ApplicationWindow {
         target: Translator
         function onFinished(requestId, ok, text, error) {
             win.onTranslationFinished(requestId, ok, text, error)
+        }
+    }
+
+    // Ошибки синтеза речи — в шапку окна (как итог сохранения).
+    Connections {
+        target: Tts
+        function onErrorOccurred(message) {
+            win.showNotice(message, true)
+        }
+    }
+
+    // Проверка провайдеров главного окна: точки в баре и фильтр профилей.
+    Connections {
+        target: Providers
+        function onStarted(id) {
+            win.setProviderStatus(id, "checking", [], "")
+        }
+        function onFinished(id, online, items, error) {
+            win.setProviderStatus(id, online ? "online" : "offline", items, error)
+        }
+    }
+
+    Timer {
+        id: probeDebounce
+        interval: 400
+        repeat: false
+        onTriggered: win.probeProviders()
+    }
+
+    onVisibleChanged: {
+        if (win.visible)
+            win.scheduleProbeProviders()
+    }
+
+    // OCR-цепочка: этапы для статусов в левом списке и финальный результат.
+    Connections {
+        target: Ocr
+        function onStageChanged(requestId, stage) {
+            if (requestId !== win.pendingOcrRequestId || win.ocrFileIndex < 0)
+                return
+            win.setSourceState(win.ocrFileIndex, stage, "")
+        }
+        function onFinished(requestId, ok, text, error) {
+            win.onOcrFinished(requestId, ok, text, error)
         }
     }
 
@@ -1426,10 +2207,20 @@ ApplicationWindow {
     Shortcut { sequences: ["Ctrl+T"]; onActivated: win.toggleTheme() }
     Shortcut { sequences: ["Ctrl+,"]; onActivated: win.openSettings() }
     Shortcut { sequences: ["Ctrl+Return", "Ctrl+Enter"]; onActivated: win.processAll() }
+    // Вне текстового поля Ctrl+V вставляет картинку из буфера (или текст в
+    // srcText); в самом поле работает нативный Ctrl+V — не задваиваем.
+    Shortcut {
+        sequences: ["Ctrl+V"]
+        // В файловом режиме srcText скрыт, но фокус мог остаться в нём — шорткат
+        // активен всегда; в текстовом поле — только вне фокуса (там Keys-перехват).
+        enabled: win.fileMode || !srcText.activeFocus
+        onActivated: win.pasteFromClipboard()
+    }
 
     // ---------- диалоги ----------
     FileDialog {
         id: openDialog
+        parentWindow: win
         title: qsTr("Файлы для обработки")
         fileMode: FileDialog.OpenFiles
         nameFilters: [
@@ -1444,6 +2235,7 @@ ApplicationWindow {
 
     FileDialog {
         id: saveDialog
+        parentWindow: win
         title: qsTr("Сохранить результат")
         fileMode: FileDialog.SaveFile
         defaultSuffix: saveDialog.pendingSuffix
@@ -1452,8 +2244,19 @@ ApplicationWindow {
         property string pendingSuffix: "txt"
 
         onAccepted: {
-            if (saveDialog.pendingText.length > 0)
-                Files.writeText(selectedFile, saveDialog.pendingText)
+            const text = saveDialog.pendingText
+            if (text.length === 0) {
+                win.showNotice(qsTr("Нечего сохранять: текст пуст"), true)
+                return
+            }
+            if (selectedFile.toString().length === 0) {
+                win.showNotice(qsTr("Файл не выбран"), true)
+                return
+            }
+            if (Files.writeText(selectedFile, text))
+                win.showNotice(qsTr("Сохранено: %1").arg(Files.name(selectedFile)), false)
+            else
+                win.showNotice(qsTr("Не удалось сохранить файл"), true)
         }
     }
 
@@ -1461,6 +2264,7 @@ ApplicationWindow {
     // (имя и расширение исходника; конфликты — с суффиксом « (2)»).
     FolderDialog {
         id: exportDialog
+        parentWindow: win
         title: qsTr("Куда сохранить результаты")
         onAccepted: win.exportResults(selectedFolder)
     }
@@ -1470,6 +2274,12 @@ ApplicationWindow {
         interval: 6000
         repeat: false
         onTriggered: win.notice = ""
+    }
+
+    // Ошибки синтеза речи (нет движка, недоступен speech-dispatcher) — в шапку.
+    Connections {
+        target: Tts
+        function onErrorOccurred(message) { win.showNotice(message, true) }
     }
 
     // «Перевод отменён» в placeholder правого поля — на пару секунд.
@@ -1688,20 +2498,33 @@ ApplicationWindow {
                         theme: th
                         visible: win.hasProfilesForInput
                         items: win.inputProfiles
-                        currentId: win.activeProfileId
-                        activeMarkId: win.activeProfileId
+                        currentId: win.activeInputId
+                        activeMarkId: win.activeInputId
                         idRole: "id"
                         labelRole: "name"
-                        onActivated: (id) => win.activateProfile(id)
+                        statusColorFor: (id) => win.profileStatusColor(id)
+                        statusRevision: win.providerStatusRevision
+                        tooltipFor: (id) => win.profileTooltip(id)
+                        onActivated: (id) => win.activateProfileFor(win.inputKind, id)
                     }
 
                     Text {
                         anchors.fill: parent
                         visible: !win.hasProfilesForInput
                         verticalAlignment: Text.AlignVCenter
-                        text: win.inputKind === "text"
-                              ? qsTr("Добавьте профиль во вкладке „Текст“")
-                              : qsTr("Профили для этого типа входа ещё не настроены")
+                        text: {
+                            if (win.inputProfiles.length === 0
+                                    && win.profilesForKind(win.inputKind).length > 0) {
+                                return win.inputKind === "image"
+                                    ? qsTr("Нет доступных профилей: провайдер не выбран, удалён или недоступен (вкладка «Изображения»)")
+                                    : qsTr("Нет доступных профилей: провайдер не выбран, удалён или недоступен")
+                            }
+                            return win.inputKind === "text"
+                                ? qsTr("Добавьте профиль во вкладке „Текст“")
+                                : win.inputKind === "image"
+                                  ? qsTr("Профили для изображений — во вкладке «Изображения»")
+                                  : qsTr("Профили для этого типа входа ещё не настроены")
+                        }
                         color: th.faint
                         font.pixelSize: 12
                         elide: Text.ElideRight
@@ -1828,19 +2651,22 @@ ApplicationWindow {
                             PaneAction {
                                 visible: win.sourceViewIndex < 0
                                 iconName: "edit-paste"
-                                tip: qsTr("Вставить из буфера (Ctrl+V)")
+                                tip: qsTr("Вставить из буфера (текст или картинку) · Ctrl+V")
                                 hoverColor: th.panel2
                                 iconColor: th.dim
-                                enabledAction: !win.fileMode
+                                enabledAction: true
+                                onClicked: win.pasteFromClipboard()
                             }
 
                             PaneAction {
                                 visible: win.sourceViewIndex < 0
                                 iconName: "edit-clear-all"
-                                tip: win.fileMode ? qsTr("Убрать все файлы") : qsTr("Очистить поле")
+                                tip: win.fileMode ? qsTr("Убрать все файлы")
+                                                  : (win.hasResults ? qsTr("Очистить исходник")
+                                                                    : qsTr("Очистить поле"))
                                 hoverColor: th.panel2
                                 iconColor: th.dim
-                                onClicked: win.fileMode ? win.clearFiles() : srcText.text = ""
+                                onClicked: win.clearSource()
                             }
                         }
 
@@ -1865,9 +2691,48 @@ ApplicationWindow {
                             source: win.fileMode && win.allImages && win.sourceFiles.length === 1
                                     ? win.sourceFiles[0].url : ""
                             sourceSize.width: 1600
+                            // превью целиком, без искажений и обрезки; по центру
                             fillMode: Image.PreserveAspectFit
+                            horizontalAlignment: Image.AlignHCenter
+                            verticalAlignment: Image.AlignVCenter
                             asynchronous: true
-                            cache: false
+                            cache: true
+                        }
+
+                        // статус одиночной картинки (как бейдж в сетке)
+                        Rectangle {
+                            id: singleBadge
+                            readonly property var file: win.sourceFiles.length > 0
+                                                        ? win.sourceFiles[0] : null
+                            readonly property string label: win.imageStateBadge(file)
+                            visible: label.length > 0
+                            anchors.left: parent.left
+                            anchors.top: parent.top
+                            anchors.margins: 20
+                            height: 22
+                            radius: 6
+                            width: singleBadgeText.implicitWidth + 16
+                            color: th.panel
+                            border.color: th.line
+                            opacity: 0.9
+
+                            Text {
+                                id: singleBadgeText
+                                anchors.centerIn: parent
+                                text: singleBadge.label
+                                color: win.imageStateColor(singleBadge.file)
+                                font.pixelSize: 10
+                                elide: Text.ElideRight
+                                width: Math.min(implicitWidth, 220)
+                            }
+
+                            HoverHandler { id: singleBadgeHover }
+                            ToolTip.visible: singleBadgeHover.hovered
+                            ToolTip.delay: 400
+                            ToolTip.text: singleBadge.file === null ? ""
+                                          : (singleBadge.file.state === "error"
+                                             ? singleBadge.file.error
+                                             : win.sourceStateText(singleBadge.file))
                         }
                     }
 
@@ -1898,8 +2763,13 @@ ApplicationWindow {
                                 anchors.fill: parent
                                 anchors.margins: 6
                                 radius: 10
+                                readonly property bool processing: win.imageProcessing(modelData)
+                                readonly property bool active: win.ocrFileIndex === index
+                                                               || processing
                                 color: thumbHover.hovered ? th.panel2 : "transparent"
-                                border.color: thumbHover.hovered ? th.line : "transparent"
+                                border.color: active ? th.accent
+                                                     : (thumbHover.hovered ? th.line : "transparent")
+                                border.width: active ? 2 : 1
 
                                 Image {
                                     anchors.fill: parent
@@ -1907,9 +2777,55 @@ ApplicationWindow {
                                     anchors.bottomMargin: 34
                                     source: win.isImageFile(modelData.ext) ? modelData.url : ""
                                     sourceSize.width: 320
+                                    // миниатюра целиком, без искажений (подпись снизу)
                                     fillMode: Image.PreserveAspectFit
+                                    horizontalAlignment: Image.AlignHCenter
+                                    verticalAlignment: Image.AlignVCenter
                                     asynchronous: true
-                                    cache: false
+                                    cache: true
+                                }
+
+                                // бейдж статуса: верхний левый угол (✕ — справа)
+                                Rectangle {
+                                    id: thumbBadge
+                                    readonly property string label: win.imageStateBadge(modelData)
+                                    visible: label.length > 0
+                                    anchors.left: parent.left
+                                    anchors.top: parent.top
+                                    anchors.margins: 8
+                                    height: 20
+                                    radius: 6
+                                    width: Math.min(thumbBadgeText.implicitWidth + 14,
+                                                    Math.max(40, thumbCard.width - 44))
+                                    color: th.panel
+                                    border.color: th.line
+                                    property real pulse: 1.0
+                                    opacity: thumbCard.processing ? 0.9 * pulse : 0.9
+                                    z: 2
+
+                                    Text {
+                                        id: thumbBadgeText
+                                        anchors.centerIn: parent
+                                        text: thumbBadge.label
+                                        color: win.imageStateColor(modelData)
+                                        font.pixelSize: 10
+                                        elide: Text.ElideRight
+                                        width: Math.min(implicitWidth, thumbBadge.width - 10)
+                                    }
+
+                                    // лёгкая пульсация, пока картинка обрабатывается
+                                    SequentialAnimation on pulse {
+                                        running: thumbCard.processing
+                                        loops: Animation.Infinite
+                                        NumberAnimation { from: 0.6; to: 1.0; duration: 550 }
+                                        NumberAnimation { from: 1.0; to: 0.6; duration: 550 }
+                                    }
+
+                                    HoverHandler { id: thumbBadgeHover }
+                                    ToolTip.visible: thumbBadgeHover.hovered
+                                    ToolTip.delay: 400
+                                    ToolTip.text: modelData.state === "error" ? modelData.error
+                                                                              : win.sourceStateText(modelData)
                                 }
 
                                 Text {
@@ -1950,8 +2866,79 @@ ApplicationWindow {
                                     }
                                 }
 
-                                HoverHandler { id: thumbHover }
+                                HoverHandler {
+                                    id: thumbHover
+                                    cursorShape: Qt.PointingHandCursor
+                                }
+
+                                // двойной клик — полноразмерный просмотр (TapHandler,
+                                // чтобы не мешать прокрутке GridView)
+                                TapHandler {
+                                    acceptedButtons: Qt.LeftButton
+                                    onDoubleTapped: win.viewImageSource(index)
+                                }
+
+                                ToolTip.visible: thumbHover.hovered
+                                ToolTip.delay: 700
+                                ToolTip.text: qsTr("Двойной клик — открыть")
                             }
+                        }
+                    }
+
+                    // полноразмерный просмотр картинки (двойной клик в сетке)
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        readonly property var viewedFile: win.sourceViewIndex >= 0
+                                                          && win.sourceViewIndex < win.sourceFiles.length
+                                                          ? win.sourceFiles[win.sourceViewIndex] : null
+                        visible: win.fileMode && viewedFile !== null
+                                 && win.isImageFile(viewedFile.ext)
+
+                        Image {
+                            anchors.fill: parent
+                            anchors.margins: 12
+                            source: parent.viewedFile !== null ? parent.viewedFile.url : ""
+                            sourceSize.width: 1600
+                            fillMode: Image.PreserveAspectFit
+                            horizontalAlignment: Image.AlignHCenter
+                            verticalAlignment: Image.AlignVCenter
+                            asynchronous: true
+                            cache: true
+                        }
+
+                        // статус просматриваемой картинки (правый верхний угол,
+                        // чтобы не перекрывать «Назад»)
+                        Rectangle {
+                            id: fullBadge
+                            readonly property string label: parent.viewedFile !== null
+                                                           ? win.imageStateBadge(parent.viewedFile) : ""
+                            visible: label.length > 0
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.margins: 16
+                            height: 22
+                            radius: 6
+                            width: fullBadgeText.implicitWidth + 16
+                            color: th.panel
+                            border.color: th.line
+                            opacity: 0.9
+
+                            Text {
+                                id: fullBadgeText
+                                anchors.centerIn: parent
+                                text: fullBadge.label
+                                color: win.imageStateColor(parent.viewedFile)
+                                font.pixelSize: 10
+                            }
+
+                            HoverHandler { id: fullBadgeHover }
+                            ToolTip.visible: fullBadgeHover.hovered
+                            ToolTip.delay: 400
+                            ToolTip.text: parent.viewedFile !== null
+                                          && parent.viewedFile.state === "error"
+                                          ? parent.viewedFile.error
+                                          : win.sourceStateText(parent.viewedFile)
                         }
                     }
 
@@ -1979,6 +2966,7 @@ ApplicationWindow {
                             fileStatus: sourceStateText(modelData)
                             statusColor: sourceStateColor(modelData)
                             previewable: win.isTextFile(modelData.ext)
+                                         || win.isImageFile(modelData.ext)
                             onRemoveRequested: win.removeFile(index)
                             onViewRequested: win.viewSource(index)
                         }
@@ -1990,6 +2978,8 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         visible: win.fileMode && win.sourceViewIndex >= 0
+                                 && win.sourceViewIndex < win.sourceFiles.length
+                                 && !win.isImageFile(win.sourceFiles[win.sourceViewIndex].ext)
                         clip: true
                         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                         TextArea {
@@ -2017,6 +3007,16 @@ ApplicationWindow {
                         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                         TextArea {
                             id: srcText
+                            // Ctrl+V в поле: картинку из буфера забираем себе,
+                            // иначе не мешаем нативному paste текста.
+                            Keys.onPressed: (event) => {
+                                if (event.key === Qt.Key_V
+                                        && (event.modifiers & Qt.ControlModifier)
+                                        && Files.clipboardHasImage()) {
+                                    win.pasteFromClipboard()
+                                    event.accepted = true
+                                }
+                            }
                             width: srcScroll.availableWidth
                             height: Math.max(srcScroll.availableHeight, implicitHeight)
                             placeholderText: qsTr("Введите текст или вставьте из буфера…")
@@ -2075,25 +3075,20 @@ ApplicationWindow {
                                                   : qsTr("Очистить перевод")
                                 hoverColor: th.panel2
                                 iconColor: th.dim
-                                enabledAction: win.fileMode
-                                               ? (win.resultFiles.length > 0
-                                                  || win.sourceFiles.some(f => f.state !== ""))
-                                               : dstText.text.length > 0
+                                enabledAction: win.resultFiles.length > 0 || win.translating
+                                               || (!win.fileMode && dstText.text.length > 0)
                                 onClicked: win.clearResults()
                             }
 
                             PaneAction {
-                                visible: win.viewIndex < 0
+                                // текст результата доступен и в просмотре, и у одиночной картинки
+                                visible: win.viewIndex >= 0 || !win.fileMode || win.singleImage
                                 iconName: "edit-copy"
                                 tip: qsTr("Копировать перевод")
                                 hoverColor: th.panel2
                                 iconColor: th.dim
-                                enabledAction: !win.fileMode && dstText.text.length > 0
-                                onClicked: {
-                                    dstText.selectAll()
-                                    dstText.copy()
-                                    dstText.deselect()
-                                }
+                                enabledAction: win.currentResultText().length > 0
+                                onClicked: win.copyResultText()
                             }
 
                             Text {
@@ -2124,31 +3119,23 @@ ApplicationWindow {
                             PaneAction {
                                 iconName: "document-save"
                                 tip: win.viewIndex >= 0 ? qsTr("Сохранить результат этого файла")
-                                                        : (win.fileMode ? qsTr("Сохранить все результаты")
-                                                                        : qsTr("Сохранить перевод в файл"))
+                                                        : (win.batchMode ? qsTr("Сохранить все результаты")
+                                                                         : qsTr("Сохранить результат в файл"))
                                 hoverColor: th.panel2
                                 iconColor: th.dim
-                                enabledAction: win.viewIndex >= 0
-                                               || (win.fileMode ? win.resultFiles.some(r => r.done)
-                                                                : dstText.text.length > 0)
-                                onClicked: {
-                                    if (win.viewIndex >= 0) {
-                                        const r = win.resultFiles[win.viewIndex]
-                                        win.saveText(r.text, win.resultSaveName(r))
-                                    } else if (win.fileMode) {
-                                        exportDialog.open()
-                                    } else {
-                                        win.saveText(dstText.text, win.suggestedSaveName())
-                                    }
-                                }
+                                enabledAction: win.saveCanSave
+                                onClicked: win.saveResultAction()
                             }
 
                             PaneAction {
-                                iconName: "audio-volume-high"
-                                tip: qsTr("Прослушать перевод")
+                                iconName: Tts.speaking ? "media-playback-stop" : "audio-volume-high"
+                                tip: Tts.speaking ? qsTr("Остановить озвучку")
+                                                  : qsTr("Прослушать перевод")
                                 hoverColor: th.panel2
-                                iconColor: th.dim
-                                enabledAction: win.viewIndex < 0 && !win.fileMode && dstText.text.length > 0
+                                iconColor: Tts.speaking ? th.accent : th.dim
+                                enabledAction: Tts.speaking
+                                               || win.currentResultText().trim().length > 0
+                                onClicked: win.speakResult()
                             }
                         }
 
@@ -2165,7 +3152,7 @@ ApplicationWindow {
                         id: dstList
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        visible: win.fileMode && win.viewIndex < 0 && win.resultFiles.length > 0
+                        visible: win.viewIndex < 0 && win.hasResults && !win.singleImage
                         clip: true
                         topMargin: 8
                         bottomMargin: 8
@@ -2271,6 +3258,9 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         visible: win.viewIndex >= 0
+                                 || (win.resultFiles.length === 1
+                                     && (win.singleImage || !win.fileMode)
+                                     && win.viewIndex < 0)
                         clip: true
                         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                         TextArea {
@@ -2279,7 +3269,10 @@ ApplicationWindow {
                             height: Math.max(viewScroll.availableHeight, implicitHeight)
                             readOnly: true
                             text: win.viewIndex >= 0 && win.resultFiles[win.viewIndex]
-                                  ? win.resultFiles[win.viewIndex].text : ""
+                                  ? win.resultFiles[win.viewIndex].text
+                                  : ((win.resultFiles.length === 1
+                                      && (win.singleImage || !win.fileMode))
+                                     ? win.resultFiles[0].text : "")
                             color: th.text
                             font.pixelSize: 16
                             wrapMode: TextArea.Wrap
@@ -2295,6 +3288,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         visible: !win.fileMode && win.viewIndex < 0
+                                 && win.resultFiles.length === 0
                         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                         TextArea {
                             id: dstText
@@ -2306,7 +3300,7 @@ ApplicationWindow {
                                                 ? qsTr("Перевод… %1/%2")
                                                   .arg(win.textChunkIndex).arg(win.textChunkCount)
                                                 : qsTr("Перевод…"))
-                                             : (win.cancelHint ? qsTr("Перевод отменён")
+                                             : (win.cancelHint ? win.cancelHintText
                                                                : qsTr("Перевод появится здесь"))
                             placeholderTextColor: th.faint
                             color: th.text

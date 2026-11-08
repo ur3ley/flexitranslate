@@ -4,7 +4,7 @@ project(FlexiTranslate VERSION 0.1.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 6.6 REQUIRED COMPONENTS Core Gui Widgets Sql Network Quick QuickControls2 Svg LinguistTools)
+find_package(Qt6 6.6 REQUIRED COMPONENTS Core Gui Widgets Sql Network Quick QuickControls2 Svg TextToSpeech LinguistTools)
 find_package(Qt6Keychain REQUIRED)
 
 qt_standard_project_setup(REQUIRES 6.6)
@@ -15,12 +15,18 @@ qt_add_executable(flexitranslate
     src/configstore.h
     src/fileservice.cpp
     src/fileservice.h
+    src/ocr.cpp
+    src/ocr.h
     src/providerprobe.cpp
     src/providerprobe.h
     src/secrets.cpp
     src/secrets.h
+    src/tessdata.cpp
+    src/tessdata.h
     src/translator.cpp
     src/translator.h
+    src/tts.cpp
+    src/tts.h
 )
 
 # QML вшивается в бинарь: единый исполняемый файл без внешних .qml
@@ -33,6 +39,14 @@ qt_add_resources(flexitranslate "qml"
         qml/ThemedCombo.qml
         qml/ProfileBar.qml
         qml/LangSelector.qml
+)
+
+# Справочник языков tessdata_best для менеджера языков Tesseract.
+qt_add_resources(flexitranslate "data"
+    PREFIX "/data"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}/assets"
+    FILES
+        assets/tessdata-languages.json
 )
 
 # Иконки приложения (источник — assets/icons/flexitranslate.svg)
@@ -61,6 +75,7 @@ target_link_libraries(flexitranslate PRIVATE
     Qt6::Quick
     Qt6::QuickControls2
     Qt6::Svg
+    Qt6::TextToSpeech
     Qt6Keychain::Qt6Keychain
 )
 

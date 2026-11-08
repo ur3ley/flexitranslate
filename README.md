@@ -33,7 +33,11 @@ FlexiTranslate собирает четыре родственные функци
 - **Язык/UI**: C++20 + Qt 6 / QML (Qt Quick Controls 2), CMake. Без KDE Frameworks на старте —
   чтобы не тянуть лишние зависимости; Kirigami добавим, если проект пойдёт в KDE.
 - **LLM-перевод**: HTTP-клиент к OpenAI-совместимому API (`/v1/chat/completions`).
-- **OCR**: libtesseract (текст) + LLM для Vision-режима и раскладки блоков.
+- **OCR**: tesseract (провайдер `OCR · Tesseract`) + LLM для Vision-режима и раскладки блоков.
+  Языковые данные (`tessdata`) можно не ставить системно: кнопка «Управление моделями…»
+  в форме провайдера открывает две колонки (доступные / установленные), языки перетаскиваются,
+  «Применить» скачивает `tessdata_best` в `~/.local/share/flexitranslate/tessdata`
+  (Apache-2.0) или удаляет лишние; tesseract получает каталог через `--tessdata-dir`.
 - **STT**: whisper.cpp (локально).
 - **TTS**: piper / edge-tts / системный Qt Speech.
 
@@ -50,8 +54,11 @@ src/        исходники приложения (пока пусто)
 Зависимости (Arch/CachyOS):
 
 ```bash
-pacman -S qt6-base qt6-declarative qt6-svg cmake ninja
+pacman -S qt6-base qt6-declarative qt6-svg qt6-speech cmake ninja
 ```
+
+Для озвучки (провайдер `qt-tts`) нужен движок Qt Speech: `speech-dispatcher`
+(рекомендуется) или `flite`.
 
 Сборка и запуск:
 

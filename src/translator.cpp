@@ -26,11 +26,11 @@ QString normalizeUrl(const QString &url)
     return u;
 }
 
-// TTS/STT переводом текста не занимаются — ошибка без запроса.
+// TTS/STT/OCR переводом текста не занимаются — ошибка без запроса.
 bool isNonTranslatingType(const QString &type)
 {
     return type == QLatin1String("piper") || type == QLatin1String("edge-tts")
-        || type == QLatin1String("whispercpp");
+        || type == QLatin1String("whispercpp") || type == QLatin1String("tesseract");
 }
 
 // Путь к chat/completions без второго /v1, если версия уже вставлена в URL.

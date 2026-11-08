@@ -4,6 +4,8 @@
 #include "secrets.h"
 
 #include <QCoreApplication>
+#include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -13,6 +15,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QStandardPaths>
+#include <QTextToSpeech>
 #include <QTimer>
 #include <QUrl>
 #include <QUrlQuery>
@@ -34,7 +37,7 @@ QString normalizeUrl(const QString &url)
 bool isExecutableType(const QString &type)
 {
     return type == QLatin1String("piper") || type == QLatin1String("edge-tts")
-        || type == QLatin1String("whispercpp");
+        || type == QLatin1String("whispercpp") || type == QLatin1String("tesseract");
 }
 
 QString defaultExecutable(const QString &type)
@@ -45,7 +48,75 @@ QString defaultExecutable(const QString &type)
         return QStringLiteral("edge-tts");
     if (type == QLatin1String("whispercpp"))
         return QStringLiteral("whisper-cli");
+    if (type == QLatin1String("tesseract"))
+        return QStringLiteral("tesseract");
     return QString();
+}
+
+// Данные Tesseract, скачанные приложением:
+// <GenericDataLocation>/flexitranslate/tessdata (как ConfigStore::makeDbPath).
+QString appTessdataDir()
+{
+    return QDir(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation))
+        .filePath(QStringLiteral("flexitranslate/tessdata"));
+}
+
+// Коды языков каталога: имена *.traineddata без расширения, без osd.
+QStringList languageCodes(const QString &root)
+{
+    const QDir dir(root);
+    if (!dir.exists())
+        return {};
+    const QStringList files =
+        dir.entryList(QStringList{QStringLiteral("*.traineddata")}, QDir::Files, QDir::Name);
+    const QString suffix = QStringLiteral(".traineddata");
+    QStringList codes;
+    for (const QString &file : files) {
+        const QString code = file.left(file.size() - suffix.size());
+        // osd — данные ориентации/скрипта, а не язык распознавания.
+        if (!code.isEmpty() && code != QLatin1String("osd"))
+            codes << code;
+    }
+    if (!codes.isEmpty()) {
+        codes.sort();
+        codes.removeDuplicates();
+    }
+    return codes;
+}
+
+// Каталоги tessdata в порядке приоритета: tesseract берёт данные из одного,
+// поэтому и мы возвращаем языки первого каталога, где они есть. Первым —
+// данные приложения (скачанные из UI), чтобы не требовать системной установки.
+QStringList tessdataRoots(const QString &exePath)
+{
+    QStringList roots;
+    roots << appTessdataDir();
+    const QString env = qEnvironmentVariable("TESSDATA_PREFIX").trimmed();
+    if (!env.isEmpty()) {
+        // TESSDATA_PREFIX — либо сам каталог с данными, либо его родитель.
+        const QDir dir(env);
+        roots << (dir.exists(QStringLiteral("tessdata")) ? dir.filePath(QStringLiteral("tessdata"))
+                                                         : env);
+    }
+    roots << QDir::home().filePath(QStringLiteral(".local/share/tessdata"));
+    roots << QStringLiteral("/usr/share/tessdata");
+    // Дистрибутивы кладут данные в /usr/share/tesseract-ocr/<версия>/tessdata.
+    const QDir share(QStringLiteral("/usr/share/tesseract-ocr"));
+    const QStringList versions = share.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    for (const QString &version : versions)
+        roots << share.filePath(version + QStringLiteral("/tessdata"));
+    // Рядом с указанным бинарём: <prefix>/bin/tesseract → <prefix>/share/tessdata.
+    const QString trimmed = exePath.trimmed();
+    if (!trimmed.isEmpty()) {
+        const QFileInfo info(trimmed);
+        if (info.isAbsolute() && info.isFile()) {
+            QDir binDir = info.absoluteDir();
+            if (binDir.cdUp())
+                roots << binDir.filePath(QStringLiteral("share/tessdata"));
+        }
+    }
+    roots.removeDuplicates();
+    return roots;
 }
 
 // Разбирает тело ответа в список имён. Возвращает false только на явно
@@ -108,6 +179,108 @@ bool parseItems(const QString &type, const QJsonDocument &doc, QStringList *item
 
 } // namespace
 
+QStringList TesseractData::languages(const QString &exePath, const QString &preferredDir)
+{
+    // Список объединяем по всем каталогам: приложение может докачать язык в
+    // свой каталог, и системные языки при этом не должны исчезать из UI.
+    // Совместимость при распознавании обеспечивает dataDir() (симлинки).
+    QStringList codes;
+    const QString preferred = preferredDir.trimmed();
+    if (!preferred.isEmpty())
+        codes = languageCodes(preferred);
+    for (const QString &root : tessdataRoots(exePath)) {
+        const QStringList found = languageCodes(root);
+        for (const QString &code : found) {
+            if (!codes.contains(code))
+                codes << code;
+        }
+    }
+    codes.sort();
+    codes.removeDuplicates();
+    return codes;
+}
+
+QString TesseractData::dataDir(const QString &exePath, const QStringList &langs,
+                              const QString &preferredDir)
+{
+    QStringList languages;
+    for (const QString &lang : langs) {
+        const QString code = lang.trimmed();
+        // Код идёт в имя файла — «/» и «..» здесь недопустимы.
+        if (code.isEmpty() || code.contains(QLatin1Char('/'))
+            || code.contains(QStringLiteral("..")))
+            continue;
+        languages << code;
+    }
+    if (languages.isEmpty())
+        return QString();
+
+    QStringList roots;
+    const QString preferred = preferredDir.trimmed();
+    if (!preferred.isEmpty())
+        roots << preferred;
+    for (const QString &root : tessdataRoots(exePath)) {
+        if (!roots.contains(root))
+            roots << root;
+    }
+
+    // tesseract читает все -l языки из одного каталога: нужен каталог,
+    // где есть ВСЕ файлы, иначе «language not found».
+    for (const QString &root : roots) {
+        const QDir dir(root);
+        if (!dir.exists())
+            continue;
+        bool complete = true;
+        for (const QString &code : languages) {
+            if (!dir.exists(code + QStringLiteral(".traineddata"))) {
+                complete = false;
+                break;
+            }
+        }
+        if (complete)
+            return root;
+    }
+
+    // Ни один каталог не содержит все языки (например, rus+eng системные, а
+    // deu скачан приложением): собираем набор в каталоге приложения
+    // симлинками, чтобы tesseract получил один --tessdata-dir.
+    const QString merged = appTessdataDir();
+    if (!QDir().mkpath(merged))
+        return QString();
+    for (const QString &code : languages) {
+        const QString target = QDir(merged).filePath(code + QStringLiteral(".traineddata"));
+        if (QFileInfo::exists(target))
+            continue;
+        QString source;
+        for (const QString &root : roots) {
+            if (root == merged)
+                continue;
+            const QString candidate = QDir(root).filePath(code + QStringLiteral(".traineddata"));
+            if (QFileInfo::exists(candidate)) {
+                source = candidate;
+                break;
+            }
+        }
+        if (source.isEmpty())
+            return QString();
+        // Битая ссылка от прошлой попытки мешает создать новую.
+        if (QFileInfo(target).isSymLink())
+            QFile::remove(target);
+        if (!QFile::link(source, target))
+            return QString();
+    }
+    return merged;
+}
+
+QString TesseractData::preferredLanguage(const QString &exePath)
+{
+    const QStringList codes = languages(exePath);
+    // Русский документ чаще всего содержит и латиницу (термины, адреса).
+    if (codes.contains(QStringLiteral("rus")) && codes.contains(QStringLiteral("eng")))
+        return QStringLiteral("rus+eng");
+    return codes.isEmpty() ? QString() : codes.constFirst();
+}
+
 ProviderProbe::ProviderProbe(Secrets *secrets, QObject *parent)
     : QObject(parent)
     , m_secrets(secrets)
@@ -167,6 +340,23 @@ void ProviderProbe::probe(const QString &id, const QString &type, const QString 
     const int generation = ++m_generation[id];
     dropReply(id);
     emit started(id);
+
+    // Qt Speech — не бинарь и не сеть: наличие движков проверяет сам Qt.
+    if (type == QLatin1String("qt-tts")) {
+        QTimer::singleShot(0, this, [this, id, generation]() {
+            if (m_generation.value(id) != generation)
+                return;
+            const QStringList engines = QTextToSpeech::availableEngines();
+            if (engines.isEmpty())
+                emit finished(id, false, {},
+                              QCoreApplication::translate(
+                                  "ProviderProbe",
+                                  "Движки Qt Speech не найдены (установите speech-dispatcher или flite)"));
+            else
+                emit finished(id, true, engines, QString());
+        });
+        return;
+    }
 
     if (isExecutableType(type)) {
         const QString requested = path.trimmed().isEmpty() ? defaultExecutable(type)
@@ -344,4 +534,10 @@ void ProviderProbe::clear()
         cancelKeyWait(id);
     }
     m_generation.clear();
+}
+
+QStringList ProviderProbe::tessdataLanguages(const QString &exePath,
+                                             const QString &preferredDir) const
+{
+    return TesseractData::languages(exePath, preferredDir);
 }

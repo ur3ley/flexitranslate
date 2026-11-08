@@ -23,6 +23,12 @@ public:
 
     Q_INVOKABLE QString readText(const QUrl &url) const;
     Q_INVOKABLE bool writeText(const QUrl &url, const QString &text) const;
+    /// Есть ли в буфере картинка (QImage или локальный файл-URL) — без
+    /// создания временного файла.
+    Q_INVOKABLE bool clipboardHasImage() const;
+    /// Картинка из буфера: QImage → PNG во временном каталоге (или локальный URL
+    /// скопированного файла-картинки). Пустая строка — в буфере нет картинки.
+    Q_INVOKABLE QString saveClipboardImage() const;
     /// Абсолютный URL для диалога сохранения: имя файла в «Документах»
     /// (или в домашнем каталоге, если «Документы» недоступны).
     Q_INVOKABLE QUrl suggestedSaveUrl(const QString &fileName) const;

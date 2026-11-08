@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "configstore.h"
 
+#include "providerprobe.h"
+
 #include <QDateTime>
 #include <QCoreApplication>
 #include <QGuiApplication>
@@ -67,6 +69,129 @@ void restrictPermissions(const QString &path)
 {
     if (QFile::exists(path))
         QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+}
+
+QVariantList defaultProviderProfiles()
+{
+    return {
+        QVariantMap{{QStringLiteral("id"), QStringLiteral("ollama")},
+                    {QStringLiteral("name"), QStringLiteral("Ollama")},
+                    {QStringLiteral("type"), QStringLiteral("ollama")},
+                    {QStringLiteral("url"), QStringLiteral("http://127.0.0.1:11434")},
+                    {QStringLiteral("timeout"), 60},
+                    {QStringLiteral("apiKey"), QStringLiteral("")},
+                    {QStringLiteral("hasApiKey"), false},
+                    {QStringLiteral("model"), QStringLiteral("")},
+                    {QStringLiteral("path"), QStringLiteral("")},
+                    {QStringLiteral("voice"), QStringLiteral("")},
+                    {QStringLiteral("lang"), QStringLiteral("")}},
+        QVariantMap{{QStringLiteral("id"), QStringLiteral("fastflowlm")},
+                    {QStringLiteral("name"), QStringLiteral("FastFlowLM")},
+                    {QStringLiteral("type"), QStringLiteral("fastflowlm")},
+                    {QStringLiteral("url"), QStringLiteral("http://127.0.0.1:8082")},
+                    {QStringLiteral("timeout"), 60},
+                    {QStringLiteral("apiKey"), QStringLiteral("")},
+                    {QStringLiteral("hasApiKey"), false},
+                    {QStringLiteral("model"), QStringLiteral("")},
+                    {QStringLiteral("path"), QStringLiteral("")},
+                    {QStringLiteral("voice"), QStringLiteral("")},
+                    {QStringLiteral("lang"), QStringLiteral("")}},
+        QVariantMap{{QStringLiteral("id"), QStringLiteral("lmstudio")},
+                    {QStringLiteral("name"), QStringLiteral("LM Studio")},
+                    {QStringLiteral("type"), QStringLiteral("lmstudio")},
+                    {QStringLiteral("url"), QStringLiteral("http://127.0.0.1:1234")},
+                    {QStringLiteral("timeout"), 60},
+                    {QStringLiteral("apiKey"), QStringLiteral("")},
+                    {QStringLiteral("hasApiKey"), false},
+                    {QStringLiteral("model"), QStringLiteral("")},
+                    {QStringLiteral("path"), QStringLiteral("")},
+                    {QStringLiteral("voice"), QStringLiteral("")},
+                    {QStringLiteral("lang"), QStringLiteral("")}},
+    };
+}
+
+// Язык документа по умолчанию для Tesseract: из tessdata (rus+eng, если есть оба).
+QString defaultTesseractLanguages()
+{
+    const QString preferred = TesseractData::preferredLanguage();
+    return preferred.isEmpty() ? QStringLiteral("eng") : preferred;
+}
+
+// Старый дефолт OCR-промпта (v3): нужен только для замены значения при
+// нормализации. Новый дефолт — перевод (defaultImageTranslatePrompt).
+QString legacyImageOcrPrompt()
+{
+    return QStringLiteral(
+        "Extract all text from the image exactly as it appears. Preserve paragraphs, "
+        "line breaks, lists and reading order. Return only the recognized text, "
+        "without comments or markdown fences.");
+}
+
+QString defaultImageTranslatePrompt()
+{
+    return QStringLiteral(
+        "Read all text in the image and translate it into {target_lang} ({target_code}). "
+        "Preserve paragraphs, line breaks, lists and reading order. Return only the "
+        "translation, without comments or markdown fences.");
+}
+
+// Промпт пост-обработки OCR-текста (fallback tesseract): модель получает уже
+// текст, поэтому просим починить артефакты распознавания, а не «прочитать картинку».
+QString defaultImageFallbackPrompt()
+{
+    // Не «переведи на …», а «выдай результат только на …»: если текст уже на
+    // целевом языке, модель не делает вид, что переводит, и не выдаёт вторую
+    // копию (h4rithd/nullguard при translate на тот же язык дублировал текст).
+    return QStringLiteral(
+        "Below is text recognized from the image by OCR. Fix recognition artifacts, "
+        "broken words, punctuation and typos, then produce the result only in "
+        "{target_lang} ({target_code}). Preserve paragraphs, line breaks, lists and "
+        "reading order. Return only one result, without comments or markdown fences, "
+        "do not repeat the text.");
+}
+
+// Старый дефолт без требования «ровно один раз»: нужен для обновления ключа
+// и очистки профилей, где он сохранился как пользовательский.
+QString legacyImageFallbackPrompt()
+{
+    return QStringLiteral(
+        "Below is text recognized from the image by OCR. Fix recognition artifacts, "
+        "broken words, punctuation and typos, then translate it into {target_lang} "
+        "({target_code}). Preserve paragraphs, line breaks, lists and reading order. "
+        "Return only the result, without comments or markdown fences.");
+}
+
+// Промежуточный дефолт с «exactly once» — тоже обновляем до нового.
+QString legacyImageFallbackPromptWithOnce()
+{
+    return QStringLiteral(
+        "Below is text recognized from the image by OCR. Fix recognition artifacts, "
+        "broken words, punctuation and typos, then translate it into {target_lang} "
+        "({target_code}). Preserve paragraphs, line breaks, lists and reading order. "
+        "Return only the result, without comments or markdown fences. Return the result "
+        "exactly once: do not repeat the text and do not add a second version.");
+}
+
+// Схема профиля изображений (v5):
+// {id,name,providerId,model,prompt,fallbackMode,disableReasoning,timeout}
+// providerId — ИИ-провайдер (в т.ч. custom); задачу определяет промпт; язык
+// результата — глобальный image.to; tesseract — профиль провайдера категории
+// OCR. fallbackMode: "none" (ошибка ИИ как есть), "ocr" (сырой текст) или
+// "translate" (OCR + промпт, обычно перевод).
+QVariantMap defaultImageProfile(const QString &providerId)
+{
+    return QVariantMap{
+        {QStringLiteral("id"), QStringLiteral("default")},
+        {QStringLiteral("name"), QCoreApplication::translate("SettingsWindow", "Изображения")},
+        {QStringLiteral("providerId"), providerId},
+        {QStringLiteral("model"), QStringLiteral("")},
+        {QStringLiteral("prompt"), QStringLiteral("")},
+        {QStringLiteral("fallbackMode"), QStringLiteral("translate")},
+        // Пусто — image.defaultFallbackPrompt (пост-обработка OCR-текста).
+        {QStringLiteral("fallbackPrompt"), QString()},
+        {QStringLiteral("disableReasoning"), true},
+        {QStringLiteral("timeout"), 120},
+    };
 }
 
 } // namespace
@@ -164,41 +289,7 @@ QVariantMap ConfigStore::defaults()
         // providers.<id>.url|timeout оставлены для совместимости чтения.
         // Понятия «активный провайдер» больше нет: выбор модели/провайдера для
         // задач будет в отдельных вкладках (providers.activeId не используется).
-        {QStringLiteral("providers.profiles"), QVariantList{
-             QVariantMap{{QStringLiteral("id"), QStringLiteral("ollama")},
-                         {QStringLiteral("name"), QStringLiteral("Ollama")},
-                         {QStringLiteral("type"), QStringLiteral("ollama")},
-                         {QStringLiteral("url"), QStringLiteral("http://127.0.0.1:11434")},
-                         {QStringLiteral("timeout"), 60},
-                         {QStringLiteral("apiKey"), QStringLiteral("")},
-                         {QStringLiteral("hasApiKey"), false},
-                         {QStringLiteral("model"), QStringLiteral("")},
-                         {QStringLiteral("path"), QStringLiteral("")},
-                         {QStringLiteral("voice"), QStringLiteral("")},
-                         {QStringLiteral("lang"), QStringLiteral("")}},
-             QVariantMap{{QStringLiteral("id"), QStringLiteral("fastflowlm")},
-                         {QStringLiteral("name"), QStringLiteral("FastFlowLM")},
-                         {QStringLiteral("type"), QStringLiteral("fastflowlm")},
-                         {QStringLiteral("url"), QStringLiteral("http://127.0.0.1:8082")},
-                         {QStringLiteral("timeout"), 60},
-                         {QStringLiteral("apiKey"), QStringLiteral("")},
-                         {QStringLiteral("hasApiKey"), false},
-                         {QStringLiteral("model"), QStringLiteral("")},
-                         {QStringLiteral("path"), QStringLiteral("")},
-                         {QStringLiteral("voice"), QStringLiteral("")},
-                         {QStringLiteral("lang"), QStringLiteral("")}},
-             QVariantMap{{QStringLiteral("id"), QStringLiteral("lmstudio")},
-                         {QStringLiteral("name"), QStringLiteral("LM Studio")},
-                         {QStringLiteral("type"), QStringLiteral("lmstudio")},
-                         {QStringLiteral("url"), QStringLiteral("http://127.0.0.1:1234")},
-                         {QStringLiteral("timeout"), 60},
-                         {QStringLiteral("apiKey"), QStringLiteral("")},
-                         {QStringLiteral("hasApiKey"), false},
-                         {QStringLiteral("model"), QStringLiteral("")},
-                         {QStringLiteral("path"), QStringLiteral("")},
-                         {QStringLiteral("voice"), QStringLiteral("")},
-                         {QStringLiteral("lang"), QStringLiteral("")}},
-         }},
+        {QStringLiteral("providers.profiles"), defaultProviderProfiles()},
         {QStringLiteral("providers.ollama.url"), QStringLiteral("http://127.0.0.1:11434")},
         {QStringLiteral("providers.ollama.timeout"), 60},
         {QStringLiteral("providers.fastflowlm.url"), QStringLiteral("http://127.0.0.1:8082")},
@@ -206,11 +297,36 @@ QVariantMap ConfigStore::defaults()
         {QStringLiteral("providers.lmstudio.url"), QStringLiteral("http://127.0.0.1:1234")},
         {QStringLiteral("providers.lmstudio.timeout"), 60},
 
-        // OCR
+        // OCR (старые ключи: UI вкладки «Изображения» их больше не читает,
+        // значения одноразово переносятся в image.profiles при старте)
         {QStringLiteral("ocr.engine"), QStringLiteral("tesseract")},
         {QStringLiteral("ocr.lang"), QStringLiteral("auto")},
         {QStringLiteral("ocr.translate"), true},
         {QStringLiteral("ocr.llmLayout"), true},
+
+        // изображения: профили vision (v5)
+        // Схема: {id,name,providerId,model,prompt,fallbackMode,
+        // disableReasoning,timeout}. providerId — только ИИ-провайдер (в т.ч.
+        // custom); tesseract — отдельный профиль провайдера категории OCR,
+        // его path/lang/timeout живут в providers.profiles (не в tesseract.*).
+        // to — язык результата картинок (пишет селектор в главном окне).
+        // Как и у text.profiles, список пуст: профиль создаёт миграция.
+        {QStringLiteral("image.profiles"), QVariantList{}},
+        {QStringLiteral("image.activeId"), QStringLiteral("")},
+        {QStringLiteral("image.migrated"), false},
+        {QStringLiteral("image.schemaVersion"), 5},
+        // Дефолтный промпт картинки — перевод; пустой prompt профиля = он.
+        // Подстановки {target_lang}/{target_code} (текст OCR C++ добавляет сам).
+        {QStringLiteral("image.defaultPrompt"), defaultImageTranslatePrompt()},
+        // Промпт пост-обработки после tesseract (модель получает текст, не картинку).
+        {QStringLiteral("image.defaultFallbackPrompt"), defaultImageFallbackPrompt()},
+        {QStringLiteral("image.to"), QStringLiteral("ru")},
+
+        // tesseract: legacy-ключи старой вкладки. UI их больше не читает —
+        // только одноразовая миграция в профиль провайдера (tesseract.*).
+        {QStringLiteral("tesseract.path"), QStringLiteral("tesseract")},
+        {QStringLiteral("tesseract.languages"), defaultTesseractLanguages()},
+        {QStringLiteral("tesseract.timeout"), 60},
 
         // диктовка
         {QStringLiteral("dictation.engine"), QStringLiteral("whisper.cpp")},
@@ -488,4 +604,313 @@ void ConfigStore::migrateTextProfiles()
                  profiles.constFirst().toMap().value(QStringLiteral("id")).toString());
     if (!migrated)
         setValue(QStringLiteral("text.migrated"), true);
+}
+
+void ConfigStore::migrateImageProfiles()
+{
+    if (value(QStringLiteral("image.migrated"), false).toBool())
+        return;
+
+    // Профиль изображений — только ИИ-провайдер: tesseract теперь отдельный
+    // профиль провайдера категории OCR и в image-профиль не попадает.
+    const auto isAiType = [](const QString &type) {
+        return type == QLatin1String("ollama") || type == QLatin1String("fastflowlm")
+            || type == QLatin1String("lmstudio") || type == QLatin1String("openai")
+            || type == QLatin1String("custom");
+    };
+    const QVariantList providers =
+        value(QStringLiteral("providers.profiles"), QVariantList{}).toList();
+    QString providerId;
+    for (const QVariant &entry : providers) {
+        const QVariantMap map = entry.toMap();
+        if (isAiType(map.value(QStringLiteral("type")).toString())) {
+            providerId = map.value(QStringLiteral("id")).toString();
+            break;
+        }
+    }
+
+    QVariantList profiles =
+        value(QStringLiteral("image.profiles"), QVariantList{}).toList();
+    // Профилей нет: создаём «Изображения» на первом ИИ-провайдере (или пустом —
+    // подключат позже). Остальные поля добирает normalizeImageProfiles().
+    if (profiles.isEmpty()) {
+        profiles.append(defaultImageProfile(providerId));
+        setValue(QStringLiteral("image.profiles"), profiles);
+    }
+
+    // activeId пустой или указывает на удалённый профиль — берём первый.
+    QString activeId = value(QStringLiteral("image.activeId"), QString()).toString();
+    bool activeFound = false;
+    for (const QVariant &entry : profiles) {
+        if (entry.toMap().value(QStringLiteral("id")).toString() == activeId) {
+            activeFound = true;
+            break;
+        }
+    }
+    if (activeId.isEmpty() || !activeFound)
+        setValue(QStringLiteral("image.activeId"),
+                 profiles.constFirst().toMap().value(QStringLiteral("id")).toString());
+
+    setValue(QStringLiteral("image.migrated"), true);
+}
+
+void ConfigStore::normalizeImageProfiles()
+{
+    const QVariantList loadedProviders =
+        value(QStringLiteral("providers.profiles"), QVariantList{}).toList();
+    QVariantList profiles =
+        value(QStringLiteral("image.profiles"), QVariantList{}).toList();
+
+    const auto isAiType = [](const QString &type) {
+        return type == QLatin1String("ollama") || type == QLatin1String("fastflowlm")
+            || type == QLatin1String("lmstudio") || type == QLatin1String("openai")
+            || type == QLatin1String("custom");
+    };
+
+    // Признаки схемы v3 и раньше: поля старых профилей изображений.
+    // Наличие tesseract-провайдера признаком больше не считается — это
+    // легальный профиль категории OCR.
+    bool needsV4 = false;
+    for (const QVariant &entry : profiles) {
+        const QVariantMap map = entry.toMap();
+        if (map.contains(QStringLiteral("lang")) || map.contains(QStringLiteral("to"))
+            || map.contains(QStringLiteral("fallbackProviderId")))
+            needsV4 = true;
+    }
+
+    // tesseract-профили не удаляем: они живут в providers.profiles как обычные
+    // провайдеры (type == "tesseract", категория OCR).
+    const QVariantList providers = loadedProviders;
+
+    const auto providerType = [&providers](const QString &id) {
+        for (const QVariant &entry : providers) {
+            const QVariantMap map = entry.toMap();
+            if (map.value(QStringLiteral("id")).toString() == id)
+                return map.value(QStringLiteral("type")).toString();
+        }
+        return QString();
+    };
+    QString firstAiId;
+    for (const QVariant &entry : providers) {
+        const QVariantMap map = entry.toMap();
+        if (isAiType(map.value(QStringLiteral("type")).toString())) {
+            firstAiId = map.value(QStringLiteral("id")).toString();
+            break;
+        }
+    }
+
+    // Миграционные значения из старых профилей: to → image.to,
+    // lang → tesseract.languages (только при переходе на v4). Старые ключи
+    // tesseract.* — источник одноразового переноса в профиль OCR.
+    QString legacyTo;
+    QString legacyLang;
+    for (const QVariant &entry : profiles) {
+        const QVariantMap map = entry.toMap();
+        if (legacyTo.isEmpty())
+            legacyTo = map.value(QStringLiteral("to")).toString().trimmed().toLower();
+        if (legacyLang.isEmpty())
+            legacyLang = map.value(QStringLiteral("lang")).toString().trimmed();
+    }
+    if (needsV4) {
+        if (!legacyTo.isEmpty())
+            setValue(QStringLiteral("image.to"), legacyTo);
+        if (!legacyLang.isEmpty())
+            setValue(QStringLiteral("tesseract.languages"), legacyLang);
+    }
+
+    // image.defaultPrompt: старый OCR-дефолт заменяется дефолтом-переводом.
+    const QString defaultPrompt =
+        value(QStringLiteral("image.defaultPrompt"), QString()).toString();
+    if (needsV4 && (defaultPrompt.isEmpty() || defaultPrompt == legacyImageOcrPrompt()))
+        setValue(QStringLiteral("image.defaultPrompt"), defaultImageTranslatePrompt());
+
+    // image.defaultFallbackPrompt: обновляем прежние дефолты (без «ровно один
+    // раз» и с ним) — новая формулировка «выдай результат только на …» не
+    // провоцирует вторую копию, когда язык текста совпадает с целевым.
+    const QString fallbackDefaultPrompt =
+        value(QStringLiteral("image.defaultFallbackPrompt"), QString()).toString();
+    if (fallbackDefaultPrompt.isEmpty() || fallbackDefaultPrompt == legacyImageFallbackPrompt()
+        || fallbackDefaultPrompt == legacyImageFallbackPromptWithOnce())
+        setValue(QStringLiteral("image.defaultFallbackPrompt"), defaultImageFallbackPrompt());
+    // Пресеты v3 больше не нужны (ключи появились сегодня, данных пользователя нет).
+    remove(QStringLiteral("image.defaultTranslatePrompt"));
+    remove(QStringLiteral("image.defaultRewritePrompt"));
+
+    // Legacy-ключи tesseract.*: источник одноразового переноса в профиль
+    // провайдера (migrateTesseractProvider). UI их больше не читает.
+    if (value(QStringLiteral("tesseract.path"), QString()).toString().trimmed().isEmpty())
+        setValue(QStringLiteral("tesseract.path"), QStringLiteral("tesseract"));
+    if (value(QStringLiteral("tesseract.languages"), QString()).toString().trimmed().isEmpty())
+        setValue(QStringLiteral("tesseract.languages"), defaultTesseractLanguages());
+    const int tesseractTimeout = value(QStringLiteral("tesseract.timeout"), 60).toInt();
+    if (tesseractTimeout < 5 || tesseractTimeout > 600)
+        setValue(QStringLiteral("tesseract.timeout"), qBound(5, tesseractTimeout, 600));
+
+    // Язык результата картинок — глобальный (селектор в главном окне).
+    if (value(QStringLiteral("image.to"), QString()).toString().trimmed().isEmpty())
+        setValue(QStringLiteral("image.to"), QStringLiteral("ru"));
+
+    QStringList usedIds;
+    for (const QVariant &entry : profiles) {
+        const QString id = entry.toMap().value(QStringLiteral("id")).toString();
+        if (!id.isEmpty())
+            usedIds << id;
+    }
+
+    bool changed = false;
+    for (QVariant &entry : profiles) {
+        QVariantMap map = entry.toMap();
+        const QVariantMap original = map;
+
+        if (map.value(QStringLiteral("id")).toString().trimmed().isEmpty()) {
+            QString id = QStringLiteral("image");
+            for (int n = 2; usedIds.contains(id); ++n)
+                id = QStringLiteral("image-%1").arg(n);
+            map.insert(QStringLiteral("id"), id);
+            usedIds << id;
+        }
+        if (map.value(QStringLiteral("name")).toString().trimmed().isEmpty())
+            map.insert(QStringLiteral("name"),
+                       QCoreApplication::translate("SettingsWindow", "Изображения"));
+
+        // tesseract/удалённый/не-ИИ провайдер: профиль переключаем на первый ИИ,
+        // чтобы он не был мёртвым; prompt/model сохраняем.
+        const QString providerId = map.value(QStringLiteral("providerId")).toString();
+        const QString type = providerType(providerId);
+        if (providerId.isEmpty() || type.isEmpty() || !isAiType(type))
+            map.insert(QStringLiteral("providerId"), firstAiId);
+
+        if (!map.contains(QStringLiteral("model")))
+            map.insert(QStringLiteral("model"), QString());
+        if (!map.contains(QStringLiteral("prompt")))
+            map.insert(QStringLiteral("prompt"), QString());
+        if (!map.contains(QStringLiteral("fallbackPrompt")))
+            map.insert(QStringLiteral("fallbackPrompt"), QString());
+        // Старый дефолт в поле профиля = «не менял»: возвращаем к новому дефолту.
+        const QString fallbackProfilePrompt =
+            map.value(QStringLiteral("fallbackPrompt")).toString();
+        if (fallbackProfilePrompt == legacyImageFallbackPrompt()
+            || fallbackProfilePrompt == legacyImageFallbackPromptWithOnce())
+            map.insert(QStringLiteral("fallbackPrompt"), QString());
+
+        // fallbackMode (v5): старый bool fallbackTesseract → "translate"/"none".
+        const QString fallbackMode = map.value(QStringLiteral("fallbackMode")).toString();
+        if (fallbackMode != QLatin1String("none") && fallbackMode != QLatin1String("ocr")
+            && fallbackMode != QLatin1String("translate")) {
+            map.insert(QStringLiteral("fallbackMode"),
+                       map.value(QStringLiteral("fallbackTesseract"), true).toBool()
+                           ? QStringLiteral("translate")
+                           : QStringLiteral("none"));
+        }
+        map.remove(QStringLiteral("fallbackTesseract"));
+
+        if (!map.contains(QStringLiteral("disableReasoning")))
+            map.insert(QStringLiteral("disableReasoning"), true);
+
+        // timeout — как у текста: 1..3600, дефолт 120.
+        if (!map.contains(QStringLiteral("timeout"))) {
+            map.insert(QStringLiteral("timeout"), 120);
+        } else {
+            const int timeout = map.value(QStringLiteral("timeout")).toInt();
+            if (timeout < 1 || timeout > 3600)
+                map.insert(QStringLiteral("timeout"), qBound(1, timeout, 3600));
+        }
+
+        // Поля v3 и раньше больше не нужны.
+        map.remove(QStringLiteral("lang"));
+        map.remove(QStringLiteral("to"));
+        map.remove(QStringLiteral("fallbackProviderId"));
+        map.remove(QStringLiteral("mode"));
+        map.remove(QStringLiteral("translate"));
+        map.remove(QStringLiteral("llmLayout"));
+        map.remove(QStringLiteral("translateProfileId"));
+
+        if (map != original) {
+            entry = map;
+            changed = true;
+        }
+    }
+    if (changed)
+        setValue(QStringLiteral("image.profiles"), profiles);
+
+    // activeId пустой/битый — первый профиль (после ручных правок БД).
+    if (!profiles.isEmpty()) {
+        QString activeId = value(QStringLiteral("image.activeId"), QString()).toString();
+        bool activeFound = false;
+        for (const QVariant &entry : profiles) {
+            if (entry.toMap().value(QStringLiteral("id")).toString() == activeId) {
+                activeFound = true;
+                break;
+            }
+        }
+        if (activeId.isEmpty() || !activeFound)
+            setValue(QStringLiteral("image.activeId"),
+                     profiles.constFirst().toMap().value(QStringLiteral("id")).toString());
+    }
+
+    if (value(QStringLiteral("image.schemaVersion"), 0).toInt() != 4)
+        setValue(QStringLiteral("image.schemaVersion"), 4);
+}
+
+void ConfigStore::migrateTesseractProvider()
+{
+    if (value(QStringLiteral("tesseract.migrated"), false).toBool())
+        return;
+
+    QVariantList profiles =
+        value(QStringLiteral("providers.profiles"), QVariantList{}).toList();
+
+    // Профиль уже есть (миграция выполнялась, флаг потерян) — только флаг.
+    for (const QVariant &entry : profiles) {
+        if (entry.toMap().value(QStringLiteral("type")).toString()
+            == QLatin1String("tesseract")) {
+            setValue(QStringLiteral("tesseract.migrated"), true);
+            return;
+        }
+    }
+
+    // Старые ключи вкладки Tesseract читаются только здесь: путь — в path,
+    // языки tessdata через «+» — в lang, таймаут — в timeout (5..600).
+    QString path = value(QStringLiteral("tesseract.path"), QString()).toString().trimmed();
+    if (path.isEmpty())
+        path = QStringLiteral("tesseract");
+    QString lang = value(QStringLiteral("tesseract.languages"), QString()).toString().trimmed();
+    if (lang.isEmpty())
+        lang = defaultTesseractLanguages();
+    const int timeout =
+        qBound(5, value(QStringLiteral("tesseract.timeout"), 60).toInt(), 600);
+
+    // id — слаг "tesseract"; занятость профилями и записями keyring учитываем,
+    // чтобы не затереть чужой id (суффикс -2, -3, …).
+    QStringList taken;
+    for (const QVariant &entry : profiles) {
+        const QString id = entry.toMap().value(QStringLiteral("id")).toString();
+        if (!id.isEmpty())
+            taken << id;
+    }
+    const QVariantList secretIds =
+        value(QStringLiteral("providers.secretIds"), QVariantList{}).toList();
+    for (const QVariant &entry : secretIds) {
+        const QString id = entry.toString();
+        if (!id.isEmpty())
+            taken << id;
+    }
+    QString id = QStringLiteral("tesseract");
+    for (int n = 2; taken.contains(id); ++n)
+        id = QStringLiteral("tesseract-%1").arg(n);
+
+    profiles.append(QVariantMap{
+        {QStringLiteral("id"), id},
+        {QStringLiteral("name"), QStringLiteral("Tesseract")},
+        {QStringLiteral("type"), QStringLiteral("tesseract")},
+        {QStringLiteral("url"), QString()},
+        {QStringLiteral("timeout"), timeout},
+        {QStringLiteral("hasApiKey"), false},
+        {QStringLiteral("model"), QString()},
+        {QStringLiteral("path"), path},
+        {QStringLiteral("voice"), QString()},
+        {QStringLiteral("lang"), lang},
+    });
+    setValue(QStringLiteral("providers.profiles"), profiles);
+    setValue(QStringLiteral("tesseract.migrated"), true);
 }
