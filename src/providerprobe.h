@@ -27,16 +27,23 @@ namespace TesseractData {
 // (<GenericData>/flexitranslate/tessdata), TESSDATA_PREFIX,
 // ~/.local/share/tessdata, /usr/share/tessdata,
 // /usr/share/tesseract-ocr/<версия>/tessdata. Пусто — данных нет.
+// includeSystem = false — только preferredDir и каталог приложения (без
+// TESSDATA_PREFIX, ~/.local/share/tessdata и системных).
 QStringList languages(const QString &exePath = QString(),
-                      const QString &preferredDir = QString());
+                      const QString &preferredDir = QString(),
+                      bool includeSystem = true);
 
 // «rus+eng», если есть оба языка; иначе первый код; пусто — ничего нет.
 QString preferredLanguage(const QString &exePath = QString());
 
+// Каталог данных приложения (<GenericData>/flexitranslate/tessdata).
+QString appDir();
+
 // Каталог, где есть ВСЕ <lang>.traineddata: preferredDir → каталог приложения
-// → остальные корни. Пусто — ни один не подходит (tesseract ищет сам).
+// → остальные корни (includeSystem=false — только первые два). Пусто — ни
+// один не подходит (tesseract ищет сам).
 QString dataDir(const QString &exePath, const QStringList &langs,
-                const QString &preferredDir = QString());
+                const QString &preferredDir = QString(), bool includeSystem = true);
 
 } // namespace TesseractData
 
@@ -60,7 +67,8 @@ public:
     // exePath — путь к tesseract из профиля провайдера (может быть пустым),
     // preferredDir — каталог tessdata профиля (пусто — автоопределение).
     Q_INVOKABLE QStringList tessdataLanguages(const QString &exePath = QString(),
-                                              const QString &preferredDir = QString()) const;
+                                              const QString &preferredDir = QString(),
+                                              bool includeSystem = true) const;
 
 signals:
     void started(const QString &id);

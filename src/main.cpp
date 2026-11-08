@@ -235,10 +235,56 @@ int runOcrTest(ConfigStore &config, Ocr &ocr, const QString &imagePath)
     if (provider.isEmpty())
         return fail(QStringLiteral("провайдер не найден: %1").arg(providerId));
 
+    // Гибрид (схема v6): vision-модель только распознаёт текст, перевод делает
+    // профиль «Текст» (textProfileId) — проверки как в Main.qml.
+    const QString textProfileId =
+        profile.value(QStringLiteral("textProfileId")).toString().trimmed();
+    const bool hybrid = !textProfileId.isEmpty();
+    QVariantMap translator;
+    QVariantMap translatorProvider;
+    QString translatorModel;
+    if (hybrid) {
+        const QVariantList textProfiles =
+            config.value(QStringLiteral("text.profiles"), QVariantList{}).toList();
+        for (const auto &value : textProfiles) {
+            const QVariantMap map = value.toMap();
+            if (map.value(QStringLiteral("id")).toString() == textProfileId) {
+                translator = map;
+                break;
+            }
+        }
+        if (translator.isEmpty())
+            return fail(QStringLiteral("профиль перевода не найден: %1").arg(textProfileId));
+        translatorProvider =
+            providerById(translator.value(QStringLiteral("providerId")).toString());
+        if (translatorProvider.isEmpty())
+            return fail(QStringLiteral("провайдер профиля перевода не найден"));
+        const QString translatorType = translatorProvider.value(QStringLiteral("type")).toString();
+        if (translatorType != QLatin1String("ollama")
+            && translatorType != QLatin1String("fastflowlm")
+            && translatorType != QLatin1String("lmstudio")
+            && translatorType != QLatin1String("openai")
+            && translatorType != QLatin1String("custom")) {
+            return fail(QStringLiteral("провайдер профиля перевода не поддерживает чат: %1")
+                            .arg(translatorType));
+        }
+        // Модель — своя, иначе модель провайдера (как у перевода текста).
+        translatorModel = translator.value(QStringLiteral("model")).toString().trimmed();
+        if (translatorModel.isEmpty())
+            translatorModel = translatorProvider.value(QStringLiteral("model")).toString().trimmed();
+        if (translatorModel.isEmpty())
+            return fail(QStringLiteral("в профиле перевода не выбрана модель"));
+    }
+
     // Язык результата — глобальный image.to (селектор в главном окне).
-    const QString rawPrompt = profile.value(QStringLiteral("prompt")).toString();
-    const QString defaultPrompt = config.value(QStringLiteral("image.defaultPrompt"), QString())
-                                      .toString();
+    // В гибриде vision-промпт — ocrPrompt (только извлечь текст), иначе prompt.
+    const QString rawPrompt = hybrid ? profile.value(QStringLiteral("ocrPrompt")).toString()
+                                     : profile.value(QStringLiteral("prompt")).toString();
+    const QString defaultPrompt =
+        config.value(hybrid ? QStringLiteral("image.defaultOcrPrompt")
+                            : QStringLiteral("image.defaultPrompt"),
+                     QString())
+            .toString();
     QString prompt = rawPrompt.isEmpty() ? defaultPrompt : rawPrompt;
     const QString to = config.value(QStringLiteral("image.to"), QStringLiteral("ru"))
                            .toString()
@@ -248,10 +294,22 @@ int runOcrTest(ConfigStore &config, Ocr &ocr, const QString &imagePath)
 
     // Промпт пост-обработки OCR-текста: модель получает текст, а не картинку,
     // поэтому у fallback отдельный шаблон (пусто = image.defaultFallbackPrompt).
-    const QString rawPostPrompt = profile.value(QStringLiteral("fallbackPrompt")).toString();
-    const QString defaultPostPrompt =
-        config.value(QStringLiteral("image.defaultFallbackPrompt"), QString()).toString();
-    QString postPrompt = rawPostPrompt.isEmpty() ? defaultPostPrompt : rawPostPrompt;
+    // В гибриде — промпт профиля «Текст» (пусто = text.defaultPrompt); {text}
+    // подставит Ocr (заменит или допишет распознанный текст).
+    QString postPrompt;
+    if (hybrid) {
+        postPrompt = translator.value(QStringLiteral("prompt")).toString();
+        if (postPrompt.isEmpty())
+            postPrompt = config.value(QStringLiteral("text.defaultPrompt"), QString()).toString();
+        if (postPrompt.isEmpty())
+            postPrompt = fallbackTextPrompt();
+    } else {
+        const QString rawPostPrompt =
+            profile.value(QStringLiteral("fallbackPrompt")).toString();
+        const QString defaultPostPrompt =
+            config.value(QStringLiteral("image.defaultFallbackPrompt"), QString()).toString();
+        postPrompt = rawPostPrompt.isEmpty() ? defaultPostPrompt : rawPostPrompt;
+    }
     postPrompt.replace(QStringLiteral("{target_lang}"), languageNameForCode(to));
     postPrompt.replace(QStringLiteral("{target_code}"), to);
 
@@ -307,12 +365,31 @@ int runOcrTest(ConfigStore &config, Ocr &ocr, const QString &imagePath)
     params.insert(QStringLiteral("fallbackPath"), fallbackPath);
     params.insert(QStringLiteral("fallbackTimeoutSec"), fallbackTimeoutSec);
     params.insert(QStringLiteral("preprocess"), preprocess);
+    params.insert(QStringLiteral("useSystemTessdata"),
+                  config.value(QStringLiteral("tessdata.showSystem"), true).toBool());
     params.insert(QStringLiteral("disableReasoning"),
                   profile.value(QStringLiteral("disableReasoning"), true).toBool());
     params.insert(QStringLiteral("postProcessOcr"), postProcess);
     const int timeout =
         qBound(1, profile.value(QStringLiteral("timeout"), 120).toInt(), 3600);
     params.insert(QStringLiteral("timeoutSec"), timeout);
+
+    // Гибрид: отдельный провайдер перевода распознанного текста.
+    int postTimeout = timeout;
+    if (hybrid) {
+        postTimeout =
+            qBound(1, translator.value(QStringLiteral("timeout"), 120).toInt(), 3600);
+        params.insert(QStringLiteral("postProviderId"),
+                      translatorProvider.value(QStringLiteral("id")).toString());
+        params.insert(QStringLiteral("postType"),
+                      translatorProvider.value(QStringLiteral("type")).toString());
+        params.insert(QStringLiteral("postUrl"),
+                      translatorProvider.value(QStringLiteral("url")).toString());
+        params.insert(QStringLiteral("postModel"), translatorModel);
+        params.insert(QStringLiteral("postDisableReasoning"),
+                      translator.value(QStringLiteral("disableReasoning"), true).toBool());
+        params.insert(QStringLiteral("postTimeoutSec"), postTimeout);
+    }
 
     int code = 4;
     QString requestId;
@@ -335,7 +412,8 @@ int runOcrTest(ConfigStore &config, Ocr &ocr, const QString &imagePath)
                      });
 
     // Видение + возможный fallback + пост-обработка: запас на каждый этап.
-    QTimer::singleShot((timeout * 3 + 10) * 1000, &loop, [&]() {
+    const int stageTimeout = qMax(timeout, postTimeout);
+    QTimer::singleShot((stageTimeout * 3 + 10) * 1000, &loop, [&]() {
         std::printf("OCR-FAIL: таймаут\n");
         std::fflush(stdout);
         code = 4;

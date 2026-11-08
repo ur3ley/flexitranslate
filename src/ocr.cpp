@@ -234,6 +234,14 @@ QString renderWithText(const QString &prompt, const QString &text)
     return prompt + QStringLiteral("\n\nText recognized from the image (OCR):\n") + text;
 }
 
+// Провайдеры с OpenAI-совместимым /v1/chat/completions (пост-шаг гибрида).
+bool isOpenAiType(const QString &type)
+{
+    return type == QLatin1String("ollama") || type == QLatin1String("fastflowlm")
+        || type == QLatin1String("lmstudio") || type == QLatin1String("openai")
+        || type == QLatin1String("custom");
+}
+
 } // namespace
 
 Ocr::Ocr(Secrets *secrets, QObject *parent)
@@ -270,7 +278,18 @@ QString Ocr::process(const QVariantMap &params)
     request.disableReasoning = params.value(QStringLiteral("disableReasoning"), true).toBool();
     request.postProcessOcr = params.value(QStringLiteral("postProcessOcr"), false).toBool();
     request.postPrompt = params.value(QStringLiteral("postPrompt")).toString().trimmed();
+    // Гибрид: отдельный провайдер перевода распознанного текста.
+    request.postProviderId = params.value(QStringLiteral("postProviderId")).toString().trimmed();
+    request.postType = params.value(QStringLiteral("postType")).toString();
+    request.postUrl = params.value(QStringLiteral("postUrl")).toString().trimmed();
+    request.postModel = params.value(QStringLiteral("postModel")).toString().trimmed();
+    request.postDisableReasoning =
+        params.value(QStringLiteral("postDisableReasoning"), true).toBool();
+    request.postTimeoutSec =
+        qBound(1, params.value(QStringLiteral("postTimeoutSec"), 120).toInt(), 3600);
     request.preprocess = params.value(QStringLiteral("preprocess"), true).toBool();
+    request.useSystemTessdata =
+        params.value(QStringLiteral("useSystemTessdata"), true).toBool();
     // Как у профиля: 1..3600 секунд (основной движок).
     request.timeoutSec = qBound(1, params.value(QStringLiteral("timeoutSec"), 120).toInt(), 3600);
     // Tesseract — свои настройки (вкладка «Tesseract»): 5..600 секунд.
@@ -462,6 +481,13 @@ void Ocr::handleVisionReply(const QString &id, QNetworkReply *reply)
             finishWithError(id, error);
         return;
     }
+    // Гибрид: vision только распознал текст — дальше его переводит провайдер
+    // профиля «Текст» (необязательный шаг, при ошибке вернётся распознанный).
+    if (!m_requests.value(id).postProviderId.isEmpty()) {
+        m_requests[id].ocrText = text;
+        startPostProcess(id);
+        return;
+    }
     finishOk(id, text);
 }
 
@@ -502,7 +528,17 @@ void Ocr::startTesseract(const QString &id, bool fallback)
         if (!code.isEmpty())
             languages << code;
     }
-    const QString tessdataDir = TesseractData::dataDir(resolved, languages, request.tessdataDir);
+    QString tessdataDir = TesseractData::dataDir(resolved, languages, request.tessdataDir,
+                                                 request.useSystemTessdata);
+    if (tessdataDir.isEmpty() && !request.useSystemTessdata) {
+        // Системные данные отключены: явно отдаём tesseract локальный каталог,
+        // чтобы он не подхватил системный по умолчанию. Если языка нет —
+        // получим понятное «language not found».
+        tessdataDir = request.tessdataDir.trimmed().isEmpty()
+                          ? TesseractData::appDir()
+                          : request.tessdataDir.trimmed();
+        QDir().mkpath(tessdataDir);
+    }
 
     setStage(id, QStringLiteral("tesseract"));
 
@@ -582,9 +618,13 @@ void Ocr::finishTesseract(const QString &id, bool fallback, int exitCode, const 
     }
 
     Request &request = m_requests[id];
-    // Пост-обработка — только когда картинку читала ИИ-модель, а tesseract
-    // был страховкой: у primary-tesseract профиля нет промпта для модели.
-    if (fallback && request.postProcessOcr && request.type != QLatin1String("tesseract")) {
+    // Пост-обработка — когда картинку читала ИИ-модель, а tesseract был
+    // страховкой: у primary-tesseract профиля нет промпта для модели.
+    // Гибрид: пост-обработка разрешена и после tesseract — её делает отдельный
+    // провайдер профиля «Текст» (postProviderId), а не vision-провайдер.
+    const bool hybrid = !request.postProviderId.isEmpty();
+    if (fallback && request.postProcessOcr
+        && (hybrid || request.type != QLatin1String("tesseract"))) {
         request.ocrText = text;
         startPostProcess(id);
         return;
@@ -614,7 +654,75 @@ void Ocr::startPostProcess(const QString &id)
     if (it == m_requests.end())
         return;
     Request &request = *it;
-    if (request.type == QLatin1String("tesseract") || request.ocrText.isEmpty()) {
+    const bool hybrid = !request.postProviderId.isEmpty();
+
+    // Старый режим: у primary-tesseract профиля нет промпта для модели.
+    if (!hybrid && request.type == QLatin1String("tesseract")) {
+        finishOk(id, request.ocrText);
+        return;
+    }
+    if (request.ocrText.isEmpty()) {
+        finishOk(id, request.ocrText);
+        return;
+    }
+    // Гибрид: переводить может только OpenAI-совместимый провайдер (UI это
+    // гарантирует; проверка — на случай правки БД вручную).
+    if (hybrid && !isOpenAiType(request.postType)) {
+        finishWithError(id, QCoreApplication::translate(
+                                "Ocr", "провайдер перевода не поддерживает чат: %1")
+                                .arg(request.postType));
+        return;
+    }
+
+    // Ключ пост-провайдера: из кэша сразу, иначе load() и продолжение по loaded.
+    const QString providerId = hybrid ? request.postProviderId : request.providerId;
+    if (!m_secrets || providerId.isEmpty() || m_secrets->isLoaded(providerId)) {
+        sendPostProcess(id);
+        return;
+    }
+
+    const QMetaObject::Connection connection =
+        connect(m_secrets, &Secrets::loaded, this,
+                [this, id, providerId](const QString &secretId, bool ok, const QString &error) {
+                    if (!m_requests.contains(id))
+                        return;
+                    if (secretId != providerId)
+                        return;
+                    if (!ok) {
+                        // Keyring недоступен — пробуем без ключа, не падаем.
+                        qWarning("FlexiTranslate: ключ провайдера перевода недоступен: %s",
+                                 qPrintable(error));
+                    }
+                    disconnect(m_requests.value(id).keyConnection);
+                    m_requests[id].keyConnection = {};
+                    sendPostProcess(id);
+                });
+    m_requests[id].keyConnection = connection;
+    m_secrets->load(providerId);
+}
+
+void Ocr::sendPostProcess(const QString &id)
+{
+    const auto it = m_requests.find(id);
+    if (it == m_requests.end())
+        return;
+    Request &request = *it;
+    if (request.ocrText.isEmpty()) {
+        finishOk(id, request.ocrText);
+        return;
+    }
+
+    // Гибрид — настройки профиля «Текст»; иначе прежний vision-провайдер
+    // (совместимость со старыми профилями и fallbackMode "translate").
+    const bool hybrid = !request.postProviderId.isEmpty();
+    const QString providerId = hybrid ? request.postProviderId : request.providerId;
+    const QString url = hybrid ? request.postUrl : request.url;
+    const QString model = hybrid ? request.postModel : request.model;
+    const bool disableReasoning =
+        hybrid ? request.postDisableReasoning : request.disableReasoning;
+    const int timeoutSec = hybrid ? request.postTimeoutSec : request.timeoutSec;
+
+    if (normalizeUrl(url).isEmpty() || model.isEmpty()) {
         finishOk(id, request.ocrText);
         return;
     }
@@ -624,7 +732,7 @@ void Ocr::startPostProcess(const QString &id)
     const QString prompt =
         renderWithText(request.postPrompt.isEmpty() ? request.prompt : request.postPrompt,
                        request.ocrText);
-    const QString key = m_secrets ? m_secrets->cached(request.providerId).trimmed() : QString();
+    const QString key = m_secrets ? m_secrets->cached(providerId).trimmed() : QString();
 
     QJsonObject message;
     message.insert(QStringLiteral("role"), QStringLiteral("user"));
@@ -633,17 +741,17 @@ void Ocr::startPostProcess(const QString &id)
     messages.append(message);
 
     QJsonObject body;
-    body.insert(QStringLiteral("model"), request.model);
+    body.insert(QStringLiteral("model"), model);
     body.insert(QStringLiteral("messages"), messages);
     body.insert(QStringLiteral("temperature"), 0);
     body.insert(QStringLiteral("stream"), false);
-    if (request.disableReasoning)
+    if (disableReasoning)
         body.insert(QStringLiteral("reasoning_effort"), QStringLiteral("none"));
 
-    QNetworkRequest networkRequest{QUrl(aiEndpoint(normalizeUrl(request.url)))};
+    QNetworkRequest networkRequest{QUrl(aiEndpoint(normalizeUrl(url)))};
     networkRequest.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("FlexiTranslate/0.1"));
     networkRequest.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
-    networkRequest.setTransferTimeout(request.timeoutSec * 1000);
+    networkRequest.setTransferTimeout(timeoutSec * 1000);
     if (!key.isEmpty())
         networkRequest.setRawHeader("Authorization", "Bearer " + key.toUtf8());
 

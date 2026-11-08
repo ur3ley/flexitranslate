@@ -179,16 +179,27 @@ bool parseItems(const QString &type, const QJsonDocument &doc, QStringList *item
 
 } // namespace
 
-QStringList TesseractData::languages(const QString &exePath, const QString &preferredDir)
+QStringList TesseractData::languages(const QString &exePath, const QString &preferredDir,
+                                     bool includeSystem)
 {
     // Список объединяем по всем каталогам: приложение может докачать язык в
     // свой каталог, и системные языки при этом не должны исчезать из UI.
     // Совместимость при распознавании обеспечивает dataDir() (симлинки).
-    QStringList codes;
+    // includeSystem=false — только каталог профиля и каталог приложения.
+    QStringList roots;
     const QString preferred = preferredDir.trimmed();
     if (!preferred.isEmpty())
-        codes = languageCodes(preferred);
-    for (const QString &root : tessdataRoots(exePath)) {
+        roots << preferred;
+    roots << appTessdataDir();
+    if (includeSystem) {
+        for (const QString &root : tessdataRoots(exePath)) {
+            if (!roots.contains(root))
+                roots << root;
+        }
+    }
+
+    QStringList codes;
+    for (const QString &root : roots) {
         const QStringList found = languageCodes(root);
         for (const QString &code : found) {
             if (!codes.contains(code))
@@ -200,8 +211,13 @@ QStringList TesseractData::languages(const QString &exePath, const QString &pref
     return codes;
 }
 
+QString TesseractData::appDir()
+{
+    return appTessdataDir();
+}
+
 QString TesseractData::dataDir(const QString &exePath, const QStringList &langs,
-                              const QString &preferredDir)
+                              const QString &preferredDir, bool includeSystem)
 {
     QStringList languages;
     for (const QString &lang : langs) {
@@ -219,9 +235,12 @@ QString TesseractData::dataDir(const QString &exePath, const QStringList &langs,
     const QString preferred = preferredDir.trimmed();
     if (!preferred.isEmpty())
         roots << preferred;
-    for (const QString &root : tessdataRoots(exePath)) {
-        if (!roots.contains(root))
-            roots << root;
+    roots << appTessdataDir();
+    if (includeSystem) {
+        for (const QString &root : tessdataRoots(exePath)) {
+            if (!roots.contains(root))
+                roots << root;
+        }
     }
 
     // tesseract читает все -l языки из одного каталога: нужен каталог,
@@ -537,7 +556,8 @@ void ProviderProbe::clear()
 }
 
 QStringList ProviderProbe::tessdataLanguages(const QString &exePath,
-                                             const QString &preferredDir) const
+                                             const QString &preferredDir,
+                                             bool includeSystem) const
 {
-    return TesseractData::languages(exePath, preferredDir);
+    return TesseractData::languages(exePath, preferredDir, includeSystem);
 }

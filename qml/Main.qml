@@ -842,11 +842,14 @@ ApplicationWindow {
         return -1
     }
 
-    // ---------- профили изображений (image.*, схема v5) ----------
-    // {id,name,providerId,model,prompt,fallbackMode,disableReasoning,timeout}.
-    // providerId — только ИИ (vision); tesseract — провайдер категории OCR,
-    // его путь/языки/таймаут берутся из tesseractProfile(). Язык результата —
-    // глобальный image.to. fallbackMode: "none" | "ocr" | "translate".
+    // ---------- профили изображений (image.*, схема v6) ----------
+    // {id,name,providerId,model,prompt,ocrPrompt,textProfileId,fallbackMode,
+    // disableReasoning,timeout}. providerId — только ИИ (vision); tesseract —
+    // провайдер категории OCR, его путь/языки/таймаут берутся из
+    // tesseractProfile(). Язык результата — глобальный image.to.
+    // textProfileId — гибрид: vision только распознаёт (ocrPrompt), а перевод
+    // делает профиль «Текст»; пусто — одна модель делает всё по prompt.
+    // fallbackMode: "none" | "ocr" | "translate".
     function clampImageTimeout(value) {
         const n = parseInt(value)
         if (isNaN(n))
@@ -877,6 +880,8 @@ ApplicationWindow {
                 providerId: win.textOf(p.providerId, ""),
                 model: win.textOf(p.model, ""),
                 prompt: win.textOf(p.prompt, ""),
+                ocrPrompt: win.textOf(p.ocrPrompt, ""),
+                textProfileId: win.textOf(p.textProfileId, ""),
                 fallbackPrompt: win.textOf(p.fallbackPrompt, ""),
                 fallbackMode: win.fallbackModeOf(p),
                 disableReasoning: p.disableReasoning === undefined || p.disableReasoning === null
@@ -1113,7 +1118,8 @@ ApplicationWindow {
             if (String(provider.url).trim().length === 0)
                 return qsTr("Не задан URL провайдера")
         }
-        return ""
+        // Гибрид: профиль перевода тоже должен быть готов до запроса.
+        return win.imageHybridProblem(profile)
     }
 
     // ---------- провайдеры (для перевода) ----------
@@ -1780,6 +1786,13 @@ ApplicationWindow {
         return win.textOf(Config.value("image.to", ""), "ru").toLowerCase()
     }
 
+    // Использовать ли системные языковые данные tesseract (тумблер «Системные»
+    // в менеджере моделей; по умолчанию да).
+    function tessdataUseSystem() {
+        const _rev = win.profileRevision
+        return Config.value("tessdata.showSystem", true) === true
+    }
+
     // Подстановки: {lang} — язык документа, {target_lang} — нативное название
     // целевого языка, {target_code} — его код; неизвестные не трогаем.
     // {text} подставляет C++ на шаге пост-обработки OCR-текста.
@@ -1818,6 +1831,102 @@ ApplicationWindow {
         })
     }
 
+    // ---------- гибрид: vision распознаёт, перевод — профилем «Текст» ----------
+    // Дефолтный промпт vision-шага — ключ image.defaultOcrPrompt (запасная
+    // строка совпадает с C++).
+    readonly property string defaultImageOcrPromptFallback: "Extract all text from the image exactly as it appears. Preserve paragraphs, line breaks, lists and reading order. Return only the recognized text, without comments or markdown fences."
+
+    function imageDefaultOcrPrompt() {
+        return win.textOf(Config.value("image.defaultOcrPrompt", ""),
+                          win.defaultImageOcrPromptFallback)
+    }
+
+    // Промпт vision-шага гибрида: только извлечь текст, без перевода.
+    function renderOcrPrompt(profile) {
+        if (profile === null || profile === undefined)
+            return ""
+        let template = String(profile.ocrPrompt)
+        if (template.length === 0)
+            template = win.imageDefaultOcrPrompt()
+        const code = win.imageTargetCode()
+        const values = {
+            target_lang: win.languageName(code),
+            target_code: code
+        }
+        return template.replace(/\{([a-zA-Z_][a-zA-Z0-9_]*)\}/g, function (match, name) {
+            return Object.prototype.hasOwnProperty.call(values, name) ? values[name] : match
+        })
+    }
+
+    // Профиль «Текст», которым переводится распознанный текст (null — нет/удалён).
+    function translatorProfileFor(profile) {
+        if (profile === null || profile === undefined)
+            return null
+        const id = String(profile.textProfileId)
+        if (id.length === 0)
+            return null
+        const i = win.textProfileIndexById(id)
+        return i >= 0 ? win.textProfiles[i] : null
+    }
+
+    // Провайдеры, которыми можно переводить (OpenAI-совместимые, в т.ч. custom).
+    function imageTranslatorTypeOk(type) {
+        return type === "ollama" || type === "fastflowlm" || type === "lmstudio"
+               || type === "openai" || type === "custom"
+    }
+
+    // Промпт переводчика: шаблон text-профиля (пусто = text.defaultPrompt).
+    // {text} НЕ подставляем — C++ заменит его распознанным текстом (или
+    // допишет в конец). Язык результата — общий селектор картинок (image.to).
+    function renderTranslatorPrompt(textProfile) {
+        if (textProfile === null || textProfile === undefined)
+            return ""
+        let template = String(textProfile.prompt)
+        if (template.length === 0)
+            template = win.defaultPrompt
+        const code = win.imageTargetCode()
+        const values = {
+            target_lang: win.languageName(code),
+            target_code: code
+        }
+        return template.replace(/\{([a-zA-Z_][a-zA-Z0-9_]*)\}/g, function (match, name) {
+            return Object.prototype.hasOwnProperty.call(values, name) ? values[name] : match
+        })
+    }
+
+    // Модель профиля перевода: своя, иначе модель провайдера (как у перевода
+    // текста в главном окне).
+    function translatorModel(translator) {
+        if (translator === null || translator === undefined)
+            return ""
+        const own = String(win.textOf(translator.model, "")).trim()
+        if (own.length > 0)
+            return own
+        const provider = win.providerById(translator.providerId)
+        return provider !== null ? String(win.textOf(provider.model, "")).trim() : ""
+    }
+
+    // Проблема гибрида (пусто — можно): профиль перевода должен существовать,
+    // его провайдер — быть OpenAI-совместимым, модель — задана.
+    function imageHybridProblem(profile) {
+        if (profile === null || profile === undefined)
+            return ""
+        const id = String(profile.textProfileId)
+        if (id.length === 0)
+            return ""
+        const translator = win.translatorProfileFor(profile)
+        if (translator === null)
+            return qsTr("Профиль перевода не найден (%1) — выберите его во вкладке «Изображения»").arg(id)
+        const provider = win.providerById(translator.providerId)
+        if (provider === null)
+            return qsTr("Провайдер профиля перевода не найден (%1)").arg(translator.providerId)
+        if (!win.imageTranslatorTypeOk(String(provider.type)))
+            return qsTr("Провайдер профиля перевода не поддерживает чат: %1").arg(provider.type)
+        if (win.translatorModel(translator).length === 0)
+            return qsTr("В профиле перевода не выбрана модель — откройте вкладку «Текст»")
+        return ""
+    }
+
     // Запуск OCR/vision для файла-картинки: активный image-профиль, его провайдер
     // и tesseract-fallback. Результат придёт сигналом Ocr.finished.
     function startOcr(item) {
@@ -1840,10 +1949,24 @@ ApplicationWindow {
             const fallbackMode = win.fallbackModeOf(profile)
             const useFallback = fallbackMode !== "none"
             const tess = win.tesseractProfile()
-            const prompt = win.renderImagePrompt(profile)
+            // Гибрид: vision только распознаёт текст, перевод делает профиль
+            // «Текст» (textProfileId). Пусто — одна модель делает всё по prompt.
+            const hybrid = String(profile.textProfileId).length > 0
+            const translator = hybrid ? win.translatorProfileFor(profile) : null
+            const hybridProblem = win.imageHybridProblem(profile)
+            if (hybridProblem.length > 0) {
+                win.failOcr(item, hybridProblem)
+                return
+            }
+            const translatorProvider = translator !== null
+                                       ? win.providerById(translator.providerId) : null
+            const prompt = hybrid ? win.renderOcrPrompt(profile) : win.renderImagePrompt(profile)
             // "translate" — OCR + отдельный промпт пост-обработки (обычно
             // перевод), "ocr" — сырой текст, "none" — ошибка ИИ как есть.
-            const postPrompt = win.renderFallbackPrompt(profile)
+            // В гибриде пост-шаг — перевод профилем «Текст» (postPrompt), он
+            // включается наличием postProviderId.
+            const postPrompt = hybrid ? win.renderTranslatorPrompt(translator)
+                                      : win.renderFallbackPrompt(profile)
             const postProcess = useFallback && fallbackMode === "translate"
                                 && postPrompt.trim().length > 0
             const params = {
@@ -1854,6 +1977,13 @@ ApplicationWindow {
                 model: win.imageModel(profile),
                 prompt: prompt,
                 postPrompt: postPrompt,
+                postProviderId: hybrid ? String(translatorProvider.id) : "",
+                postType: hybrid ? String(translatorProvider.type) : "",
+                postUrl: hybrid ? String(translatorProvider.url) : "",
+                postModel: hybrid ? win.translatorModel(translator) : "",
+                postDisableReasoning: hybrid ? translator.disableReasoning !== false
+                                             : profile.disableReasoning !== false,
+                postTimeoutSec: hybrid ? translator.timeout : profile.timeout,
                 imagePath: Files.path(win.sourceFiles[index].url),
                 lang: tess !== null ? tess.lang : "",
                 tessdataDir: tess !== null ? tess.tessdata : "",
@@ -1862,6 +1992,7 @@ ApplicationWindow {
                 fallbackPath: tess !== null ? tess.path : "tesseract",
                 fallbackTimeoutSec: tess !== null ? tess.timeout : 60,
                 preprocess: tess !== null ? tess.preprocess : true,
+                useSystemTessdata: win.tessdataUseSystem(),
                 disableReasoning: profile.disableReasoning !== false,
                 postProcessOcr: postProcess,
                 timeoutSec: profile.timeout
