@@ -715,13 +715,11 @@ Window {
     }
 
     // ---------- профили изображений (vision) ----------
-    // Схема v6: {id,name,providerId,model,prompt,ocrPrompt,textProfileId,
-    // fallbackMode,disableReasoning,timeout}. providerId — только ИИ-провайдер
-    // (в т.ч. custom); tesseract — отдельный профиль провайдера категории OCR,
-    // его настройки (path/lang/timeout) живут в providers.profiles. Задачу
-    // профиля определяет промпт; язык результата — общий image.to (селектор в
-    // главном окне). textProfileId — необязательный профиль «Текст» для
-    // гибрида: vision только распознаёт текст (ocrPrompt), перевод делает он.
+    // Схема v5: {id,name,providerId,model,prompt,fallbackMode,
+    // disableReasoning,timeout}. providerId — только ИИ-провайдер (в т.ч.
+    // custom); tesseract — отдельный профиль провайдера категории OCR, его
+    // настройки (path/lang/timeout) живут в providers.profiles. Задачу профиля
+    // определяет промпт; язык результата — общий image.to (селектор в главном окне).
     property int imageRevision: 0
     // профиль, выбранный в баре «Изображения» (только для редактирования формы)
     property string imageSelectedId: ""
@@ -767,8 +765,6 @@ Window {
                 providerId: sw.textOr(p.providerId, ""),
                 model: sw.textOr(p.model, ""),
                 prompt: sw.textOr(p.prompt, ""),
-                ocrPrompt: sw.textOr(p.ocrPrompt, ""),
-                textProfileId: sw.textOr(p.textProfileId, ""),
                 fallbackPrompt: sw.textOr(p.fallbackPrompt, ""),
                 fallbackMode: sw.imageFallbackModeOf(p),
                 disableReasoning: p.disableReasoning === undefined
@@ -972,12 +968,6 @@ Window {
         const provider = sw.profileById(String(p.providerId))
         if (provider !== null)
             tip += "\n" + qsTr("Движок: ИИ · %1").arg(provider.name)
-        if (String(p.textProfileId).length > 0) {
-            const translator = sw.textProfileById(String(p.textProfileId))
-            tip += "\n" + (translator !== null
-                           ? qsTr("Перевод: профиль «Текст» · %1").arg(translator.name)
-                           : qsTr("Профиль перевода не найден: %1").arg(p.textProfileId))
-        }
         if (sw.imageFallbackModeOf(p) === "ocr")
             tip += "\n" + qsTr("Fallback: Tesseract (OCR)")
         else if (sw.imageFallbackModeOf(p) === "translate")
@@ -1064,109 +1054,6 @@ Window {
         imageFormFallbackPrompt.text = ""
     }
 
-    // ---------- гибрид: перевод профилем «Текст» ----------
-    // textProfileId непустой — vision-модель только распознаёт текст по
-    // ocrPrompt, а перевод делает выбранный профиль text.profiles (модель,
-    // промпт и таймаут — оттуда; язык — из селектора результата).
-    function imageHybrid(profile) {
-        return profile !== null && profile !== undefined
-               && String(profile.textProfileId) !== ""
-    }
-
-    // Дефолтный промпт распознавания — ключ image.defaultOcrPrompt (запасная
-    // строка совпадает с C++).
-    readonly property string imageDefaultOcrPromptFallback: "Extract all text from the image exactly as it appears. Preserve paragraphs, line breaks, lists and reading order. Return only the recognized text, without comments or markdown fences."
-
-    function imageDefaultOcrPrompt() {
-        return sw.textOr(Config.value("image.defaultOcrPrompt", ""),
-                         sw.imageDefaultOcrPromptFallback)
-    }
-
-    function imageOcrPromptOf(profile) {
-        return profile !== null ? sw.textOr(profile.ocrPrompt, sw.imageDefaultOcrPrompt()) : ""
-    }
-
-    // «Сбросить» промпт распознавания: пусто = image.defaultOcrPrompt.
-    function resetOcrPrompt() {
-        const p = sw.imageCurrent
-        if (p === null)
-            return
-        sw.updateImageField(p.id, "ocrPrompt", "")
-        imageFormOcrPrompt.text = ""
-    }
-
-    // Профили «Текст», которыми можно переводить: провайдер существует и его
-    // тип — OpenAI-совместимый. Первый элемент — «как в промпте» (гибрид выкл).
-    function imageTranslatorOptions() {
-        const p = sw.imageCurrent
-        const savedId = p !== null ? String(p.textProfileId) : ""
-        const out = [{ id: "", name: qsTr("— как в промпте —"), missing: false }]
-        const list = sw.textProfiles
-        for (let i = 0; i < list.length; ++i) {
-            const provider = sw.profileById(String(list[i].providerId))
-            if (provider === null)
-                continue
-            const type = String(provider.type)
-            if (!(sw.categoryOfType(type) === "ai" || type === "custom"))
-                continue
-            out.push({ id: String(list[i].id), name: String(list[i].name), missing: false })
-        }
-        // Профиль удалён, а ссылка осталась — показываем, чтобы id не потерялся.
-        if (savedId.length > 0) {
-            let found = false
-            for (let i = 0; i < out.length; ++i) {
-                if (out[i].id === savedId) {
-                    found = true
-                    break
-                }
-            }
-            if (!found)
-                out.push({ id: savedId, name: qsTr("Не найден: %1").arg(savedId), missing: true })
-        }
-        return out
-    }
-
-    function imageTranslatorLabels() {
-        const opts = sw.imageTranslatorOptions()
-        const out = []
-        for (let i = 0; i < opts.length; ++i)
-            out.push(opts[i].name)
-        return out
-    }
-
-    function imageTranslatorIndex() {
-        const p = sw.imageCurrent
-        const savedId = p !== null ? String(p.textProfileId) : ""
-        const opts = sw.imageTranslatorOptions()
-        for (let i = 0; i < opts.length; ++i) {
-            if (opts[i].id === savedId)
-                return i
-        }
-        return 0
-    }
-
-    // Текст закрытого комбо «Перевод» (не зависит от currentIndex: model
-    // пересобирается, а профиль — источник истины).
-    function imageTranslatorDisplayName() {
-        const p = sw.imageCurrent
-        if (p === null)
-            return ""
-        const id = String(p.textProfileId)
-        if (id.length === 0)
-            return qsTr("— как в промпте —")
-        const opts = sw.imageTranslatorOptions()
-        for (let i = 0; i < opts.length; ++i) {
-            if (opts[i].id === id)
-                return opts[i].name
-        }
-        return qsTr("Не найден: %1").arg(id)
-    }
-
-    // Есть ли профили «Текст», которыми можно переводить (кроме «как в промпте»).
-    function imageTranslatorHasProfiles() {
-        return sw.imageTranslatorOptions().length > 1
-    }
-
     // Первый провайдер категории ИИ/custom (для новых профилей).
     function firstImageAiProviderId() {
         const list = sw.providerProfiles
@@ -1184,9 +1071,7 @@ Window {
         imageFormName.text = p !== null ? String(p.name) : ""
         imageFormTimeout.text = p !== null ? String(p.timeout) : "120"
         imageFormReasoning.checked = p !== null ? !!p.disableReasoning : true
-        imageFormTranslator.currentIndex = sw.imageTranslatorIndex()
         imageFormPrompt.text = sw.imagePromptOf(p)
-        imageFormOcrPrompt.text = sw.imageOcrPromptOf(p)
         imageFormFallbackPrompt.text = sw.imageFallbackPromptOf(p)
         sw.imageFormSyncing = false
     }
@@ -1211,11 +1096,6 @@ Window {
         const prompt = imageFormPrompt.text
         if (prompt !== sw.imagePromptOf(p))
             sw.updateImageField(p.id, "prompt", prompt)
-
-        // Гибрид: промпт vision-шага (ocrPrompt) — пусто = дефолт.
-        const ocrPrompt = imageFormOcrPrompt.text
-        if (ocrPrompt !== sw.imageOcrPromptOf(p))
-            sw.updateImageField(p.id, "ocrPrompt", ocrPrompt)
 
         const fallbackPrompt = imageFormFallbackPrompt.text
         if (fallbackPrompt !== sw.imageFallbackPromptOf(p))
@@ -1247,8 +1127,6 @@ Window {
             providerId: sw.firstImageAiProviderId(),
             model: "",
             prompt: "",
-            ocrPrompt: "",
-            textProfileId: "",
             fallbackPrompt: "",
             fallbackMode: "translate",
             disableReasoning: true,
@@ -3685,7 +3563,7 @@ Window {
 
                         Text {
                             Layout.fillWidth: true
-                            text: qsTr("Распознавание текста на картинках: движок, модель и промпт. Гибрид: vision-модель читает текст, перевод делает профиль «Текст». Язык результата выбирается в главном окне.")
+                            text: qsTr("Распознавание текста на картинках: движок, модель и промпт. Язык результата выбирается в главном окне.")
                             color: th.faint
                             font.pixelSize: 11
                             wrapMode: Text.WordWrap
@@ -3872,44 +3750,6 @@ Window {
                                     }
                                 }
 
-                                // гибрид: vision-модель только читает картинку,
-                                // перевод делает профиль «Текст» (пусто — одна модель)
-                                FormRow {
-                                    label: qsTr("Перевод")
-                                    ThemedCombo {
-                                        id: imageFormTranslator
-                                        theme: th
-                                        Layout.preferredWidth: 300
-                                        model: sw.imageTranslatorLabels()
-                                        labels: sw.imageTranslatorLabels()
-                                        displayValue: sw.imageTranslatorDisplayName()
-                                        managedIndex: true
-                                        valueIndex: sw.imageTranslatorIndex()
-                                        placeholder: qsTr("— как в промпте —")
-                                        onActivated: (index) => {
-                                            const p = sw.imageCurrent
-                                            const opts = sw.imageTranslatorOptions()
-                                            if (p === null || index < 0 || index >= opts.length)
-                                                return
-                                            sw.updateImageField(p.id, "textProfileId",
-                                                                opts[index].id)
-                                        }
-                                    }
-                                }
-
-                                FormRow {
-                                    label: ""
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: !sw.imageTranslatorHasProfiles()
-                                              ? qsTr("Добавьте профиль в разделе «Текст»")
-                                              : qsTr("Vision-модель только распознаёт текст, перевод делает профиль «Текст» (модель, промпт и таймаут — оттуда; язык — из селектора результата).")
-                                        color: !sw.imageTranslatorHasProfiles() ? th.warn : th.faint
-                                        font.pixelSize: 11
-                                        wrapMode: Text.WordWrap
-                                    }
-                                }
-
                                 // таймаут запроса: 1..3600 секунд (как у текста)
                                 FormRow {
                                     label: qsTr("Таймаут, сек")
@@ -3955,10 +3795,8 @@ Window {
                                 }
 
                                 // промпт определяет задачу; пусто — image.defaultPrompt
-                                // (в гибриде задачу задаёт профиль «Текст», строка скрыта)
                                 FormRow {
                                     label: qsTr("Промпт")
-                                    visible: !sw.imageHybrid(sw.imageCurrent)
                                     ColumnLayout {
                                         Layout.fillWidth: true
                                         spacing: 6
@@ -4005,56 +3843,6 @@ Window {
                                     }
                                 }
 
-                                // гибрид: промпт vision-шага — только извлечь текст
-                                FormRow {
-                                    label: qsTr("Промпт распознавания")
-                                    visible: sw.imageHybrid(sw.imageCurrent)
-                                    ColumnLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 6
-
-                                        TextArea {
-                                            id: imageFormOcrPrompt
-                                            Layout.fillWidth: true
-                                            Layout.preferredHeight: Math.max(110, implicitHeight)
-                                            wrapMode: TextArea.Wrap
-                                            leftPadding: 10
-                                            topPadding: 8
-                                            rightPadding: 10
-                                            bottomPadding: 8
-                                            placeholderText: sw.imageDefaultOcrPrompt()
-                                            background: Rectangle {
-                                                radius: 8
-                                                color: th.panel2
-                                                border.color: imageFormOcrPrompt.activeFocus ? th.accent : th.line
-                                            }
-                                            onTextChanged: {
-                                                if (!sw.imageFormSyncing)
-                                                    imagePromptSaveTimer.restart()
-                                            }
-                                            onActiveFocusChanged: if (!activeFocus) sw.flushImageForm()
-                                        }
-
-                                        RowLayout {
-                                            Layout.fillWidth: true
-                                            spacing: 8
-                                            Text {
-                                                Layout.fillWidth: true
-                                                Layout.preferredWidth: 0
-                                                Layout.minimumWidth: 0
-                                                text: qsTr("Модель читает картинку и возвращает только текст; перевод делает выбранный профиль «Текст». Подстановки: {target_lang}, {target_code}")
-                                                color: th.faint
-                                                font.pixelSize: 11
-                                                wrapMode: Text.WordWrap
-                                            }
-                                            FormButton {
-                                                label: qsTr("Сбросить")
-                                                onClicked: sw.resetOcrPrompt()
-                                            }
-                                        }
-                                    }
-                                }
-
                                 // что делать, если ИИ-зрение не справилось
                                 FormRow {
                                     label: qsTr("Если ИИ не справился")
@@ -4085,9 +3873,7 @@ Window {
                                         }
                                         Text {
                                             Layout.fillWidth: true
-                                            text: sw.imageHybrid(sw.imageCurrent)
-                                                  ? qsTr("Настройки Tesseract — в разделе «Провайдеры» (тип OCR · Tesseract). Распознанный текст переводит профиль «Текст».")
-                                                  : qsTr("Настройки Tesseract — в разделе «Провайдеры» (тип OCR · Tesseract)")
+                                            text: qsTr("Настройки Tesseract — в разделе «Провайдеры» (тип OCR · Tesseract)")
                                             color: th.faint
                                             font.pixelSize: 11
                                             wrapMode: Text.WordWrap
@@ -4096,11 +3882,9 @@ Window {
                                 }
 
                                 // промпт пост-обработки: модель получает текст, а не картинку
-                                // (в гибриде перевод делает профиль «Текст» — строка скрыта)
                                 FormRow {
                                     label: qsTr("Промпт для OCR-текста")
                                     visible: sw.imageFallbackModeOf(sw.imageCurrent) === "translate"
-                                             && !sw.imageHybrid(sw.imageCurrent)
                                     ColumnLayout {
                                         Layout.fillWidth: true
                                         spacing: 6

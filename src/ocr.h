@@ -11,13 +11,7 @@
 //      обрабатывает распознанный текст текстовым запросом (postPrompt + {text});
 //      ошибка пост-обработки не считается ошибкой — возвращается сырой OCR;
 //   5) иначе — ошибка с сообщениями обоих движков.
-//
-// Гибрид (image-профиль v6, textProfileId): vision-модель только извлекает
-// текст по ocrPrompt, а перевод делает отдельный провайдер профиля «Текст»
-// (postProviderId/postUrl/postModel/postPrompt). Тот же пост-шаг используется
-// после tesseract-fallback (fallbackMode "translate"). Пустой postProviderId —
-// старое поведение: одна модель делает всё.
-//
+////
 // API-ключ берётся из Secrets по id провайдера. Асинхронно, без блокировки UI.
 // base64/содержимое картинки не логируется.
 #pragma once
@@ -49,9 +43,6 @@ public:
     // postPrompt (промпт пост-обработки OCR-текста), timeoutSec,preprocess
     // (улучшать картинку перед tesseract, по умолчанию да),
     // useSystemTessdata (false — только каталог приложения/профиля).
-    // Гибрид: postProviderId,postType,postUrl,postModel,postDisableReasoning,
-    // postTimeoutSec — отдельный провайдер перевода распознанного текста;
-    // непустой postProviderId включает пост-обработку после vision и tesseract.
     // Возвращает id запроса ("oN").
     Q_INVOKABLE QString process(const QVariantMap &params);
     Q_INVOKABLE void abort(const QString &requestId);
@@ -72,12 +63,6 @@ private:
         // Промпт для пост-обработки распознанного текста (fallback tesseract).
         // Пусто — используется prompt (старые клиенты).
         QString postPrompt;
-        // Гибрид: отдельный провайдер для перевода распознанного текста
-        // (профиль «Текст»). Пусто — пост-обработка старым провайдером.
-        QString postProviderId;
-        QString postType;
-        QString postUrl;
-        QString postModel;
         QString imagePath;
         QString lang;
         // Каталог tessdata профиля Tesseract (пусто — искать автоматически).
@@ -89,10 +74,6 @@ private:
         QString fallbackPath;
         bool disableReasoning = true;
         bool postProcessOcr = false;
-        // Гибрид: настройки отдельного пост-провайдера (перевод распознанного
-        // текста профилем «Текст»): reasoning и таймаут берутся оттуда.
-        bool postDisableReasoning = true;
-        int postTimeoutSec = 120;
         // Подготовка картинки для tesseract (контраст, инверсия, увеличение).
         bool preprocess = true;
         // false — не искать языковые данные в системных каталогах.

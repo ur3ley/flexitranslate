@@ -135,14 +135,6 @@ QString defaultImageTranslatePrompt()
         "translation, without comments or markdown fences.");
 }
 
-// Промпт vision-шага гибрида: модель только извлекает текст, перевод делает
-// выбранный профиль «Текст». Формулировка та же, что у старого OCR-дефолта,
-// поэтому литерал один (legacyImageOcrPrompt).
-QString defaultImageOcrPrompt()
-{
-    return legacyImageOcrPrompt();
-}
-
 // Промпт пост-обработки OCR-текста (fallback tesseract): модель получает уже
 // текст, поэтому просим починить артефакты распознавания, а не «прочитать картинку».
 QString defaultImageFallbackPrompt()
@@ -180,16 +172,13 @@ QString legacyImageFallbackPromptWithOnce()
         "exactly once: do not repeat the text and do not add a second version.");
 }
 
-// Схема профиля изображений (v6):
-// {id,name,providerId,model,prompt,ocrPrompt,textProfileId,fallbackMode,
-//  fallbackPrompt,disableReasoning,timeout}
+// Схема профиля изображений (v5):
+// {id,name,providerId,model,prompt,fallbackMode,fallbackPrompt,disableReasoning,
+//  timeout}
 // providerId — ИИ-провайдер (в т.ч. custom); задачу определяет промпт; язык
 // результата — глобальный image.to; tesseract — профиль провайдера категории
 // OCR. fallbackMode: "none" (ошибка ИИ как есть), "ocr" (сырой текст) или
 // "translate" (OCR + промпт, обычно перевод).
-// Гибрид (v6): textProfileId — id профиля text.profiles, которым переводится
-// распознанный текст (vision только читает картинку, ocrPrompt — его промпт).
-// Пустые textProfileId/ocrPrompt = старое поведение (одна модель делает всё).
 QVariantMap defaultImageProfile(const QString &providerId)
 {
     return QVariantMap{
@@ -203,10 +192,6 @@ QVariantMap defaultImageProfile(const QString &providerId)
         {QStringLiteral("fallbackPrompt"), QString()},
         {QStringLiteral("disableReasoning"), true},
         {QStringLiteral("timeout"), 120},
-        // Гибрид: профиль «Текст» для перевода распознанного текста.
-        {QStringLiteral("textProfileId"), QString()},
-        // Гибрид: промпт vision-шага. Пусто — image.defaultOcrPrompt.
-        {QStringLiteral("ocrPrompt"), QString()},
     };
 }
 
@@ -320,25 +305,20 @@ QVariantMap ConfigStore::defaults()
         {QStringLiteral("ocr.translate"), true},
         {QStringLiteral("ocr.llmLayout"), true},
 
-        // изображения: профили vision (v6)
-        // Схема: {id,name,providerId,model,prompt,ocrPrompt,textProfileId,
-        // fallbackMode,fallbackPrompt,disableReasoning,timeout}. providerId —
-        // только ИИ-провайдер (в т.ч. custom); tesseract — отдельный профиль
-        // провайдера категории OCR, его path/lang/timeout живут в
-        // providers.profiles (не в tesseract.*).
+        // изображения: профили vision (v5)
+        // Схема: {id,name,providerId,model,prompt,fallbackMode,fallbackPrompt,
+        // disableReasoning,timeout}. providerId — только ИИ-провайдер (в т.ч.
+        // custom); tesseract — отдельный профиль провайдера категории OCR, его
+        // path/lang/timeout живут в providers.profiles (не в tesseract.*).
         // to — язык результата картинок (пишет селектор в главном окне).
-        // textProfileId — необязательный профиль «Текст» для гибрида: vision
-        // только распознаёт (ocrPrompt), перевод делает он. Пусто — одна модель.
         // Как и у text.profiles, список пуст: профиль создаёт миграция.
         {QStringLiteral("image.profiles"), QVariantList{}},
         {QStringLiteral("image.activeId"), QStringLiteral("")},
         {QStringLiteral("image.migrated"), false},
-        {QStringLiteral("image.schemaVersion"), 6},
+        {QStringLiteral("image.schemaVersion"), 5},
         // Дефолтный промпт картинки — перевод; пустой prompt профиля = он.
         // Подстановки {target_lang}/{target_code} (текст OCR C++ добавляет сам).
         {QStringLiteral("image.defaultPrompt"), defaultImageTranslatePrompt()},
-        // Промпт vision-шага гибрида: только извлечь текст, без перевода.
-        {QStringLiteral("image.defaultOcrPrompt"), defaultImageOcrPrompt()},
         // Промпт пост-обработки после tesseract (модель получает текст, не картинку).
         {QStringLiteral("image.defaultFallbackPrompt"), defaultImageFallbackPrompt()},
         {QStringLiteral("image.to"), QStringLiteral("ru")},
@@ -756,9 +736,8 @@ void ConfigStore::normalizeImageProfiles()
         || fallbackDefaultPrompt == legacyImageFallbackPromptWithOnce())
         setValue(QStringLiteral("image.defaultFallbackPrompt"), defaultImageFallbackPrompt());
 
-    // image.defaultOcrPrompt: промпт vision-шага гибрида (v6).
-    if (value(QStringLiteral("image.defaultOcrPrompt"), QString()).toString().trimmed().isEmpty())
-        setValue(QStringLiteral("image.defaultOcrPrompt"), defaultImageOcrPrompt());
+    // Промпт vision-шага удалённой схемы v6: ключ в БД больше не нужен.
+    remove(QStringLiteral("image.defaultOcrPrompt"));
     // Пресеты v3 больше не нужны (ключи появились сегодня, данных пользователя нет).
     remove(QStringLiteral("image.defaultTranslatePrompt"));
     remove(QStringLiteral("image.defaultRewritePrompt"));
@@ -813,11 +792,6 @@ void ConfigStore::normalizeImageProfiles()
             map.insert(QStringLiteral("prompt"), QString());
         if (!map.contains(QStringLiteral("fallbackPrompt")))
             map.insert(QStringLiteral("fallbackPrompt"), QString());
-        // v6, гибрид: пустые поля = старое поведение (одна модель делает всё).
-        if (!map.contains(QStringLiteral("textProfileId")))
-            map.insert(QStringLiteral("textProfileId"), QString());
-        if (!map.contains(QStringLiteral("ocrPrompt")))
-            map.insert(QStringLiteral("ocrPrompt"), QString());
         // Старый дефолт в поле профиля = «не менял»: возвращаем к новому дефолту.
         const QString fallbackProfilePrompt =
             map.value(QStringLiteral("fallbackPrompt")).toString();
@@ -848,14 +822,14 @@ void ConfigStore::normalizeImageProfiles()
                 map.insert(QStringLiteral("timeout"), qBound(1, timeout, 3600));
         }
 
-        // Поля v3 и раньше больше не нужны.
-        map.remove(QStringLiteral("lang"));
-        map.remove(QStringLiteral("to"));
-        map.remove(QStringLiteral("fallbackProviderId"));
-        map.remove(QStringLiteral("mode"));
-        map.remove(QStringLiteral("translate"));
-        map.remove(QStringLiteral("llmLayout"));
-        map.remove(QStringLiteral("translateProfileId"));
+        // Поля v3 и раньше больше не нужны — и вообще всё, чего нет в схеме v5
+        // (в т.ч. поля удалённой v6).
+        const QVariantMap schema =
+            defaultImageProfile(map.value(QStringLiteral("providerId")).toString());
+        for (const QString &key : map.keys()) {
+            if (!schema.contains(key))
+                map.remove(key);
+        }
 
         if (map != original) {
             entry = map;
@@ -880,8 +854,8 @@ void ConfigStore::normalizeImageProfiles()
                      profiles.constFirst().toMap().value(QStringLiteral("id")).toString());
     }
 
-    if (value(QStringLiteral("image.schemaVersion"), 0).toInt() != 6)
-        setValue(QStringLiteral("image.schemaVersion"), 6);
+    if (value(QStringLiteral("image.schemaVersion"), 0).toInt() != 5)
+        setValue(QStringLiteral("image.schemaVersion"), 5);
 }
 
 void ConfigStore::migrateTesseractProvider()
