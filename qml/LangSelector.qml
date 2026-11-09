@@ -137,6 +137,7 @@ Item {
                         color: langItem.current ? sel.theme.accent : sel.theme.text
                         font.pixelSize: 13
                         elide: Text.ElideRight
+                        horizontalAlignment: Text.AlignLeft
                         verticalAlignment: Text.AlignVCenter
                     }
 

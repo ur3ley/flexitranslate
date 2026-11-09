@@ -25,6 +25,8 @@ ApplicationWindow {
     // Config.value() не реактивен: счётчик правок text.* — повод перечитать
     // профили, активный профиль и язык результата.
     property int profileRevision: 0
+    // Счётчик правок ui.resultLanguages: фильтр языков результата перечитывается.
+    property int resultLanguagesRevision: 0
     // Статусы провайдеров (как в настройках): probe в главном окне, чтобы
     // скрывать профили с недоступным/удалённым провайдером.
     property var providerStatus: ({})
@@ -264,6 +266,8 @@ ApplicationWindow {
             })
         }
         win.sourceFiles = list
+        // новый вход не должен тянуть за собой результаты от очищенных файлов
+        win.pruneOrphanResults()
         // скрытое поле не должно удерживать фокус (иначе Ctrl+V уходит в него)
         srcText.focus = false
         srcText.text = ""
@@ -279,6 +283,32 @@ ApplicationWindow {
             if (String(win.resultFiles[i].url) === String(url))
                 return i
         return -1
+    }
+
+    // Убрать результаты, чьих исходников уже нет во входной панели (остались
+    // после «Очистить» слева). Иначе одиночная картинка + старый результат
+    // дают resultFiles.length > 1: список скрыт (singleImage), а одиночный
+    // просмотр требует ровно один результат — правая панель остаётся пустой.
+    function pruneOrphanResults() {
+        if (win.resultFiles.length === 0)
+            return
+        const keep = {}
+        for (let i = 0; i < win.sourceFiles.length; ++i)
+            keep[String(win.sourceFiles[i].url)] = true
+        let changed = false
+        const kept = []
+        for (let i = 0; i < win.resultFiles.length; ++i) {
+            if (keep[String(win.resultFiles[i].url)] === true)
+                kept.push(win.resultFiles[i])
+            else
+                changed = true
+        }
+        if (!changed)
+            return
+        const viewedUrl = win.viewIndex >= 0 && win.resultFiles[win.viewIndex]
+                          ? String(win.resultFiles[win.viewIndex].url) : ""
+        win.resultFiles = kept
+        win.viewIndex = viewedUrl.length > 0 ? win.resultIndexByUrl(viewedUrl) : -1
     }
 
     function removeFile(index) {
@@ -425,13 +455,15 @@ ApplicationWindow {
         return null
     }
 
-    // Режим fallback изображений: "none" | "ocr" | "translate". Старые базы
-    // хранят bool fallbackTesseract (true → translate, false → none).
+    // Режим распознавания изображений: "none" | "ocr" | "translate" — ИИ,
+    // Tesseract как fallback; "forceOcr" | "forceTranslate" — всегда Tesseract,
+    // без обращения к vision. Старые базы хранят bool fallbackTesseract.
     function fallbackModeOf(profile) {
         if (profile === null || profile === undefined)
             return "translate"
         const mode = String(profile.fallbackMode)
-        if (mode === "none" || mode === "ocr" || mode === "translate")
+        if (mode === "none" || mode === "ocr" || mode === "translate"
+                || mode === "forceOcr" || mode === "forceTranslate")
             return mode
         return profile.fallbackTesseract === false ? "none" : "translate"
     }
@@ -483,6 +515,15 @@ ApplicationWindow {
         }
         if (!win.fileMode)
             srcText.paste()
+    }
+
+    // Контекстное меню поля ввода (ПКМ / Shift+F10 / клавиша Menu).
+    // Нативное меню TextArea умеет вставлять только текст и теряет картинку,
+    // поэтому «Вставить» всегда идёт через pasteFromClipboard().
+    function openPasteMenu(x, y) {
+        pasteMenu.hasSelection = srcText.selectedText.length > 0
+        pasteMenu.canPasteHere = srcText.canPaste || Files.clipboardHasImage()
+        pasteMenu.popup(srcText, x, y)
     }
 
     // Левая очистка: только исходник. Результаты справа не трогаем.
@@ -1587,6 +1628,11 @@ ApplicationWindow {
     }
 
     function processText() {
+        // Одиночный перевод всегда заменяет прошлый результат: вид правой
+        // панели выбирается по resultFiles/viewIndex, поэтому без сброса
+        // старые файловые результаты (например, от картинки) прячут dstText.
+        win.resultFiles = []
+        win.viewIndex = -1
         const profile = win.activeProfile
         const problem = win.translateReadiness(profile)
         if (problem.length > 0) {
@@ -1626,6 +1672,9 @@ ApplicationWindow {
     // входном списке («Перевод… (2/5)»). Картинки и аудио сразу получают ocr/stt.
     function processFiles() {
         win.cancelTranslation()
+        // результаты от прошлых, уже очищенных исходников не должны
+        // раздувать resultFiles и прятать вывод одиночного файла
+        win.pruneOrphanResults()
         let queue = []
         const limit = win.profileChunkChars(win.activeProfile)
         for (let i = 0; i < win.sourceFiles.length; ++i) {
@@ -1787,8 +1836,8 @@ ApplicationWindow {
         return Config.value("tessdata.showSystem", true) === true
     }
 
-    // Подстановки: {lang} — язык документа, {target_lang} — нативное название
-    // целевого языка, {target_code} — его код; неизвестные не трогаем.
+    // Подстановки: {lang} — язык документа, {target_lang} — английское название
+    // целевого языка (для промпта), {target_code} — его код; неизвестные не трогаем.
     // {text} подставляет C++ на шаге пост-обработки OCR-текста.
     function renderImagePrompt(profile) {
         if (profile === null || profile === undefined)
@@ -1799,7 +1848,7 @@ ApplicationWindow {
         // Язык результата — общий image.to (селектор в главном окне).
         const code = win.imageTargetCode()
         const values = {
-            target_lang: win.languageName(code),
+            target_lang: win.languageNameEn(code),
             target_code: code
         }
         return template.replace(/\{([a-zA-Z_][a-zA-Z0-9_]*)\}/g, function (match, name) {
@@ -1817,7 +1866,7 @@ ApplicationWindow {
             template = win.imageDefaultFallbackPrompt()
         const code = win.imageTargetCode()
         const values = {
-            target_lang: win.languageName(code),
+            target_lang: win.languageNameEn(code),
             target_code: code
         }
         return template.replace(/\{([a-zA-Z_][a-zA-Z0-9_]*)\}/g, function (match, name) {
@@ -1846,12 +1895,15 @@ ApplicationWindow {
             // состояние ещё не выставлено и очередь не залипнет.
             const fallbackMode = win.fallbackModeOf(profile)
             const useFallback = fallbackMode !== "none"
+            const forceOcr = fallbackMode === "forceOcr" || fallbackMode === "forceTranslate"
             const tess = win.tesseractProfile()
             const prompt = win.renderImagePrompt(profile)
             // "translate" — OCR + отдельный промпт пост-обработки (обычно
-            // перевод), "ocr" — сырой текст, "none" — ошибка ИИ как есть.
+            // перевод), "ocr" — сырой текст, "none" — ошибка ИИ как есть;
+            // force* — тот же результат, но без запроса к vision.
             const postPrompt = win.renderFallbackPrompt(profile)
-            const postProcess = useFallback && fallbackMode === "translate"
+            const postProcess = (fallbackMode === "translate"
+                                 || fallbackMode === "forceTranslate")
                                 && postPrompt.trim().length > 0
             const params = {
                 providerId: String(provider.id),
@@ -1872,12 +1924,13 @@ ApplicationWindow {
                 useSystemTessdata: win.tessdataUseSystem(),
                 disableReasoning: profile.disableReasoning !== false,
                 postProcessOcr: postProcess,
+                forceTesseract: forceOcr,
                 timeoutSec: profile.timeout
             }
 
             win.ocrFileIndex = index
             win.translating = true
-            win.setSourceState(index, "vision", "")
+            win.setSourceState(index, forceOcr ? "tesseract" : "vision", "")
             win.pendingOcrRequestId = Ocr.process(params)
         } catch (e) {
             // Сбой подготовки/запуска: не оставляем залипший статус "vision",
@@ -2001,23 +2054,57 @@ ApplicationWindow {
     // ---------- язык результата ----------
     // Нативные названия языков (как в списках переводчиков) + код.
     readonly property var languageTable: [
-        { code: "ru", name: "Русский" },
-        { code: "en", name: "English" },
-        { code: "de", name: "Deutsch" },
-        { code: "fr", name: "Français" },
-        { code: "es", name: "Español" },
-        { code: "it", name: "Italiano" },
-        { code: "pl", name: "Polski" },
-        { code: "uk", name: "Українська" },
-        { code: "tr", name: "Türkçe" },
-        { code: "zh", name: "中文" },
-        { code: "ja", name: "日本語" },
-        { code: "ko", name: "한국어" },
-        { code: "ar", name: "العربية" },
-        { code: "pt", name: "Português" },
-        { code: "cs", name: "Čeština" },
-        { code: "nl", name: "Nederlands" },
-        { code: "sv", name: "Svenska" }
+        { code: "ru", name: "Русский", en: "Russian" },
+        { code: "en", name: "English", en: "English" },
+        { code: "ar", name: "العربية", en: "Arabic" },
+        { code: "bg", name: "Български", en: "Bulgarian" },
+        { code: "bn", name: "বাংলা", en: "Bengali" },
+        { code: "ca", name: "Català", en: "Catalan" },
+        { code: "cs", name: "Čeština", en: "Czech" },
+        { code: "da", name: "Dansk", en: "Danish" },
+        { code: "de", name: "Deutsch", en: "German" },
+        { code: "el", name: "Ελληνικά", en: "Greek" },
+        { code: "es", name: "Español", en: "Spanish" },
+        { code: "et", name: "Eesti", en: "Estonian" },
+        { code: "fa", name: "فارسی", en: "Persian" },
+        { code: "fi", name: "Suomi", en: "Finnish" },
+        { code: "fil-PH", name: "Filipino", en: "Filipino" },
+        { code: "fr", name: "Français", en: "French" },
+        { code: "gu", name: "ગુજરાતી", en: "Gujarati" },
+        { code: "he", name: "עברית", en: "Hebrew" },
+        { code: "hi", name: "हिन्दी", en: "Hindi" },
+        { code: "hr", name: "Hrvatski", en: "Croatian" },
+        { code: "hu", name: "Magyar", en: "Hungarian" },
+        { code: "id", name: "Bahasa Indonesia", en: "Indonesian" },
+        { code: "is", name: "Íslenska", en: "Icelandic" },
+        { code: "it", name: "Italiano", en: "Italian" },
+        { code: "ja", name: "日本語", en: "Japanese" },
+        { code: "kn", name: "ಕನ್ನಡ", en: "Kannada" },
+        { code: "ko", name: "한국어", en: "Korean" },
+        { code: "lt", name: "Lietuvių", en: "Lithuanian" },
+        { code: "lv", name: "Latviešu", en: "Latvian" },
+        { code: "ml", name: "മലയാളം", en: "Malayalam" },
+        { code: "mr", name: "मराठी", en: "Marathi" },
+        { code: "nl", name: "Nederlands", en: "Dutch" },
+        { code: "no", name: "Norsk", en: "Norwegian" },
+        { code: "pa", name: "ਪੰਜਾਬੀ", en: "Punjabi" },
+        { code: "pl", name: "Polski", en: "Polish" },
+        { code: "pt", name: "Português", en: "Portuguese" },
+        { code: "ro", name: "Română", en: "Romanian" },
+        { code: "sk", name: "Slovenčina", en: "Slovak" },
+        { code: "sl", name: "Slovenščina", en: "Slovenian" },
+        { code: "sr", name: "Српски", en: "Serbian" },
+        { code: "sv", name: "Svenska", en: "Swedish" },
+        { code: "sw", name: "Kiswahili", en: "Swahili" },
+        { code: "ta", name: "தமிழ்", en: "Tamil" },
+        { code: "te", name: "తెలుగు", en: "Telugu" },
+        { code: "th", name: "ไทย", en: "Thai" },
+        { code: "tr", name: "Türkçe", en: "Turkish" },
+        { code: "uk", name: "Українська", en: "Ukrainian" },
+        { code: "ur", name: "اردو", en: "Urdu" },
+        { code: "vi", name: "Tiếng Việt", en: "Vietnamese" },
+        { code: "zh", name: "中文", en: "Chinese" },
+        { code: "zu", name: "isiZulu", en: "Zulu" },
     ]
 
     // Дефолтный промпт — ключ text.defaultPrompt (дефолт задан в C++).
@@ -2036,14 +2123,28 @@ ApplicationWindow {
             return ""
         const wanted = String(code).toLowerCase()
         for (let i = 0; i < win.languageTable.length; ++i) {
-            if (win.languageTable[i].code === wanted)
+            if (String(win.languageTable[i].code).toLowerCase() === wanted)
                 return win.languageTable[i].name
         }
         return wanted.length > 0 ? wanted.toUpperCase() : ""
     }
 
+    // Английское название для промпта: TranslateGemma и другие модели ждут
+    // «Estonian», а не «Eesti»; в UI остаётся нативное название.
+    function languageNameEn(code) {
+        if (code === undefined || code === null)
+            return ""
+        const wanted = String(code).toLowerCase()
+        for (let i = 0; i < win.languageTable.length; ++i) {
+            const item = win.languageTable[i]
+            if (String(item.code).toLowerCase() === wanted && item.en !== undefined)
+                return String(item.en)
+        }
+        return win.languageName(code)
+    }
+
     // Готовый промпт перевода для активного (или переданного) профиля:
-    // {target_lang} — нативное название, {target_code} — код, {text} — исходный
+    // {target_lang} — английское название (для промпта), {target_code} — код, {text} — исходный
     // текст. Неизвестные плейсхолдеры остаются как есть. Пока не вызывается из
     // «Обработать» — здесь будет HTTP-перевод по активному профилю.
     function renderPrompt(text, profile) {
@@ -2052,7 +2153,7 @@ ApplicationWindow {
         const template = hasProfile ? win.textOf(p.prompt, win.defaultPrompt) : win.defaultPrompt
         const code = hasProfile ? win.textOf(p.to, "ru").toLowerCase() : "ru"
         const values = {
-            target_lang: win.languageName(code),
+            target_lang: win.languageNameEn(code),
             target_code: code,
             text: String(text)
         }
@@ -2069,14 +2170,37 @@ ApplicationWindow {
                                                 : (win.activeProfile !== null
                                                    ? String(win.activeProfile.to).toLowerCase() : "")
 
+    // Показываемые по умолчанию языки (прежний список); остальные добавляются
+    // в настройках из полной таблицы.
+    readonly property var defaultResultLanguages: ["ru", "en", "de", "fr", "es", "it",
+                                                   "pl", "uk", "tr", "zh", "ja", "ko",
+                                                   "ar", "pt", "cs", "nl", "sv"]
+
+    // Выбранные в настройках языки результата (ui.resultLanguages);
+    // пустой список/нет ключа — набор по умолчанию.
+    readonly property var resultLanguageFilter: {
+        win.resultLanguagesRevision
+        const raw = Config.value("ui.resultLanguages", [])
+        const list = []
+        // Config.value() отдаёт sequence: Array.isArray/map недоступны.
+        if (raw !== undefined && raw !== null && raw.length !== undefined) {
+            for (let i = 0; i < raw.length; ++i)
+                list.push(String(raw[i]).toLowerCase())
+        }
+        return list.length > 0 ? list : win.defaultResultLanguages
+    }
+
     // Профиль может хранить код вне списка — добавляем его первым, чтобы
     // значение не терялось ни в подписи, ни в списке.
     readonly property var resultLanguages: {
-        const list = win.languageTable.slice()
         const code = String(win.resultLanguageCode).toLowerCase()
-        if (code.length === 0 || list.some(item => item.code === code))
+        const filter = win.resultLanguageFilter
+        let list = win.languageTable.slice()
+        if (filter.length > 0)
+            list = list.filter(item => filter.indexOf(String(item.code).toLowerCase()) >= 0)
+        if (code.length === 0 || list.some(item => String(item.code).toLowerCase() === code))
             return list
-        return [{ code: code, name: code.toUpperCase() }].concat(list)
+        return [{ code: code, name: win.languageName(code) }].concat(list)
     }
 
     readonly property bool showResultLanguage: (win.inputKind === "text"
@@ -2119,6 +2243,8 @@ ApplicationWindow {
                 win.scheduleProbeProviders()
             } else if (key === "ui.theme") {
                 win.applyTheme()
+            } else if (key === "ui.resultLanguages") {
+                win.resultLanguagesRevision++
             }
         }
     }
@@ -2193,6 +2319,10 @@ ApplicationWindow {
                 return
             }
             settingsWindow = component.createObject(null)
+            if (settingsWindow !== null) {
+                settingsWindow.languageTable = win.languageTable
+                settingsWindow.defaultResultLanguages = win.defaultResultLanguages
+            }
         }
         // --settings-section N (dev): сразу открыть нужный раздел
         if (sectionIndex !== undefined && settingsWindow.section !== undefined)
@@ -2416,6 +2546,26 @@ ApplicationWindow {
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
+
+        // Палитра для Basic-контролов (Menu/контекстное меню, ToolTip, ScrollBar):
+        // они берут QPalette, а не th.*, и в тёмной теме иначе светлеют.
+        palette.window: th.bg
+        palette.windowText: th.text
+        palette.base: th.panel2
+        palette.alternateBase: th.panel
+        palette.text: th.text
+        palette.placeholderText: th.faint
+        palette.button: th.panel2
+        palette.buttonText: th.text
+        palette.brightText: "#ffffff"
+        palette.highlight: th.accent
+        palette.highlightedText: "#ffffff"
+        palette.toolTipBase: th.panel2
+        palette.toolTipText: th.text
+        palette.mid: th.line
+        palette.midlight: win.light ? "#c9d0de" : "#3a4354"
+        palette.dark: win.light ? "#6b768a" : "#4c5970"
+        palette.light: th.panel
 
         // ---------- шапка ----------
         Rectangle {
@@ -3023,8 +3173,19 @@ ApplicationWindow {
                                         && Files.clipboardHasImage()) {
                                     win.pasteFromClipboard()
                                     event.accepted = true
+                                    return
+                                }
+                                if (event.key === Qt.Key_Menu
+                                        || (event.key === Qt.Key_F10
+                                            && (event.modifiers & Qt.ShiftModifier))) {
+                                    win.openPasteMenu(srcText.cursorRectangle.x,
+                                                      srcText.cursorRectangle.y
+                                                      + srcText.cursorRectangle.height)
+                                    event.accepted = true
                                 }
                             }
+                            // выделение живёт, пока открыто контекстное меню
+                            persistentSelection: true
                             width: srcScroll.availableWidth
                             height: Math.max(srcScroll.availableHeight, implicitHeight)
                             placeholderText: qsTr("Введите текст или вставьте из буфера…")
@@ -3036,6 +3197,20 @@ ApplicationWindow {
                             leftPadding: 16
                             rightPadding: 16
                             background: Rectangle { color: "transparent" }
+
+                            // Своё ПКМ-меню вместо нативного: нативное умеет
+                            // вставлять только текст, картинку из буфера теряет.
+                            MouseArea {
+                                anchors.fill: parent
+                                z: 1000
+                                acceptedButtons: Qt.RightButton
+                                preventStealing: true
+                                onPressed: (mouse) => {
+                                    srcText.forceActiveFocus()
+                                    win.openPasteMenu(mouse.x, mouse.y)
+                                    mouse.accepted = true
+                                }
+                            }
                         }
                     }
                 }
@@ -3160,7 +3335,8 @@ ApplicationWindow {
                         id: dstList
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        visible: win.viewIndex < 0 && win.hasResults && !win.singleImage
+                        visible: win.viewIndex < 0 && win.hasResults
+                                 && !(win.singleImage && win.resultFiles.length === 1)
                         clip: true
                         topMargin: 8
                         bottomMargin: 8
@@ -3367,6 +3543,52 @@ ApplicationWindow {
                 return
             win.addFiles(drop.urls)
             drop.acceptProposedAction()
+        }
+    }
+
+    // Контекстное меню поля ввода. Вставлять картинку умеет только
+    // pasteFromClipboard(): нативное меню TextArea теряет image/png.
+    Menu {
+        id: pasteMenu
+
+        property bool hasSelection: false
+        property bool canPasteHere: false
+
+        MenuItem {
+            text: qsTr("Отменить ввод")
+            enabled: srcText.canUndo
+            onTriggered: srcText.undo()
+        }
+        MenuItem {
+            text: qsTr("Повторить ввод")
+            enabled: srcText.canRedo
+            onTriggered: srcText.redo()
+        }
+        MenuSeparator {}
+        MenuItem {
+            text: qsTr("Вырезать")
+            enabled: pasteMenu.hasSelection
+            onTriggered: srcText.cut()
+        }
+        MenuItem {
+            text: qsTr("Копировать")
+            enabled: pasteMenu.hasSelection
+            onTriggered: srcText.copy()
+        }
+        MenuItem {
+            text: qsTr("Вставить")
+            enabled: pasteMenu.canPasteHere
+            onTriggered: win.pasteFromClipboard()
+        }
+        MenuItem {
+            text: qsTr("Удалить")
+            enabled: pasteMenu.hasSelection
+            onTriggered: srcText.remove(srcText.selectionStart, srcText.selectionEnd)
+        }
+        MenuSeparator {}
+        MenuItem {
+            text: qsTr("Выделить всё")
+            onTriggered: srcText.selectAll()
         }
     }
 

@@ -74,6 +74,8 @@ private:
         QString fallbackPath;
         bool disableReasoning = true;
         bool postProcessOcr = false;
+        // Принудительно Tesseract: не отправлять картинку в vision-модель.
+        bool forceTesseract = false;
         // Подготовка картинки для tesseract (контраст, инверсия, увеличение).
         bool preprocess = true;
         // false — не искать языковые данные в системных каталогах.

@@ -189,6 +189,7 @@
   .stat{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-faint)}
   .stat b{color:var(--text-dim);font-weight:600}
   .toggle{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-dim)}
+  .checkbox{width:16px;height:16px;border-radius:4px;border:1px solid var(--line);background:var(--panel);flex:none}
   .switch{width:34px;height:20px;border-radius:999px;background:var(--panel-2);border:1px solid var(--line);position:relative}
   .switch::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--text-faint);transition:.15s}
   .switch.on{background:var(--accent-soft);border-color:rgba(91,140,255,.5)}
@@ -735,12 +736,13 @@
               <div class="set-row">
                 <span class="set-label">Таймаут, сек</span>
                 <input class="field narrow" value="120">
+                <span style="font-size:12px;color:var(--text-dim)" title="Размер части — в символах. 0 — не разбивать. Длинный текст переводится частями: режется по абзацам/предложениям, разделители сохраняются; контекст между частями не сохраняется (~4 символа ≈ 1 токен)">Размер части</span>
+                <input class="field narrow" value="6000" title="Размер части — в символах. 0 — не разбивать. Длинный текст переводится частями: режется по абзацам/предложениям, разделители сохраняются; контекст между частями не сохраняется (~4 символа ≈ 1 токен)">
               </div>
-              <div class="set-row" style="align-items:flex-start">
-                <span class="set-label" style="padding-top:2px">Отключить reasoning</span>
-                <div class="toggle" style="align-items:flex-start">
-                  <span class="switch on"></span>
-                  <span style="font-size:11px;color:var(--text-faint)">Для reasoning-моделей: не тратить токены на рассуждения</span>
+              <div class="set-row">
+                <span class="set-label" title="Для reasoning-моделей: модель сначала обдумывает ответ — точнее на сложных языках, но медленнее и дороже">Включить reasoning</span>
+                <div class="toggle">
+                  <span class="checkbox" title="Для reasoning-моделей: модель сначала обдумывает ответ — точнее на сложных языках, но медленнее и дороже"></span>
                 </div>
               </div>
               <div class="set-row" style="align-items:flex-start">

@@ -11,7 +11,9 @@ Window {
 
     width: 880
     height: 620
-    minimumWidth: 720
+    // форма профилей имеет фиксированную ширину (560 + поля): окно не
+    // уменьшается меньше неё, чтобы поля не сжимались и не вылезали
+    minimumWidth: 880
     minimumHeight: 480
     visible: false
     title: "Настройки"
@@ -22,6 +24,21 @@ Window {
 
     property bool light: false
     property int section: 0
+
+    // Полный список языков передаёт главное окно (Main.qml).
+    property var languageTable: []
+    // Языки, показываемые без сохранённого набора (прежний список).
+    property var defaultResultLanguages: []
+    // Менеджер языков результата (ключ ui.resultLanguages).
+    property bool languageDialogOpen: false
+    property var languageDialogSelected: []
+    property string languageSearch: ""
+    property string languageDragCode: ""
+    property string languageDragFrom: ""
+    property bool languageDragging: false
+    property point languageDragStart: Qt.point(0, 0)
+    property point languageDragPos: Qt.point(0, 0)
+    property string languageDragTarget: ""
 
     // ---------- профили провайдеров ----------
     // Config.value() не реактивен (обычный вызов из QML-объекта), поэтому список
@@ -675,7 +692,7 @@ Window {
         textFormName.text = p !== null ? String(p.name) : ""
         textFormTimeout.text = p !== null ? String(p.timeout) : "120"
         textFormChunk.text = p !== null ? String(p.chunkChars) : "6000"
-        textFormReasoning.checked = p !== null ? !!p.disableReasoning : true
+        textFormReasoning.checked = p !== null ? !p.disableReasoning : false
         textFormPrompt.text = sw.textPromptOf(p)
         sw.textFormSyncing = false
     }
@@ -727,12 +744,17 @@ Window {
     property string imageFormProfileId: ""
     // true на время программного заполнения формы
     property bool imageFormSyncing: false
-    // Режим fallback профиля изображений: none | ocr | translate.
-    readonly property var imageFallbackModes: ["none", "ocr", "translate"]
+    // Режим распознавания профиля изображений:
+    // none | ocr | translate — движок ИИ, Tesseract как fallback;
+    // forceOcr | forceTranslate — всегда Tesseract, без обращения к vision.
+    readonly property var imageFallbackModes: ["none", "ocr", "translate",
+                                               "forceOcr", "forceTranslate"]
     readonly property var imageFallbackLabels: [
         qsTr("Без fallback — показать ошибку"),
         qsTr("Tesseract: только OCR"),
-        qsTr("Tesseract: OCR + перевод")
+        qsTr("Tesseract: OCR + перевод"),
+        qsTr("Принудительно Tesseract: только OCR"),
+        qsTr("Принудительно Tesseract: OCR + перевод")
     ]
 
     // Таймаут профиля: 1..3600 секунд, дефолт 120 (как у текста).
@@ -745,7 +767,8 @@ Window {
         if (p === null || p === undefined)
             return "translate"
         const mode = String(p.fallbackMode)
-        if (mode === "none" || mode === "ocr" || mode === "translate")
+        if (mode === "none" || mode === "ocr" || mode === "translate"
+                || mode === "forceOcr" || mode === "forceTranslate")
             return mode
         return p.fallbackTesseract === false ? "none" : "translate"
     }
@@ -972,6 +995,10 @@ Window {
             tip += "\n" + qsTr("Fallback: Tesseract (OCR)")
         else if (sw.imageFallbackModeOf(p) === "translate")
             tip += "\n" + qsTr("Fallback: Tesseract (OCR + перевод)")
+        else if (sw.imageFallbackModeOf(p) === "forceOcr")
+            tip += "\n" + qsTr("Принудительно: Tesseract (OCR)")
+        else if (sw.imageFallbackModeOf(p) === "forceTranslate")
+            tip += "\n" + qsTr("Принудительно: Tesseract (OCR + перевод)")
         if (String(p.providerId).length > 0)
             tip += "\n" + sw.providerStatusText(String(p.providerId))
         if (sw.imageActiveId === id)
@@ -1070,7 +1097,7 @@ Window {
         sw.imageFormProfileId = p !== null ? String(p.id) : ""
         imageFormName.text = p !== null ? String(p.name) : ""
         imageFormTimeout.text = p !== null ? String(p.timeout) : "120"
-        imageFormReasoning.checked = p !== null ? !!p.disableReasoning : true
+        imageFormReasoning.checked = p !== null ? !p.disableReasoning : false
         imageFormPrompt.text = sw.imagePromptOf(p)
         imageFormFallbackPrompt.text = sw.imageFallbackPromptOf(p)
         sw.imageFormSyncing = false
@@ -1377,6 +1404,140 @@ Window {
     }
 
     // ---------- ручное перетаскивание между колонками ----------
+    // ---------- языки результата ----------
+    // Коды в порядке полной таблицы: выбранный набор хранится как массив,
+    // отображение всегда в исходном порядке (без рукой сортировки).
+    function languageCodesInTableOrder(codes) {
+        const wanted = codes.map(function (c) { return String(c).toLowerCase() })
+        const list = []
+        for (let i = 0; i < sw.languageTable.length; ++i) {
+            const item = sw.languageTable[i]
+            if (wanted.indexOf(String(item.code).toLowerCase()) >= 0)
+                list.push(String(item.code))
+        }
+        return list
+    }
+
+    // Config.value() возвращает sequence (Array.isArray === false), поэтому
+    // набор читается по length, а не через Array.isArray/map.
+    function languageCodesFromConfig() {
+        const raw = Config.value("ui.resultLanguages", [])
+        const list = []
+        if (raw !== undefined && raw !== null && raw.length !== undefined) {
+            for (let i = 0; i < raw.length; ++i)
+                list.push(String(raw[i]).toLowerCase())
+        }
+        return list
+    }
+
+    function openLanguageDialog() {
+        const saved = sw.languageCodesFromConfig()
+        const initial = saved.length > 0
+                ? saved
+                : (sw.defaultResultLanguages.length > 0
+                   ? sw.defaultResultLanguages
+                   : sw.languageTable.map(function (item) { return String(item.code) }))
+        sw.languageDialogSelected = sw.languageCodesInTableOrder(initial)
+        sw.languageSearch = ""
+        sw.languageCancelDrag()
+        sw.languageDialogOpen = true
+    }
+
+    // Слева — все языки, которых нет в выбранном; поиск по названию и коду.
+    function languageAvailable() {
+        const query = sw.languageSearch.trim().toLowerCase()
+        return sw.languageTable.filter(function (item) {
+            if (sw.languageDialogSelected.indexOf(String(item.code)) >= 0)
+                return false
+            return query.length === 0
+                || String(item.name).toLowerCase().indexOf(query) >= 0
+                || String(item.code).indexOf(query) >= 0
+        })
+    }
+
+    function languageSelected() {
+        return sw.languageTable.filter(function (item) {
+            return sw.languageDialogSelected.indexOf(String(item.code)) >= 0
+        })
+    }
+
+    function languageAdd(code) {
+        const wanted = String(code)
+        if (sw.languageDialogSelected.indexOf(wanted) >= 0)
+            return
+        sw.languageDialogSelected = sw.languageDialogSelected.concat([wanted])
+    }
+
+    function languageRemove(code) {
+        const wanted = String(code)
+        sw.languageDialogSelected = sw.languageDialogSelected.filter(function (c) {
+            return c !== wanted
+        })
+    }
+
+    function languageApply() {
+        const codes = sw.languageCodesInTableOrder(sw.languageDialogSelected)
+        if (codes.length === 0)
+            return
+        Config.setValue("ui.resultLanguages", codes)
+        sw.languageDialogOpen = false
+    }
+
+    function languageZoneAt(point) {
+        function inside(item) {
+            const topLeft = item.mapToItem(languageModal, 0, 0)
+            return point.x >= topLeft.x && point.x <= topLeft.x + item.width
+                && point.y >= topLeft.y && point.y <= topLeft.y + item.height
+        }
+        if (inside(langLeftZone))
+            return "left"
+        if (inside(langRightZone))
+            return "right"
+        return ""
+    }
+
+    function languageBeginDrag(code, from, point) {
+        sw.languageDragCode = String(code)
+        sw.languageDragFrom = from
+        sw.languageDragStart = point
+        sw.languageDragPos = point
+        sw.languageDragging = false
+        sw.languageDragTarget = ""
+    }
+
+    function languageUpdateDrag(point) {
+        if (sw.languageDragCode.length === 0)
+            return
+        const dx = point.x - sw.languageDragStart.x
+        const dy = point.y - sw.languageDragStart.y
+        if (!sw.languageDragging && Math.sqrt(dx * dx + dy * dy) < 6)
+            return
+        sw.languageDragging = true
+        sw.languageDragPos = point
+        sw.languageDragTarget = sw.languageZoneAt(point)
+    }
+
+    function languageEndDrag(point) {
+        const code = sw.languageDragCode
+        const from = sw.languageDragFrom
+        const dragged = sw.languageDragging
+        const target = sw.languageZoneAt(point)
+        sw.languageCancelDrag()
+        if (!dragged || code.length === 0 || target.length === 0 || target === from)
+            return
+        if (from === "left" && target === "right")
+            sw.languageAdd(code)
+        else if (from === "right" && target === "left")
+            sw.languageRemove(code)
+    }
+
+    function languageCancelDrag() {
+        sw.languageDragCode = ""
+        sw.languageDragFrom = ""
+        sw.languageDragging = false
+        sw.languageDragTarget = ""
+    }
+
     function tessdataZoneAt(point) {
         function inside(item) {
             const topLeft = item.mapToItem(tessdataModal, 0, 0)
@@ -2060,6 +2221,8 @@ Window {
         onActivated: {
             if (sw.tessdataStorageOpen)
                 sw.tessdataStorageOpen = false
+            else if (sw.languageDialogOpen)
+                sw.languageDialogOpen = false
             else if (sw.tessdataDialogOpen)
                 sw.tessdataDialogOpen = false
             else if (sw.modalMode !== "")
@@ -2212,6 +2375,26 @@ Window {
         anchors.fill: parent
         spacing: 0
 
+        // Палитра для Basic-контролов (TextField/Button/TextArea): они берут
+        // цвета из QPalette, а не из th.*, и в тёмной теме иначе белеют.
+        palette.window: th.bg
+        palette.windowText: th.text
+        palette.base: th.panel2
+        palette.alternateBase: th.panel
+        palette.text: th.text
+        palette.placeholderText: th.faint
+        palette.button: th.panel2
+        palette.buttonText: th.text
+        palette.brightText: "#ffffff"
+        palette.highlight: th.accent
+        palette.highlightedText: "#ffffff"
+        palette.toolTipBase: th.panel2
+        palette.toolTipText: th.text
+        palette.mid: th.line
+        palette.midlight: sw.light ? "#c9d0de" : "#3a4354"
+        palette.dark: sw.light ? "#6b768a" : "#4c5970"
+        palette.light: th.panel
+
         // ---------- навигация ----------
         Rectangle {
             Layout.fillHeight: true
@@ -2322,7 +2505,8 @@ Window {
 
                 ColumnLayout {
                     id: contentColumn
-                    width: Math.min(560, sw.width - 300)
+                    // фиксированная ширина: поля формы не тянутся за окном
+                    width: 560
                     anchors.horizontalCenter: parent.horizontalCenter
                     spacing: 14
 
@@ -2365,6 +2549,15 @@ Window {
                                     return l === "ru" ? 1 : (l === "en" ? 2 : 0)
                                 }
                                 onActivated: (index) => Config.setValue("ui.language", model[index])
+                            }
+                        }
+
+                        SettingCard {
+                            label: qsTr("Языки перевода")
+                            hint: qsTr("Какие языки показывать в селекторе результата. По умолчанию — все.")
+                            Button {
+                                text: qsTr("Выбрать…")
+                                onClicked: sw.openLanguageDialog()
                             }
                         }
 
@@ -3312,7 +3505,8 @@ Window {
                                     ThemedCombo {
                                         id: textFormProvider
                                         theme: th
-                                        Layout.preferredWidth: 260
+                                        Layout.fillWidth: true
+                                        Layout.maximumWidth: 260
                                         model: sw.textProviderLabels()
                                         displayValue: {
                                             const p = sw.textCurrent
@@ -3353,7 +3547,8 @@ Window {
                                     ThemedCombo {
                                         id: textFormModel
                                         theme: th
-                                        Layout.preferredWidth: 260
+                                        Layout.fillWidth: true
+                                        Layout.maximumWidth: 260
                                         // Показываем модель профиля напрямую: индексы
                                         // после setModel() могут «залипать».
                                         displayValue: sw.textCurrent !== null
@@ -3399,76 +3594,85 @@ Window {
                                     wrapMode: Text.WordWrap
                                 }
 
-                                // таймаут запроса перевода: 1..3600 секунд
+                                // короткие числа — в одну строку: таймаут в общей
+                                // колонке полей, пара «размер части» прижата вправо,
+                                // чтобы поле заканчивалось по общей линии
                                 FormRow {
                                     label: qsTr("Таймаут, сек")
-                                    TextField {
-                                        id: textFormTimeout
-                                        Layout.preferredWidth: 90
-                                        placeholderText: "120"
-                                        validator: IntValidator { bottom: 1; top: 3600 }
-                                        onEditingFinished: {
-                                            const p = sw.textCurrent
-                                            if (p === null)
-                                                return
-                                            const value = sw.textIntOf(text, 120, 1, 3600)
-                                            text = String(value)
-                                            sw.updateTextField(p.id, "timeout", value)
-                                        }
-                                    }
-                                }
-
-                                // разбиение длинного текста: максимум символов в части
-                                FormRow {
-                                    label: qsTr("Размер части, символов")
-                                    ColumnLayout {
+                                    RowLayout {
                                         Layout.fillWidth: true
-                                        spacing: 2
+                                        Layout.minimumWidth: 0
+                                        spacing: 16
+
                                         TextField {
-                                            id: textFormChunk
+                                            id: textFormTimeout
                                             Layout.preferredWidth: 90
-                                            placeholderText: "6000"
-                                            validator: IntValidator { bottom: 0; top: 1000000 }
+                                            Layout.maximumWidth: 90
+                                            placeholderText: "120"
+                                            validator: IntValidator { bottom: 1; top: 3600 }
                                             onEditingFinished: {
                                                 const p = sw.textCurrent
                                                 if (p === null)
                                                     return
-                                                const value = sw.textIntOf(text, 6000, 0, 1000000)
+                                                const value = sw.textIntOf(text, 120, 1, 3600)
                                                 text = String(value)
-                                                sw.updateTextField(p.id, "chunkChars", value)
+                                                sw.updateTextField(p.id, "timeout", value)
                                             }
                                         }
-                                        Text {
-                                            Layout.fillWidth: true
-                                            text: qsTr("0 — не разбивать. Длинный текст переводится частями: режется по абзацам/предложениям, разделители сохраняются; контекст между частями не сохраняется (~4 символа ≈ 1 токен)")
-                                            color: th.faint
-                                            font.pixelSize: 11
-                                            wrapMode: Text.WordWrap
+
+                                        Item { Layout.fillWidth: true }
+
+                                        RowLayout {
+                                            spacing: 8
+
+                                            Text {
+                                                text: qsTr("Размер части")
+                                                color: th.dim
+                                                font.pixelSize: 12
+                                            }
+                                            TextField {
+                                                id: textFormChunk
+                                                Layout.preferredWidth: 100
+                                                Layout.maximumWidth: 100
+                                                placeholderText: "6000"
+                                                validator: IntValidator { bottom: 0; top: 1000000 }
+                                                onEditingFinished: {
+                                                    const p = sw.textCurrent
+                                                    if (p === null)
+                                                        return
+                                                    const value = sw.textIntOf(text, 6000, 0, 1000000)
+                                                    text = String(value)
+                                                    sw.updateTextField(p.id, "chunkChars", value)
+                                                }
+                                            }
+
+                                            // длинное пояснение — в тултип, чтобы не ломать строку
+                                            HoverHandler { id: textChunkHover }
+                                            HintTip {
+                                                hoverSource: textChunkHover
+                                                text: qsTr("Размер части — в символах. 0 — не разбивать. Длинный текст переводится частями: режется по абзацам/предложениям, разделители сохраняются; контекст между частями не сохраняется (~4 символа ≈ 1 токен)")
+                                            }
                                         }
                                     }
                                 }
 
-                                // reasoning-модели: по умолчанию не тратить токены на рассуждения
+                                // reasoning-модели: галочка «Включить reasoning»;
+                                // пояснение — в тултип, строка остаётся в один ряд
                                 FormRow {
-                                    label: qsTr("Отключить reasoning")
-                                    ColumnLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 2
-                                        Switch {
-                                            id: textFormReasoning
-                                            onToggled: {
-                                                const p = sw.textCurrent
-                                                if (p !== null)
-                                                    sw.updateTextField(p.id, "disableReasoning", checked)
-                                            }
+                                    label: qsTr("Включить reasoning")
+                                    ThemedCheckBox {
+                                        id: textFormReasoning
+                                        onToggled: {
+                                            const p = sw.textCurrent
+                                            if (p !== null)
+                                                sw.updateTextField(p.id, "disableReasoning",
+                                                                   !checked)
                                         }
-                                        Text {
-                                            Layout.fillWidth: true
-                                            text: qsTr("Для reasoning-моделей: не тратить токены на рассуждения")
-                                            color: th.faint
-                                            font.pixelSize: 11
-                                            wrapMode: Text.WordWrap
-                                        }
+                                    }
+                                    HoverHandler { id: textReasoningHover }
+                                    HintTip {
+                                        hoverSource: textReasoningHover
+                                        text: qsTr("Для reasoning-моделей: модель сначала обдумывает ответ — точнее на сложных языках, но медленнее и дороже")
                                     }
                                 }
 
@@ -3476,14 +3680,18 @@ Window {
                                 // дефолтным, «Сбросить промпт» записывает его в профиль
                                 FormRow {
                                     label: qsTr("Промпт")
+                                    labelAlign: Qt.AlignTop
+                                    labelTopMargin: 9
                                     ColumnLayout {
                                         Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
                                         spacing: 6
                                         // Высота растёт по тексту: весь промпт виден, а листается
                                         // страница настроек (внутренняя прокрутка не нужна).
                                         TextArea {
                                             id: textFormPrompt
                                             Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
                                             Layout.preferredHeight: Math.max(120, implicitHeight)
                                             wrapMode: TextArea.Wrap
                                             leftPadding: 10
@@ -3507,6 +3715,7 @@ Window {
                                         }
                                         RowLayout {
                                             Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
                                             spacing: 8
                                             Text {
                                                 Layout.fillWidth: true
@@ -3769,41 +3978,41 @@ Window {
                                     }
                                 }
 
-                                // reasoning-модели: по умолчанию не тратить токены
+                                // reasoning-модели: галочка «Включить reasoning»;
+                                // пояснение — в тултип, строка остаётся в один ряд
                                 FormRow {
-                                    label: qsTr("Отключить reasoning")
-                                    ColumnLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 2
-                                        Switch {
-                                            id: imageFormReasoning
-                                            onToggled: {
-                                                const p = sw.imageCurrent
-                                                if (p === null || sw.imageFormSyncing)
-                                                    return
-                                                sw.updateImageField(p.id, "disableReasoning", checked)
-                                            }
+                                    label: qsTr("Включить reasoning")
+                                    ThemedCheckBox {
+                                        id: imageFormReasoning
+                                        onToggled: {
+                                            const p = sw.imageCurrent
+                                            if (p === null || sw.imageFormSyncing)
+                                                return
+                                            sw.updateImageField(p.id, "disableReasoning",
+                                                                !checked)
                                         }
-                                        Text {
-                                            Layout.fillWidth: true
-                                            text: qsTr("Для reasoning-моделей: не тратить токены на рассуждения")
-                                            color: th.faint
-                                            font.pixelSize: 11
-                                            wrapMode: Text.WordWrap
-                                        }
+                                    }
+                                    HoverHandler { id: imageReasoningHover }
+                                    HintTip {
+                                        hoverSource: imageReasoningHover
+                                        text: qsTr("Для reasoning-моделей: модель сначала обдумывает ответ — точнее на сложных языках, но медленнее и дороже")
                                     }
                                 }
 
                                 // промпт определяет задачу; пусто — image.defaultPrompt
                                 FormRow {
                                     label: qsTr("Промпт")
+                                    labelAlign: Qt.AlignTop
+                                    labelTopMargin: 9
                                     ColumnLayout {
                                         Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
                                         spacing: 6
 
                                         TextArea {
                                             id: imageFormPrompt
                                             Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
                                             Layout.preferredHeight: Math.max(130, implicitHeight)
                                             wrapMode: TextArea.Wrap
                                             leftPadding: 10
@@ -3825,6 +4034,7 @@ Window {
 
                                         RowLayout {
                                             Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
                                             spacing: 8
                                             Text {
                                                 Layout.fillWidth: true
@@ -3845,53 +4055,52 @@ Window {
 
                                 // что делать, если ИИ-зрение не справилось
                                 FormRow {
-                                    label: qsTr("Если ИИ не справился")
-                                    ColumnLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 2
-                                        ThemedCombo {
-                                            id: imageFormFallbackMode
-                                            theme: th
-                                            Layout.preferredWidth: 320
-                                            model: sw.imageFallbackLabels
-                                            currentIndex: {
-                                                sw.imageRevision
-                                                const p = sw.imageCurrent
-                                                const mode = sw.imageFallbackModeOf(p)
-                                                const index = sw.imageFallbackModes.indexOf(mode)
-                                                return index >= 0 ? index : 2
-                                            }
-                                            onActivated: (index) => {
-                                                const p = sw.imageCurrent
-                                                if (p === null || sw.imageFormSyncing)
-                                                    return
-                                                if (index < 0 || index >= sw.imageFallbackModes.length)
-                                                    return
-                                                sw.updateImageField(p.id, "fallbackMode",
-                                                                    sw.imageFallbackModes[index])
-                                            }
+                                    label: qsTr("Распознавание")
+                                    ThemedCombo {
+                                        id: imageFormFallbackMode
+                                        theme: th
+                                        Layout.preferredWidth: 320
+                                        model: sw.imageFallbackLabels
+                                        currentIndex: {
+                                            sw.imageRevision
+                                            const p = sw.imageCurrent
+                                            const mode = sw.imageFallbackModeOf(p)
+                                            const index = sw.imageFallbackModes.indexOf(mode)
+                                            return index >= 0 ? index : 2
                                         }
-                                        Text {
-                                            Layout.fillWidth: true
-                                            text: qsTr("Настройки Tesseract — в разделе «Провайдеры» (тип OCR · Tesseract)")
-                                            color: th.faint
-                                            font.pixelSize: 11
-                                            wrapMode: Text.WordWrap
+                                        onActivated: (index) => {
+                                            const p = sw.imageCurrent
+                                            if (p === null || sw.imageFormSyncing)
+                                                return
+                                            if (index < 0 || index >= sw.imageFallbackModes.length)
+                                                return
+                                            sw.updateImageField(p.id, "fallbackMode",
+                                                                sw.imageFallbackModes[index])
                                         }
+                                    }
+                                    HoverHandler { id: imageFallbackHover }
+                                    HintTip {
+                                        hoverSource: imageFallbackHover
+                                        text: qsTr("Настройки Tesseract — в разделе «Провайдеры» (тип OCR · Tesseract)")
                                     }
                                 }
 
                                 // промпт пост-обработки: модель получает текст, а не картинку
                                 FormRow {
                                     label: qsTr("Промпт для OCR-текста")
+                                    labelAlign: Qt.AlignTop
+                                    labelTopMargin: 9
                                     visible: sw.imageFallbackModeOf(sw.imageCurrent) === "translate"
+                                             || sw.imageFallbackModeOf(sw.imageCurrent) === "forceTranslate"
                                     ColumnLayout {
                                         Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
                                         spacing: 6
 
                                         TextArea {
                                             id: imageFormFallbackPrompt
                                             Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
                                             Layout.preferredHeight: Math.max(110, implicitHeight)
                                             wrapMode: TextArea.Wrap
                                             leftPadding: 10
@@ -3913,6 +4122,7 @@ Window {
 
                                         RowLayout {
                                             Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
                                             spacing: 8
                                             Text {
                                                 Layout.fillWidth: true
@@ -4294,6 +4504,326 @@ Window {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // ---------- менеджер языков результата: две колонки ----------
+    // Слева — все языки из таблицы, справа — выбранные для селектора результата.
+    // Перетаскивание или двойной клик меняет локальный набор; «Готово» пишет
+    // ui.resultLanguages (пустой набор не сохраняется).
+    Rectangle {
+        id: languageModal
+        anchors.fill: parent
+        z: 120
+        visible: sw.languageDialogOpen
+        color: "#00000066"
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: sw.languageDialogOpen = false
+        }
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(sw.width - 40, 760)
+            height: Math.min(sw.height - 40, 600)
+            radius: 14
+            color: th.panel
+            border.color: th.line
+
+            MouseArea { anchors.fill: parent }
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 18
+                spacing: 10
+
+                Text {
+                    text: qsTr("Языки перевода")
+                    color: th.text
+                    font.pixelSize: 15
+                    font.bold: true
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: qsTr("Слева — все языки, справа — те, что будут в селекторе результата. Перетащите вправо, чтобы добавить, влево — чтобы убрать; двойной клик тоже работает.")
+                    color: th.dim
+                    font.pixelSize: 12
+                    wrapMode: Text.WordWrap
+                }
+
+                TextField {
+                    id: langSearchField
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("Поиск языка…")
+                    text: sw.languageSearch
+                    onTextChanged: sw.languageSearch = text
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    spacing: 12
+
+                    // ---------- доступные ----------
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        spacing: 6
+
+                        Text {
+                            text: qsTr("Доступные (%1)").arg(sw.languageAvailable().length)
+                            color: th.text
+                            font.pixelSize: 12
+                            font.bold: true
+                        }
+
+                        Item {
+                            id: langLeftZone
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+
+                            ListView {
+                                id: langLeftList
+                                anchors.fill: parent
+                                clip: true
+                                spacing: 4
+                                boundsBehavior: Flickable.StopAtBounds
+                                model: sw.languageAvailable()
+                                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                                delegate: Item {
+                                    id: langLeftCell
+                                    required property var modelData
+                                    width: ListView.view ? ListView.view.width : 0
+                                    height: 42
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: 8
+                                        color: leftLangHover.hovered ? th.panel2 : "transparent"
+                                        border.color: th.line
+                                    }
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 10
+                                        anchors.rightMargin: 10
+                                        spacing: 8
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: langLeftCell.modelData.name
+                                            color: th.text
+                                            font.pixelSize: 13
+                                            elide: Text.ElideRight
+                                            horizontalAlignment: Text.AlignLeft
+                                        }
+                                        Text {
+                                            text: String(langLeftCell.modelData.code).toUpperCase()
+                                            color: th.faint
+                                            font.pixelSize: 10
+                                            font.bold: true
+                                        }
+                                    }
+
+                                    HoverHandler { id: leftLangHover }
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        preventStealing: true
+                                        onPressed: (mouse) => sw.languageBeginDrag(
+                                            langLeftCell.modelData.code, "left",
+                                            langLeftCell.mapToItem(languageModal, mouse.x, mouse.y))
+                                        onPositionChanged: (mouse) => {
+                                            if (pressed)
+                                                sw.languageUpdateDrag(
+                                                    langLeftCell.mapToItem(languageModal, mouse.x, mouse.y))
+                                        }
+                                        onReleased: (mouse) => sw.languageEndDrag(
+                                            langLeftCell.mapToItem(languageModal, mouse.x, mouse.y))
+                                        onCanceled: sw.languageCancelDrag()
+                                        onDoubleClicked: sw.languageAdd(langLeftCell.modelData.code)
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: 1
+                                radius: 10
+                                color: "transparent"
+                                border.width: 2
+                                border.color: th.accent
+                                visible: sw.languageDragging && sw.languageDragTarget === "left"
+                            }
+
+                            Text {
+                                anchors.centerIn: parent
+                                visible: sw.languageAvailable().length === 0
+                                text: sw.languageSearch.length > 0 ? qsTr("Ничего не найдено")
+                                                                  : qsTr("Все языки уже выбраны")
+                                color: th.faint
+                                font.pixelSize: 12
+                            }
+                        }
+                    }
+
+                    // ---------- выбранные ----------
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        spacing: 6
+
+                        Text {
+                            text: qsTr("Выбранные (%1)").arg(sw.languageSelected().length)
+                            color: th.text
+                            font.pixelSize: 12
+                            font.bold: true
+                        }
+
+                        Item {
+                            id: langRightZone
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+
+                            ListView {
+                                id: langRightList
+                                anchors.fill: parent
+                                clip: true
+                                spacing: 4
+                                boundsBehavior: Flickable.StopAtBounds
+                                model: sw.languageSelected()
+                                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                                delegate: Item {
+                                    id: langRightCell
+                                    required property var modelData
+                                    width: ListView.view ? ListView.view.width : 0
+                                    height: 42
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: 8
+                                        color: rightLangHover.hovered ? th.panel2 : "transparent"
+                                        border.color: th.line
+                                    }
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 10
+                                        anchors.rightMargin: 10
+                                        spacing: 8
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: langRightCell.modelData.name
+                                            color: th.text
+                                            font.pixelSize: 13
+                                            elide: Text.ElideRight
+                                            horizontalAlignment: Text.AlignLeft
+                                        }
+                                        Text {
+                                            text: String(langRightCell.modelData.code).toUpperCase()
+                                            color: th.faint
+                                            font.pixelSize: 10
+                                            font.bold: true
+                                        }
+                                    }
+
+                                    HoverHandler { id: rightLangHover }
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        preventStealing: true
+                                        onPressed: (mouse) => sw.languageBeginDrag(
+                                            langRightCell.modelData.code, "right",
+                                            langRightCell.mapToItem(languageModal, mouse.x, mouse.y))
+                                        onPositionChanged: (mouse) => {
+                                            if (pressed)
+                                                sw.languageUpdateDrag(
+                                                    langRightCell.mapToItem(languageModal, mouse.x, mouse.y))
+                                        }
+                                        onReleased: (mouse) => sw.languageEndDrag(
+                                            langRightCell.mapToItem(languageModal, mouse.x, mouse.y))
+                                        onCanceled: sw.languageCancelDrag()
+                                        onDoubleClicked: sw.languageRemove(langRightCell.modelData.code)
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: 1
+                                radius: 10
+                                color: "transparent"
+                                border.width: 2
+                                border.color: th.accent
+                                visible: sw.languageDragging && sw.languageDragTarget === "right"
+                            }
+
+                            Text {
+                                anchors.centerIn: parent
+                                visible: sw.languageSelected().length === 0
+                                text: qsTr("Ничего не выбрано")
+                                color: th.faint
+                                font.pixelSize: 12
+                            }
+                        }
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: qsTr("Текущий язык профиля показывается всегда, даже если его убрать из списка.")
+                        color: th.faint
+                        font.pixelSize: 11
+                        wrapMode: Text.WordWrap
+                    }
+
+                    FormButton {
+                        label: qsTr("Отмена")
+                        onClicked: sw.languageDialogOpen = false
+                    }
+
+                    FormButton {
+                        label: qsTr("Готово")
+                        enabled: sw.languageDialogSelected.length > 0
+                        opacity: enabled ? 1.0 : 0.45
+                        onClicked: sw.languageApply()
+                    }
+                }
+            }
+        }
+
+        // «призрак» перетаскиваемого языка (координаты — от модального слоя)
+        Rectangle {
+            visible: sw.languageDragging
+            x: sw.languageDragPos.x + 14
+            y: sw.languageDragPos.y - 16
+            width: langGhostText.implicitWidth + 22
+            height: 30
+            radius: 8
+            color: th.accentSoft
+            border.color: th.accent
+            opacity: 0.95
+
+            Text {
+                id: langGhostText
+                anchors.centerIn: parent
+                text: sw.languageDragCode.length > 0
+                      ? sw.languageDragCode.toUpperCase() : ""
+                color: th.accent
+                font.pixelSize: 12
+                font.bold: true
             }
         }
     }
@@ -4905,18 +5435,80 @@ Window {
         }
     }
 
+    // Длинные пояснения к полям — в тултип: штатный ToolTip растягивается
+    // в одну строку на весь экран, здесь фиксированная ширина и перенос.
+    component HintTip: ToolTip {
+        id: hintTip
+        property var hoverSource: null
+
+        width: 340
+        delay: 400
+        timeout: 20000
+        visible: hintTip.hoverSource !== null && hintTip.hoverSource.hovered
+
+        contentItem: Text {
+            text: hintTip.text
+            color: th.text
+            font.pixelSize: 12
+            wrapMode: Text.WordWrap
+        }
+
+        background: Rectangle {
+            radius: 8
+            color: th.panel
+            border.color: th.line
+        }
+    }
+
+    // Чекбокс в токенах темы: Basic-стиль QQC2 рисует индикатор по палитре,
+    // а она в тёмной теме расходится с th.*. Подпись — в FormRow, здесь только
+    // сама галка: положительное «Включить reasoning» вместо двойного отрицания.
+    component ThemedCheckBox: CheckBox {
+        id: themedCheck
+        implicitWidth: 22
+        implicitHeight: 22
+        padding: 0
+        spacing: 0
+
+        contentItem: Item {}
+
+        indicator: Rectangle {
+            anchors.fill: parent
+            radius: 5
+            color: themedCheck.checked ? th.accent : th.panel
+            border.width: 1
+            border.color: themedCheck.checked ? th.accent
+                                              : (themedCheck.hovered ? th.dim : th.line)
+
+            Text {
+                anchors.centerIn: parent
+                visible: themedCheck.checked
+                text: "✓"
+                color: "#ffffff"
+                font.pixelSize: 13
+                font.bold: true
+            }
+        }
+    }
+
     // Строка формы профиля: подпись слева фиксированной ширины, поле — на всю
     // оставшуюся ширину. Содержимое объявляется прямо в элементе.
     component FormRow: RowLayout {
         id: formRow
         property string label: ""
+        // подпись по центру поля; у высоких полей (TextArea) — сверху
+        property int labelAlign: Qt.AlignVCenter
+        property int labelTopMargin: 0
         default property alias field: fieldSlot.data
 
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
         spacing: 12
 
         Text {
             Layout.preferredWidth: 150
+            Layout.alignment: formRow.labelAlign
+            Layout.topMargin: formRow.labelTopMargin
             text: formRow.label
             color: th.dim
             font.pixelSize: 12
@@ -4926,6 +5518,7 @@ Window {
         RowLayout {
             id: fieldSlot
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
             spacing: 8
         }
     }

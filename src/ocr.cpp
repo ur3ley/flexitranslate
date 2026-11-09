@@ -269,6 +269,7 @@ QString Ocr::process(const QVariantMap &params)
     request.fallbackPath = params.value(QStringLiteral("fallbackPath")).toString().trimmed();
     request.disableReasoning = params.value(QStringLiteral("disableReasoning"), true).toBool();
     request.postProcessOcr = params.value(QStringLiteral("postProcessOcr"), false).toBool();
+    request.forceTesseract = params.value(QStringLiteral("forceTesseract"), false).toBool();
     request.postPrompt = params.value(QStringLiteral("postPrompt")).toString().trimmed();
     request.preprocess = params.value(QStringLiteral("preprocess"), true).toBool();
     request.useSystemTessdata =
@@ -303,6 +304,8 @@ QString Ocr::process(const QVariantMap &params)
             return;
         if (m_requests.value(id).type == QLatin1String("tesseract"))
             startTesseract(id, false);
+        else if (m_requests.value(id).forceTesseract)
+            startTesseract(id, true);
         else
             startVision(id);
     });
@@ -609,7 +612,7 @@ void Ocr::failTesseract(const QString &id, const QString &message)
     if (!m_requests.contains(id))
         return;
     const Request &request = m_requests.value(id);
-    if (request.tesseractFallback) {
+    if (request.tesseractFallback && !request.forceTesseract) {
         const QString vision = request.visionError.isEmpty()
                                    ? QCoreApplication::translate("Ocr", "ошибка")
                                    : request.visionError;

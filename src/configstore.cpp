@@ -178,7 +178,8 @@ QString legacyImageFallbackPromptWithOnce()
 // providerId — ИИ-провайдер (в т.ч. custom); задачу определяет промпт; язык
 // результата — глобальный image.to; tesseract — профиль провайдера категории
 // OCR. fallbackMode: "none" (ошибка ИИ как есть), "ocr" (сырой текст) или
-// "translate" (OCR + промпт, обычно перевод).
+// "translate" (OCR + промпт, обычно перевод); "forceOcr"/"forceTranslate" —
+// принудительно Tesseract без запроса к vision.
 QVariantMap defaultImageProfile(const QString &providerId)
 {
     return QVariantMap{
@@ -802,7 +803,9 @@ void ConfigStore::normalizeImageProfiles()
         // fallbackMode (v5): старый bool fallbackTesseract → "translate"/"none".
         const QString fallbackMode = map.value(QStringLiteral("fallbackMode")).toString();
         if (fallbackMode != QLatin1String("none") && fallbackMode != QLatin1String("ocr")
-            && fallbackMode != QLatin1String("translate")) {
+            && fallbackMode != QLatin1String("translate")
+            && fallbackMode != QLatin1String("forceOcr")
+            && fallbackMode != QLatin1String("forceTranslate")) {
             map.insert(QStringLiteral("fallbackMode"),
                        map.value(QStringLiteral("fallbackTesseract"), true).toBool()
                            ? QStringLiteral("translate")

@@ -54,30 +54,64 @@ QString fallbackTextPrompt()
         "{text}");
 }
 
-// --translate-test: рендер промпта как в Main.qml. Нативные названия языков
+// --translate-test: рендер промпта как в Main.qml. Английские названия языков
 // продублированы здесь только для CLI-проверки (в UI — languageTable).
 QString languageNameForCode(const QString &code)
 {
     static const QHash<QString, QString> names{
-        {QStringLiteral("ru"), QStringLiteral("Русский")},
+        {QStringLiteral("ru"), QStringLiteral("Russian")},
         {QStringLiteral("en"), QStringLiteral("English")},
-        {QStringLiteral("de"), QStringLiteral("Deutsch")},
-        {QStringLiteral("fr"), QStringLiteral("Français")},
-        {QStringLiteral("es"), QStringLiteral("Español")},
-        {QStringLiteral("it"), QStringLiteral("Italiano")},
-        {QStringLiteral("pl"), QStringLiteral("Polski")},
-        {QStringLiteral("uk"), QStringLiteral("Українська")},
-        {QStringLiteral("tr"), QStringLiteral("Türkçe")},
-        {QStringLiteral("zh"), QStringLiteral("中文")},
-        {QStringLiteral("ja"), QStringLiteral("日本語")},
-        {QStringLiteral("ko"), QStringLiteral("한국어")},
-        {QStringLiteral("ar"), QStringLiteral("العربية")},
-        {QStringLiteral("pt"), QStringLiteral("Português")},
-        {QStringLiteral("cs"), QStringLiteral("Čeština")},
-        {QStringLiteral("nl"), QStringLiteral("Nederlands")},
-        {QStringLiteral("sv"), QStringLiteral("Svenska")},
+        {QStringLiteral("ar"), QStringLiteral("Arabic")},
+        {QStringLiteral("bg"), QStringLiteral("Bulgarian")},
+        {QStringLiteral("bn"), QStringLiteral("Bengali")},
+        {QStringLiteral("ca"), QStringLiteral("Catalan")},
+        {QStringLiteral("cs"), QStringLiteral("Czech")},
+        {QStringLiteral("da"), QStringLiteral("Danish")},
+        {QStringLiteral("de"), QStringLiteral("German")},
+        {QStringLiteral("el"), QStringLiteral("Greek")},
+        {QStringLiteral("es"), QStringLiteral("Spanish")},
+        {QStringLiteral("et"), QStringLiteral("Estonian")},
+        {QStringLiteral("fa"), QStringLiteral("Persian")},
+        {QStringLiteral("fi"), QStringLiteral("Finnish")},
+        {QStringLiteral("fil-ph"), QStringLiteral("Filipino")},
+        {QStringLiteral("fr"), QStringLiteral("French")},
+        {QStringLiteral("gu"), QStringLiteral("Gujarati")},
+        {QStringLiteral("he"), QStringLiteral("Hebrew")},
+        {QStringLiteral("hi"), QStringLiteral("Hindi")},
+        {QStringLiteral("hr"), QStringLiteral("Croatian")},
+        {QStringLiteral("hu"), QStringLiteral("Hungarian")},
+        {QStringLiteral("id"), QStringLiteral("Indonesian")},
+        {QStringLiteral("is"), QStringLiteral("Icelandic")},
+        {QStringLiteral("it"), QStringLiteral("Italian")},
+        {QStringLiteral("ja"), QStringLiteral("Japanese")},
+        {QStringLiteral("kn"), QStringLiteral("Kannada")},
+        {QStringLiteral("ko"), QStringLiteral("Korean")},
+        {QStringLiteral("lt"), QStringLiteral("Lithuanian")},
+        {QStringLiteral("lv"), QStringLiteral("Latvian")},
+        {QStringLiteral("ml"), QStringLiteral("Malayalam")},
+        {QStringLiteral("mr"), QStringLiteral("Marathi")},
+        {QStringLiteral("nl"), QStringLiteral("Dutch")},
+        {QStringLiteral("no"), QStringLiteral("Norwegian")},
+        {QStringLiteral("pa"), QStringLiteral("Punjabi")},
+        {QStringLiteral("pl"), QStringLiteral("Polish")},
+        {QStringLiteral("pt"), QStringLiteral("Portuguese")},
+        {QStringLiteral("ro"), QStringLiteral("Romanian")},
+        {QStringLiteral("sk"), QStringLiteral("Slovak")},
+        {QStringLiteral("sl"), QStringLiteral("Slovenian")},
+        {QStringLiteral("sr"), QStringLiteral("Serbian")},
+        {QStringLiteral("sv"), QStringLiteral("Swedish")},
+        {QStringLiteral("sw"), QStringLiteral("Swahili")},
+        {QStringLiteral("ta"), QStringLiteral("Tamil")},
+        {QStringLiteral("te"), QStringLiteral("Telugu")},
+        {QStringLiteral("th"), QStringLiteral("Thai")},
+        {QStringLiteral("tr"), QStringLiteral("Turkish")},
+        {QStringLiteral("uk"), QStringLiteral("Ukrainian")},
+        {QStringLiteral("ur"), QStringLiteral("Urdu")},
+        {QStringLiteral("vi"), QStringLiteral("Vietnamese")},
+        {QStringLiteral("zh"), QStringLiteral("Chinese")},
+        {QStringLiteral("zu"), QStringLiteral("Zulu")},
     };
-    return names.value(code, code);
+    return names.value(code.toLower(), code);
 }
 
 QString renderTestPrompt(const QString &sourceText, const QVariantMap &profile,
@@ -257,17 +291,24 @@ int runOcrTest(ConfigStore &config, Ocr &ocr, const QString &imagePath)
 
     const QString type = provider.value(QStringLiteral("type")).toString();
     // fallbackMode: "none" — ошибка ИИ как есть, "ocr" — сырой текст,
-    // "translate" — OCR + пост-обработка промптом (обычно перевод).
+    // "translate" — OCR + пост-обработка промптом (обычно перевод);
+    // "forceOcr"/"forceTranslate" — всегда Tesseract, без запроса к vision.
     QString fallbackMode = profile.value(QStringLiteral("fallbackMode")).toString();
     if (fallbackMode != QLatin1String("none") && fallbackMode != QLatin1String("ocr")
-        && fallbackMode != QLatin1String("translate")) {
+        && fallbackMode != QLatin1String("translate")
+        && fallbackMode != QLatin1String("forceOcr")
+        && fallbackMode != QLatin1String("forceTranslate")) {
         fallbackMode = profile.value(QStringLiteral("fallbackTesseract"), true).toBool()
                            ? QStringLiteral("translate")
                            : QStringLiteral("none");
     }
+    const bool forceTesseract = fallbackMode == QLatin1String("forceOcr")
+                                || fallbackMode == QLatin1String("forceTranslate");
     const bool useFallback = fallbackMode != QLatin1String("none");
-    const bool postProcess = useFallback && fallbackMode == QLatin1String("translate")
-                             && !postPrompt.trimmed().isEmpty();
+    const bool postProcess =
+        (fallbackMode == QLatin1String("translate")
+         || fallbackMode == QLatin1String("forceTranslate"))
+        && !postPrompt.trimmed().isEmpty();
 
     // Tesseract-fallback: язык/путь/таймаут берём из первого профиля
     // провайдера type=="tesseract" (категория OCR). Нет профиля — дефолты.
@@ -312,6 +353,7 @@ int runOcrTest(ConfigStore &config, Ocr &ocr, const QString &imagePath)
     params.insert(QStringLiteral("disableReasoning"),
                   profile.value(QStringLiteral("disableReasoning"), true).toBool());
     params.insert(QStringLiteral("postProcessOcr"), postProcess);
+    params.insert(QStringLiteral("forceTesseract"), forceTesseract);
     const int timeout =
         qBound(1, profile.value(QStringLiteral("timeout"), 120).toInt(), 3600);
     params.insert(QStringLiteral("timeoutSec"), timeout);
