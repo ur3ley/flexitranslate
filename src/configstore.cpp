@@ -670,6 +670,12 @@ void ConfigStore::normalizeImageProfiles()
             || type == QLatin1String("lmstudio") || type == QLatin1String("openai")
             || type == QLatin1String("custom");
     };
+    // Профиль изображений допустим и на MT-провайдере (LibreTranslate/Lingva):
+    // тогда vision не используется — Tesseract читает текст, Translator переводит.
+    const auto isVisionOrMtType = [&isAiType](const QString &type) {
+        return isAiType(type) || type == QLatin1String("libretranslate")
+            || type == QLatin1String("lingva");
+    };
 
     // Признаки схемы v3 и раньше: поля старых профилей изображений.
     // Наличие tesseract-провайдера признаком больше не считается — это
@@ -784,7 +790,7 @@ void ConfigStore::normalizeImageProfiles()
         // чтобы он не был мёртвым; prompt/model сохраняем.
         const QString providerId = map.value(QStringLiteral("providerId")).toString();
         const QString type = providerType(providerId);
-        if (providerId.isEmpty() || type.isEmpty() || !isAiType(type))
+        if (providerId.isEmpty() || type.isEmpty() || !isVisionOrMtType(type))
             map.insert(QStringLiteral("providerId"), firstAiId);
 
         if (!map.contains(QStringLiteral("model")))

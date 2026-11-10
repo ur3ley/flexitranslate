@@ -733,8 +733,9 @@ Window {
 
     // ---------- профили изображений (vision) ----------
     // Схема v5: {id,name,providerId,model,prompt,fallbackMode,
-    // disableReasoning,timeout}. providerId — только ИИ-провайдер (в т.ч.
-    // custom); tesseract — отдельный профиль провайдера категории OCR, его
+    // disableReasoning,timeout}. providerId — ИИ-провайдер (в т.ч. custom) или
+    // MT-переводчик (libretranslate/lingva: vision нет, Tesseract + перевод);
+    // tesseract — отдельный профиль провайдера категории OCR, его
     // настройки (path/lang/timeout) живут в providers.profiles. Задачу профиля
     // определяет промпт; язык результата — общий image.to (селектор в главном окне).
     property int imageRevision: 0
@@ -755,6 +756,14 @@ Window {
         qsTr("Tesseract: OCR + перевод"),
         qsTr("Принудительно Tesseract: только OCR"),
         qsTr("Принудительно Tesseract: OCR + перевод")
+    ]
+
+    // У MT-провайдера (LibreTranslate/Lingva) vision нет, поэтому осмысленны
+    // только два режима Tesseract: сырой OCR и OCR + перевод.
+    readonly property var imageMtFallbackModes: ["forceOcr", "forceTranslate"]
+    readonly property var imageMtFallbackLabels: [
+        imageFallbackLabels[1],
+        imageFallbackLabels[2]
     ]
 
     // Таймаут профиля: 1..3600 секунд, дефолт 120 (как у текста).
@@ -881,10 +890,25 @@ Window {
         return sw.profileById(String(p.providerId))
     }
 
-    // Провайдеры для картинок: категория ИИ (ollama/fastflowlm/lmstudio/openai)
-    // и custom. Tesseract — провайдер категории OCR, в image-профиль не входит.
+    // Провайдеры для картинок: категория ИИ (ollama/fastflowlm/lmstudio/openai),
+    // custom и переводчики (libretranslate/lingva) — у них роль vision
+    // выполняет Tesseract, а перевод — Translator. Tesseract — провайдер
+    // категории OCR, в image-профиль не входит.
     function imageProviderEligible(type) {
-        return sw.categoryOfType(type) === "ai" || type === "custom"
+        return sw.categoryOfType(type) === "ai" || sw.categoryOfType(type) === "translation"
+                || type === "custom"
+    }
+
+    // MT-провайдер профиля изображений: нет модели/промптов/reasoning.
+    // Аргумент — конкретный профиль (чип), без него — профиль формы.
+    function imageIsTranslator(profile) {
+        const provider = (profile === undefined || profile === null)
+                         ? sw.imageProvider()
+                         : sw.profileById(String(profile.providerId))
+        if (provider === null)
+            return false
+        const type = String(provider.type)
+        return type === "libretranslate" || type === "lingva"
     }
 
     function imageProviderOptions() {
@@ -989,16 +1013,25 @@ Window {
             return ""
         let tip = String(p.name)
         const provider = sw.profileById(String(p.providerId))
-        if (provider !== null)
-            tip += "\n" + qsTr("Движок: ИИ · %1").arg(provider.name)
-        if (sw.imageFallbackModeOf(p) === "ocr")
-            tip += "\n" + qsTr("Fallback: Tesseract (OCR)")
-        else if (sw.imageFallbackModeOf(p) === "translate")
-            tip += "\n" + qsTr("Fallback: Tesseract (OCR + перевод)")
-        else if (sw.imageFallbackModeOf(p) === "forceOcr")
-            tip += "\n" + qsTr("Принудительно: Tesseract (OCR)")
-        else if (sw.imageFallbackModeOf(p) === "forceTranslate")
-            tip += "\n" + qsTr("Принудительно: Tesseract (OCR + перевод)")
+        if (provider !== null) {
+            const type = String(provider.type)
+            // MT-провайдер: vision нет — движок «переводчик», не ИИ.
+            tip += "\n" + ((type === "libretranslate" || type === "lingva")
+                           ? qsTr("Движок: переводчик · %1").arg(provider.name)
+                           : qsTr("Движок: ИИ · %1").arg(provider.name))
+        }
+        // Режим fallback — только у vision-профилей: у MT он неприменим
+        // (там всегда Tesseract + перевод).
+        if (!sw.imageIsTranslator(p)) {
+            if (sw.imageFallbackModeOf(p) === "ocr")
+                tip += "\n" + qsTr("Fallback: Tesseract (OCR)")
+            else if (sw.imageFallbackModeOf(p) === "translate")
+                tip += "\n" + qsTr("Fallback: Tesseract (OCR + перевод)")
+            else if (sw.imageFallbackModeOf(p) === "forceOcr")
+                tip += "\n" + qsTr("Принудительно: Tesseract (OCR)")
+            else if (sw.imageFallbackModeOf(p) === "forceTranslate")
+                tip += "\n" + qsTr("Принудительно: Tesseract (OCR + перевод)")
+        }
         if (String(p.providerId).length > 0)
             tip += "\n" + sw.providerStatusText(String(p.providerId))
         if (sw.imageActiveId === id)
@@ -3660,6 +3693,7 @@ Window {
                                 // пояснение — в тултип, строка остаётся в один ряд
                                 FormRow {
                                     label: qsTr("Включить reasoning")
+                                    visible: !sw.textIsTranslator()
                                     ThemedCheckBox {
                                         id: textFormReasoning
                                         onToggled: {
@@ -3680,6 +3714,7 @@ Window {
                                 // дефолтным, «Сбросить промпт» записывает его в профиль
                                 FormRow {
                                     label: qsTr("Промпт")
+                                    visible: !sw.textIsTranslator()
                                     labelAlign: Qt.AlignTop
                                     labelTopMargin: 9
                                     ColumnLayout {
@@ -3913,9 +3948,11 @@ Window {
                                     }
                                 }
 
-                                // модель vision: список из проверки провайдера
+                                // модель vision: список из проверки провайдера;
+                                // у MT-провайдера модели нет — строка скрыта
                                 FormRow {
                                     label: qsTr("Модель")
+                                    visible: !sw.imageIsTranslator()
                                     ColumnLayout {
                                         Layout.fillWidth: true
                                         spacing: 4
@@ -3982,6 +4019,7 @@ Window {
                                 // пояснение — в тултип, строка остаётся в один ряд
                                 FormRow {
                                     label: qsTr("Включить reasoning")
+                                    visible: !sw.imageIsTranslator()
                                     ThemedCheckBox {
                                         id: imageFormReasoning
                                         onToggled: {
@@ -4000,8 +4038,10 @@ Window {
                                 }
 
                                 // промпт определяет задачу; пусто — image.defaultPrompt
+                                // (у MT-провайдера промптов нет — строка скрыта)
                                 FormRow {
                                     label: qsTr("Промпт")
+                                    visible: !sw.imageIsTranslator()
                                     labelAlign: Qt.AlignTop
                                     labelTopMargin: 9
                                     ColumnLayout {
@@ -4053,29 +4093,41 @@ Window {
                                     }
                                 }
 
-                                // что делать, если ИИ-зрение не справилось
+                                // что делать, если ИИ-зрение не справилось;
+                                // у MT-провайдера vision нет — только режимы Tesseract
                                 FormRow {
                                     label: qsTr("Распознавание")
                                     ThemedCombo {
                                         id: imageFormFallbackMode
                                         theme: th
                                         Layout.preferredWidth: 320
-                                        model: sw.imageFallbackLabels
+                                        model: sw.imageIsTranslator()
+                                               ? sw.imageMtFallbackLabels
+                                               : sw.imageFallbackLabels
                                         currentIndex: {
                                             sw.imageRevision
                                             const p = sw.imageCurrent
-                                            const mode = sw.imageFallbackModeOf(p)
-                                            const index = sw.imageFallbackModes.indexOf(mode)
-                                            return index >= 0 ? index : 2
+                                            const mt = sw.imageIsTranslator(p)
+                                            const modes = mt ? sw.imageMtFallbackModes
+                                                             : sw.imageFallbackModes
+                                            let mode = sw.imageFallbackModeOf(p)
+                                            // у MT «translate» из старых профилей = OCR + перевод
+                                            if (mt && modes.indexOf(mode) < 0)
+                                                mode = "forceTranslate"
+                                            const index = modes.indexOf(mode)
+                                            return index >= 0 ? index : (mt ? 1 : 2)
                                         }
                                         onActivated: (index) => {
                                             const p = sw.imageCurrent
                                             if (p === null || sw.imageFormSyncing)
                                                 return
-                                            if (index < 0 || index >= sw.imageFallbackModes.length)
+                                            const mt = sw.imageIsTranslator(p)
+                                            const modes = mt ? sw.imageMtFallbackModes
+                                                             : sw.imageFallbackModes
+                                            if (index < 0 || index >= modes.length)
                                                 return
                                             sw.updateImageField(p.id, "fallbackMode",
-                                                                sw.imageFallbackModes[index])
+                                                                modes[index])
                                         }
                                     }
                                     HoverHandler { id: imageFallbackHover }
@@ -4086,12 +4138,14 @@ Window {
                                 }
 
                                 // промпт пост-обработки: модель получает текст, а не картинку
+                                // (MT-перевод идёт через Translator — промпт не нужен)
                                 FormRow {
                                     label: qsTr("Промпт для OCR-текста")
                                     labelAlign: Qt.AlignTop
                                     labelTopMargin: 9
-                                    visible: sw.imageFallbackModeOf(sw.imageCurrent) === "translate"
-                                             || sw.imageFallbackModeOf(sw.imageCurrent) === "forceTranslate"
+                                    visible: !sw.imageIsTranslator()
+                                             && (sw.imageFallbackModeOf(sw.imageCurrent) === "translate"
+                                                 || sw.imageFallbackModeOf(sw.imageCurrent) === "forceTranslate")
                                     ColumnLayout {
                                         Layout.fillWidth: true
                                         Layout.minimumWidth: 0

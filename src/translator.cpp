@@ -33,6 +33,46 @@ bool isNonTranslatingType(const QString &type)
         || type == QLatin1String("whispercpp") || type == QLatin1String("tesseract");
 }
 
+// Коды языков MT-провайдеров отличаются от таблицы языков в UI (она собрана
+// под TranslateGemma): у LibreTranslate варианты китайского — zh-Hans/zh-Hant,
+// у Lingva (Google) — zh-CN/zh-TW. Канонизация — до запроса: регистр варианта
+// важен и в JSON-поле target, и в URL Lingva. На вход — код в нижнем регистре.
+QString mtTargetCode(const QString &type, const QString &lowerCode)
+{
+    if (type == QLatin1String("libretranslate")) {
+        if (lowerCode == QLatin1String("zh") || lowerCode == QLatin1String("zh-hans")
+            || lowerCode == QLatin1String("zh-cn") || lowerCode == QLatin1String("zh-sg"))
+            return QStringLiteral("zh-Hans");
+        if (lowerCode == QLatin1String("zt") || lowerCode == QLatin1String("zh-hant")
+            || lowerCode == QLatin1String("zh-tw") || lowerCode == QLatin1String("zh-hk"))
+            return QStringLiteral("zh-Hant");
+        if (lowerCode == QLatin1String("no") || lowerCode == QLatin1String("nb")
+            || lowerCode == QLatin1String("nn"))
+            return QStringLiteral("nb");
+        if (lowerCode == QLatin1String("fil") || lowerCode == QLatin1String("fil-ph")
+            || lowerCode == QLatin1String("tl"))
+            return QStringLiteral("tl");
+        if (lowerCode == QLatin1String("pt-br"))
+            return QStringLiteral("pt-BR");
+        return lowerCode;
+    }
+    if (type == QLatin1String("lingva")) {
+        if (lowerCode == QLatin1String("zh") || lowerCode == QLatin1String("zh-hans")
+            || lowerCode == QLatin1String("zh-cn") || lowerCode == QLatin1String("zh-sg"))
+            return QStringLiteral("zh-CN");
+        if (lowerCode == QLatin1String("zt") || lowerCode == QLatin1String("zh-hant")
+            || lowerCode == QLatin1String("zh-tw") || lowerCode == QLatin1String("zh-hk"))
+            return QStringLiteral("zh-TW");
+        if (lowerCode == QLatin1String("fil") || lowerCode == QLatin1String("fil-ph")
+            || lowerCode == QLatin1String("tl"))
+            return QStringLiteral("tl");
+        if (lowerCode == QLatin1String("no") || lowerCode == QLatin1String("nb"))
+            return QStringLiteral("no");
+        return lowerCode;
+    }
+    return lowerCode;
+}
+
 // Путь к chat/completions без второго /v1, если версия уже вставлена в URL.
 QString aiEndpoint(const QString &base)
 {
@@ -109,6 +149,10 @@ QString Translator::translate(const QString &providerId, const QString &type,
     request.targetCode = targetCode.trimmed().toLower();
     if (request.targetCode.isEmpty())
         request.targetCode = QStringLiteral("en");
+    // MT-провайдеры: свои коды языков (см. mtTargetCode) — канонизируются
+    // до формирования endpoint'а, чтобы регистр варианта попал и в URL.
+    if (type == QLatin1String("libretranslate") || type == QLatin1String("lingva"))
+        request.targetCode = mtTargetCode(type, request.targetCode);
     request.disableReasoning = disableReasoning;
     // Как у crow-translate и в форме профиля: 1..3600 секунд.
     request.timeoutSec = qBound(1, timeoutSec, 3600);

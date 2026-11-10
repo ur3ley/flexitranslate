@@ -226,8 +226,10 @@ int runTranslateTest(ConfigStore &config, Translator &translator, const QString 
 }
 
 // --ocr-test PATH: активный (или первый) профиль изображений, провайдер/fallback
-// из конфига, промпт с подстановками как в Main.qml. Печать OCR-OK/FAIL, код 0/4.
-int runOcrTest(ConfigStore &config, Ocr &ocr, const QString &imagePath)
+// из конфига, промпт с подстановками как в Main.qml. Для MT-провайдера
+// (LibreTranslate/Lingva) — Tesseract, затем перевод распознанного текста.
+// Печать OCR-OK/FAIL, код 0/4.
+int runOcrTest(ConfigStore &config, Ocr &ocr, Translator &translator, const QString &imagePath)
 {
     const auto fail = [](const QString &error) {
         std::printf("OCR-FAIL: %s\n", qPrintable(error));
@@ -290,6 +292,9 @@ int runOcrTest(ConfigStore &config, Ocr &ocr, const QString &imagePath)
     postPrompt.replace(QStringLiteral("{target_code}"), to);
 
     const QString type = provider.value(QStringLiteral("type")).toString();
+    // MT-провайдер (LibreTranslate/Lingva): vision нет — Tesseract читает
+    // текст, перевод делает Translator (как в UI). Модель/промпты не нужны.
+    const bool mt = type == QLatin1String("libretranslate") || type == QLatin1String("lingva");
     // fallbackMode: "none" — ошибка ИИ как есть, "ocr" — сырой текст,
     // "translate" — OCR + пост-обработка промптом (обычно перевод);
     // "forceOcr"/"forceTranslate" — всегда Tesseract, без запроса к vision.
@@ -302,12 +307,14 @@ int runOcrTest(ConfigStore &config, Ocr &ocr, const QString &imagePath)
                            ? QStringLiteral("translate")
                            : QStringLiteral("none");
     }
-    const bool forceTesseract = fallbackMode == QLatin1String("forceOcr")
+    // MT-провайдер: всегда Tesseract, без пост-обработки промптом.
+    const bool forceTesseract = mt || fallbackMode == QLatin1String("forceOcr")
                                 || fallbackMode == QLatin1String("forceTranslate");
     const bool useFallback = fallbackMode != QLatin1String("none");
     const bool postProcess =
-        (fallbackMode == QLatin1String("translate")
-         || fallbackMode == QLatin1String("forceTranslate"))
+        !mt
+        && (fallbackMode == QLatin1String("translate")
+            || fallbackMode == QLatin1String("forceTranslate"))
         && !postPrompt.trimmed().isEmpty();
 
     // Tesseract-fallback: язык/путь/таймаут берём из первого профиля
@@ -337,9 +344,9 @@ int runOcrTest(ConfigStore &config, Ocr &ocr, const QString &imagePath)
     params.insert(QStringLiteral("type"), type);
     params.insert(QStringLiteral("url"), provider.value(QStringLiteral("url")).toString());
     params.insert(QStringLiteral("path"), provider.value(QStringLiteral("path")).toString());
-    params.insert(QStringLiteral("model"), profile.value(QStringLiteral("model")).toString());
-    params.insert(QStringLiteral("prompt"), prompt);
-    params.insert(QStringLiteral("postPrompt"), postPrompt);
+    params.insert(QStringLiteral("model"), mt ? QString() : profile.value(QStringLiteral("model")).toString());
+    params.insert(QStringLiteral("prompt"), mt ? QString() : prompt);
+    params.insert(QStringLiteral("postPrompt"), mt ? QString() : postPrompt);
     params.insert(QStringLiteral("imagePath"), imagePath);
     params.insert(QStringLiteral("lang"), fallbackLang);
     params.insert(QStringLiteral("tessdataDir"), tessdataDir);
@@ -360,6 +367,7 @@ int runOcrTest(ConfigStore &config, Ocr &ocr, const QString &imagePath)
 
     int code = 4;
     QString requestId;
+    QString recognized;
     QEventLoop loop;
     requestId = ocr.process(params);
 
@@ -368,7 +376,9 @@ int runOcrTest(ConfigStore &config, Ocr &ocr, const QString &imagePath)
                          if (id != requestId)
                              return;
                          if (ok) {
-                             std::printf("OCR-OK: %s\n", text.toUtf8().constData());
+                             if (!mt)
+                                 std::printf("OCR-OK: %s\n", text.toUtf8().constData());
+                             recognized = text;
                              code = 0;
                          } else {
                              std::printf("OCR-FAIL: %s\n", qPrintable(error));
@@ -387,7 +397,46 @@ int runOcrTest(ConfigStore &config, Ocr &ocr, const QString &imagePath)
     });
 
     loop.exec();
-    return code;
+
+    // MT-провайдер: распознанный текст переводим тем же Translator, что и UI.
+    if (code != 0 || !mt)
+        return code;
+
+    // «Только OCR» в MT-профиле: распознанный текст остаётся без перевода.
+    if (fallbackMode == QLatin1String("forceOcr")) {
+        std::printf("OCR-OK: %s\n", recognized.toUtf8().constData());
+        std::fflush(stdout);
+        return 0;
+    }
+
+    int translateCode = 4;
+    QEventLoop translateLoop;
+    const QString translateId =
+        translator.translate(providerId, type, provider.value(QStringLiteral("url")).toString(),
+                             QString(), QString(), recognized, to, true, timeout);
+    QObject::connect(
+        &translator, &Translator::finished, &translateLoop,
+        [&](const QString &id, bool ok, const QString &text, const QString &error) {
+            if (id != translateId)
+                return;
+            if (ok) {
+                std::printf("OCR-OK: %s\n", text.toUtf8().constData());
+                translateCode = 0;
+            } else {
+                std::printf("OCR-FAIL: %s\n", qPrintable(error));
+                translateCode = 4;
+            }
+            std::fflush(stdout);
+            translateLoop.quit();
+        });
+    QTimer::singleShot((timeout + 10) * 1000, &translateLoop, [&]() {
+        std::printf("OCR-FAIL: таймаут перевода\n");
+        std::fflush(stdout);
+        translateCode = 4;
+        translateLoop.quit();
+    });
+    translateLoop.exec();
+    return translateCode;
 }
 
 // --tts-test "ТЕКСТ": произнести текст системным движком Qt Speech.
@@ -792,7 +841,7 @@ int main(int argc, char *argv[])
             std::fflush(stdout);
             return 4;
         }
-        return runOcrTest(config, ocr, testArgs.at(ocrTestIndex + 1));
+        return runOcrTest(config, ocr, translator, testArgs.at(ocrTestIndex + 1));
     }
 
     // --tts-test "ТЕКСТ": проверка синтеза речи без UI.

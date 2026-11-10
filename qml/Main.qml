@@ -40,6 +40,10 @@ ApplicationWindow {
     // id текущего запроса Ocr и индекс файла-картинки (для статусов этапов).
     property string pendingOcrRequestId: ""
     property int ocrFileIndex: -1
+    // id перевода распознанного текста картинки (MT-провайдер без vision)
+    // и индекс файла: отдельная цепочка от текстового перевода.
+    property string pendingImageTranslationId: ""
+    property int pendingImageTranslationIndex: -1
     // Очередь частей: [{fileIndex, chunkIndex, chunkCount, text, tail}];
     // fileIndex < 0 — текстовое поле, иначе индекс файла во sourceFiles.
     // Один запрос за раз; text уходит в перевод, tail копится для склейки.
@@ -1147,13 +1151,15 @@ ApplicationWindow {
         if (provider === null)
             return qsTr("Провайдер не найден: %1").arg(profile.providerId)
         const isTesseract = String(provider.type) === "tesseract"
-        if (!isTesseract) {
+        // MT-провайдеру (LibreTranslate/Lingva) модель не нужна: Tesseract
+        // читает текст, перевод делает Translator.
+        if (!isTesseract && !win.isTranslatorType(String(provider.type))) {
             if (win.imageModel(profile).length === 0)
                 return qsTr("Не выбрана модель изображений — откройте вкладку „Изображения“")
-            // У tesseract вместо URL — команда/путь, URL не нужен.
-            if (String(provider.url).trim().length === 0)
-                return qsTr("Не задан URL провайдера")
         }
+        // У tesseract вместо URL — команда/путь, URL не нужен.
+        if (!isTesseract && String(provider.url).trim().length === 0)
+            return qsTr("Не задан URL провайдера")
         return ""
     }
 
@@ -1281,9 +1287,15 @@ ApplicationWindow {
     function cancelTranslation(showHint) {
         const wasTranslating = win.translating
         const wasOcr = win.pendingOcrRequestId.length > 0 || win.ocrFileIndex >= 0
+                       || win.pendingImageTranslationId.length > 0
         if (win.pendingRequestId.length > 0)
             Translator.abort(win.pendingRequestId)
         win.pendingRequestId = ""
+        // MT-перевод распознанного текста картинки — своя цепочка.
+        if (win.pendingImageTranslationId.length > 0)
+            Translator.abort(win.pendingImageTranslationId)
+        win.pendingImageTranslationId = ""
+        win.pendingImageTranslationIndex = -1
         if (win.pendingOcrRequestId.length > 0)
             Ocr.abort(win.pendingOcrRequestId)
         win.pendingOcrRequestId = ""
@@ -1761,7 +1773,8 @@ ApplicationWindow {
     }
 
     function startNextChunk() {
-        if (win.pendingRequestId.length > 0 || win.pendingOcrRequestId.length > 0)
+        if (win.pendingRequestId.length > 0 || win.pendingOcrRequestId.length > 0
+                || win.pendingImageTranslationId.length > 0)
             return
         if (!win.translating) {
             win.fileQueue = []
@@ -1893,6 +1906,7 @@ ApplicationWindow {
 
             // Сначала все значения запроса: если что-то бросит исключение,
             // состояние ещё не выставлено и очередь не залипнет.
+            const mt = win.isTranslatorType(String(provider.type))
             const fallbackMode = win.fallbackModeOf(profile)
             const useFallback = fallbackMode !== "none"
             const forceOcr = fallbackMode === "forceOcr" || fallbackMode === "forceTranslate"
@@ -1905,14 +1919,16 @@ ApplicationWindow {
             const postProcess = (fallbackMode === "translate"
                                  || fallbackMode === "forceTranslate")
                                 && postPrompt.trim().length > 0
+            // MT-провайдер картинок: vision нет — только Tesseract, без
+            // промптов/модели; перевод распознанного текста — после OCR.
             const params = {
                 providerId: String(provider.id),
                 type: String(provider.type),
                 url: String(provider.url),
                 path: String(provider.path),
-                model: win.imageModel(profile),
-                prompt: prompt,
-                postPrompt: postPrompt,
+                model: mt ? "" : win.imageModel(profile),
+                prompt: mt ? "" : prompt,
+                postPrompt: mt ? "" : postPrompt,
                 imagePath: Files.path(win.sourceFiles[index].url),
                 lang: tess !== null ? tess.lang : "",
                 tessdataDir: tess !== null ? tess.tessdata : "",
@@ -1923,14 +1939,14 @@ ApplicationWindow {
                 preprocess: tess !== null ? tess.preprocess : true,
                 useSystemTessdata: win.tessdataUseSystem(),
                 disableReasoning: profile.disableReasoning !== false,
-                postProcessOcr: postProcess,
-                forceTesseract: forceOcr,
+                postProcessOcr: mt ? false : postProcess,
+                forceTesseract: mt ? true : forceOcr,
                 timeoutSec: profile.timeout
             }
 
             win.ocrFileIndex = index
             win.translating = true
-            win.setSourceState(index, forceOcr ? "tesseract" : "vision", "")
+            win.setSourceState(index, (mt || forceOcr) ? "tesseract" : "vision", "")
             win.pendingOcrRequestId = Ocr.process(params)
         } catch (e) {
             // Сбой подготовки/запуска: не оставляем залипший статус "vision",
@@ -1956,6 +1972,40 @@ ApplicationWindow {
         win.startNextChunk()
     }
 
+    // Профиль изображений на MT-провайдере (LibreTranslate/Lingva) или null:
+    // vision не используется — Tesseract читает, Translator переводит.
+    function imageMtProfile() {
+        const profile = win.activeProfileFor("image")
+        if (profile === null || profile === undefined)
+            return null
+        const provider = win.providerById(profile.providerId)
+        if (provider === null || !win.isTranslatorType(String(provider.type)))
+            return null
+        return profile
+    }
+
+    // OCR-текст картинки → перевод MT-провайдером профиля изображений.
+    // true — запрос создан (результат придёт в onImageTranslationFinished).
+    function startImageTranslation(index, text) {
+        const profile = win.imageMtProfile()
+        if (profile === null)
+            return false
+        // «Только OCR» в MT-профиле: распознанный текст остаётся без перевода.
+        if (win.fallbackModeOf(profile) === "forceOcr")
+            return false
+        const provider = win.providerById(profile.providerId)
+        const id = Translator.translate(
+                    provider.id, provider.type, provider.url, "", "",
+                    String(text), String(win.imageTargetCode()).toLowerCase(), true,
+                    profile.timeout)
+        if (id.length === 0)
+            return false
+        win.pendingImageTranslationId = id
+        win.pendingImageTranslationIndex = index
+        win.setSourceState(index, "translating", "")
+        return true
+    }
+
     // Ocr.finished: результат картинки — текст в правой панели (upsertResult).
     function onOcrFinished(requestId, ok, text, error) {
         if (requestId !== win.pendingOcrRequestId)
@@ -1963,6 +2013,28 @@ ApplicationWindow {
         const index = win.ocrFileIndex
         win.pendingOcrRequestId = ""
         win.ocrFileIndex = -1
+        // MT-провайдер: распознанный текст ещё переводится (очередь ждёт).
+        if (ok && index >= 0 && index < win.sourceFiles.length
+                && win.startImageTranslation(index, text))
+            return
+        if (index >= 0 && index < win.sourceFiles.length) {
+            const f = win.sourceFiles[index]
+            if (ok) {
+                win.upsertResult(f, text)
+                win.setSourceState(index, "done", "")
+            } else {
+                win.setSourceState(index, "error", error)
+            }
+        }
+        win.startNextChunk()
+    }
+
+    // Перевод распознанного текста картинки завершён: результат в правую панель,
+    // затем очередь идёт к следующему элементу.
+    function onImageTranslationFinished(ok, text, error) {
+        const index = win.pendingImageTranslationIndex
+        win.pendingImageTranslationId = ""
+        win.pendingImageTranslationIndex = -1
         if (index >= 0 && index < win.sourceFiles.length) {
             const f = win.sourceFiles[index]
             if (ok) {
@@ -2190,6 +2262,57 @@ ApplicationWindow {
         return list.length > 0 ? list : win.defaultResultLanguages
     }
 
+    // Коды языков MT-провайдеров (LibreTranslate/Lingva) отличаются от таблицы
+    // языков (она собрана под TranslateGemma) — синхронно с mtTargetCode
+    // в src/translator.cpp. На вход — код в нижнем регистре.
+    function mtTargetCode(type, code) {
+        const c = String(code).toLowerCase()
+        if (type === "libretranslate") {
+            if (c === "zh" || c === "zh-hans" || c === "zh-cn" || c === "zh-sg")
+                return "zh-Hans"
+            if (c === "zt" || c === "zh-hant" || c === "zh-tw" || c === "zh-hk")
+                return "zh-Hant"
+            if (c === "no" || c === "nb" || c === "nn")
+                return "nb"
+            if (c === "fil" || c === "fil-ph" || c === "tl")
+                return "tl"
+            if (c === "pt-br")
+                return "pt-BR"
+            return c
+        }
+        if (type === "lingva") {
+            if (c === "zh" || c === "zh-hans" || c === "zh-cn" || c === "zh-sg")
+                return "zh-CN"
+            if (c === "zt" || c === "zh-hant" || c === "zh-tw" || c === "zh-hk")
+                return "zh-TW"
+            if (c === "fil" || c === "fil-ph" || c === "tl")
+                return "tl"
+            if (c === "no" || c === "nb")
+                return "no"
+            return c
+        }
+        return c
+    }
+
+    // Языки, которые реально поддерживает MT-провайдер активного профиля:
+    // { type, codes } (codes — нижним регистром) или null — не фильтровать
+    // (профиль не MT либо проверка не дала списка: ещё не проверялся/офлайн).
+    function mtLanguageFilter() {
+        win.providerStatusRevision
+        const profile = win.inputKind === "image" ? win.activeProfileFor("image")
+                                                  : win.activeProfile
+        if (profile === null || profile === undefined)
+            return null
+        const provider = win.providerById(profile.providerId)
+        if (provider === null || !win.isTranslatorType(String(provider.type)))
+            return null
+        const items = win.statusEntry(String(provider.id)).items
+        const codes = []
+        for (let i = 0; i < items.length; ++i)
+            codes.push(String(items[i]).toLowerCase())
+        return codes.length > 0 ? { type: String(provider.type), codes: codes } : null
+    }
+
     // Профиль может хранить код вне списка — добавляем его первым, чтобы
     // значение не терялось ни в подписи, ни в списке.
     readonly property var resultLanguages: {
@@ -2198,6 +2321,15 @@ ApplicationWindow {
         let list = win.languageTable.slice()
         if (filter.length > 0)
             list = list.filter(item => filter.indexOf(String(item.code).toLowerCase()) >= 0)
+        // MT-провайдер: убираем языки, которых он не знает (коды сверяем после
+        // канонизации и без учёта регистра). Пустой items — показываем всё.
+        const mt = win.mtLanguageFilter()
+        if (mt !== null) {
+            const supported = list.filter(item =>
+                    mt.codes.indexOf(win.mtTargetCode(mt.type, String(item.code)).toLowerCase()) >= 0)
+            if (supported.length > 0)
+                list = supported
+        }
         if (code.length === 0 || list.some(item => String(item.code).toLowerCase() === code))
             return list
         return [{ code: code, name: win.languageName(code) }].concat(list)
@@ -2252,6 +2384,12 @@ ApplicationWindow {
     Connections {
         target: Translator
         function onFinished(requestId, ok, text, error) {
+            // MT-перевод распознанного текста картинки — отдельная цепочка.
+            if (win.pendingImageTranslationId.length > 0
+                    && requestId === win.pendingImageTranslationId) {
+                win.onImageTranslationFinished(ok, text, error)
+                return
+            }
             win.onTranslationFinished(requestId, ok, text, error)
         }
     }

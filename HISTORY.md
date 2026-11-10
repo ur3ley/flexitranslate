@@ -2,6 +2,25 @@
 
 ## Change Log
 
+### 2026-11-10 — MT-профиль изображений: два режима Tesseract
+- Профиль изображений с провайдером `libretranslate`/`lingva`: комбо «Распознавание»
+  показывает только два варианта — «Tesseract: только OCR» (`forceOcr`) и
+  «Tesseract: OCR + перевод» (`forceTranslate`); старые профили с `fallbackMode:"translate"`
+  отображаются как «OCR + перевод», режим пишется в профиль при выборе.
+- «Только OCR» больше не переводит распознанный текст: `Main.qml::startImageTranslation`
+  выходит без запроса, результат — сырой текст Tesseract; `--ocr-test` ведёт себя так же.
+- Проверено локальной заглушкой LibreTranslate: `translate`/`forceTranslate` →
+  `TRANSLATED[ru]: HELLO WORLD`, `forceOcr` → `HELLO WORLD` без HTTP-запроса,
+  `zh-tw` → `zh-Hant` в теле запроса.
+
+### 2026-11-10 — промпт и reasoning скрыты для машинных переводчиков
+- Текстовый профиль: при провайдере `libretranslate`/`lingva` поля «Промпт» и
+  «Включить reasoning» больше не показываются (`visible: !sw.textIsTranslator()`,
+  `qml/SettingsWindow.qml`), как уже было с «Моделью». Бэкенд эти поля для MT-типов
+  игнорирует (`Translator` в ветке LibreTranslate/Lingva берёт только `url`/`to`/текст/api_key).
+- Данные профиля не теряются: при смене провайдера на ИИ поля снова видны, значения
+  `prompt`/`disableReasoning` остаются в БД.
+
 ### 2026-11-09 — принудительный Tesseract для картинок, подсказка в тултипе
 - Профиль изображений: комбо «Если ИИ не справился» переименовано в «Распознавание»;
   добавлены режимы `forceOcr` и `forceTranslate` — всегда Tesseract, без запроса к
