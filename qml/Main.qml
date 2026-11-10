@@ -110,10 +110,19 @@ ApplicationWindow {
                                         || win.singleSaveTarget() !== null
                                         || (win.batchMode && win.resultFiles.some(r => r.done))
                                         || (!win.fileMode && dstText.text.length > 0)
+                                        || (win.imageFieldMode && dstText.text.length > 0)
 
     // «Сохранить» справа: просмотр — файлом; один результат — файлом;
     // пакет — папка с экспортом всех; текст — файл.
     function saveResultAction() {
+        // картинки: результат — видимый текст поля, сохраняем одним файлом
+        if (win.imageFieldMode) {
+            if (dstText.text.length > 0)
+                win.saveText(dstText.text, win.suggestedSaveName())
+            else
+                win.showNotice(qsTr("Нет готовых результатов для сохранения"), true)
+            return
+        }
         if (win.viewIndex >= 0) {
             const r = win.resultFiles[win.viewIndex]
             if (r !== undefined && r !== null)
@@ -183,28 +192,167 @@ ApplicationWindow {
         onTriggered: Config.setValue("ui.language", "en")
     }
 
+    // Сохраняем только оконный размер: разворот кнопкой (maximized/fullscreen)
+    // не должен затирать размер, выставленный пользователем вручную.
+    // На части платформ maximized не отражается в visibility, поэтому дополнительно
+    // считаем «развёрнутым» окно почти на весь экран.
+    readonly property bool windowedGeometry: win.visibility === Window.Windowed
+        && !(Screen.width > 0 && Screen.height > 0
+             && win.width >= Screen.width - 8
+             && win.height >= Math.round(Screen.height * 0.85))
+
     Timer {
         id: sizeSaveTimer
         interval: 600
         onTriggered: {
+            if (!win.windowedGeometry)
+                return
             Config.setValue("ui.windowWidth", win.width)
             Config.setValue("ui.windowHeight", win.height)
         }
     }
-    onWidthChanged: if (sizeRestored) sizeSaveTimer.restart()
-    onHeightChanged: if (sizeRestored) sizeSaveTimer.restart()
+    onWidthChanged: if (sizeRestored && win.windowedGeometry) sizeSaveTimer.restart()
+    onHeightChanged: if (sizeRestored && win.windowedGeometry) sizeSaveTimer.restart()
+
+    // Закрытие чаще 600 мс после ресайза: дописываем оконный размер сразу.
+    // Флаг «был развёрнут» здесь НЕ сбрасываем: при закрытии развёрнутого окна
+    // WM успевает вернуть оконную геометрию (visibility становится Windowed),
+    // но сессия была развёрнутой — флаг уже записан при смене visibility.
+    onClosing: {
+        windowedFlagTimer.stop()
+        if (win.windowedGeometry) {
+            Config.setValue("ui.windowWidth", win.width)
+            Config.setValue("ui.windowHeight", win.height)
+        }
+        if (win.visibility === Window.Maximized || win.visibility === Window.FullScreen)
+            Config.setValue("ui.windowMaximized", true)
+    }
+
+    // Скрытие в трей (QWindow::hide) на части платформ сбрасывает maximized:
+    // окно показывается с полноэкранной геометрией, и кнопка «восстановить»
+    // больше не работает. Запоминаем состояние до скрытия и возвращаем после.
+    property int lastShownVisibility: Window.Windowed
+    property bool restoreVisibilityOnShow: false
+
+    // Флаг «развёрнуто»: фиксируем сразу при развороте, а «оконное» состояние
+    // пишем с задержкой — при закрытии развёрнутого окна WM может успеть
+    // вернуть оконную геометрию, и мгновенная запись false испортила бы флаг.
+    Timer {
+        id: windowedFlagTimer
+        interval: 1000
+        onTriggered: {
+            if (win.visibility === Window.Windowed)
+                Config.setValue("ui.windowMaximized", false)
+        }
+    }
+
+    onVisibilityChanged: {
+        const v = win.visibility
+        if (v === Window.Hidden || v === Window.Minimized) {
+            if (win.lastShownVisibility === Window.Maximized
+                    || win.lastShownVisibility === Window.FullScreen)
+                win.restoreVisibilityOnShow = true
+            return
+        }
+        if (win.restoreVisibilityOnShow) {
+            win.restoreVisibilityOnShow = false
+            if (v === Window.Windowed) {
+                if (win.lastShownVisibility === Window.FullScreen) {
+                    win.lastShownVisibility = Window.FullScreen
+                    win.showFullScreen()
+                    return
+                }
+                win.lastShownVisibility = Window.Maximized
+                win.showMaximized()
+                return
+            }
+        }
+        win.lastShownVisibility = win.visibility
+        // Вернулись из разворота, но WM оставил полноэкранную геометрию —
+        // откатываем к сохранённому оконному размеру (после того как WM
+        // закончит свою часть).
+        if (v === Window.Windowed)
+            Qt.callLater(() => win.restoreWindowedGeometry())
+        // «Был развёрнут» — отдельным флагом: при следующем старте окно
+        // откроется так же, а оконный размер останется прежним.
+        if (win.sizeRestored) {
+            if (v === Window.Maximized || v === Window.FullScreen) {
+                windowedFlagTimer.stop()
+                Config.setValue("ui.windowMaximized", true)
+            } else if (v === Window.Windowed) {
+                windowedFlagTimer.restart()
+            } else {
+                windowedFlagTimer.stop()
+            }
+        }
+    }
+
+    // «Восстановить» после разворота: KWin на Wayland/XWayland отдаёт
+    // полноэкранную геометрию как «нормальный» размер (видно в window.log:
+    // visibility→Windowed, а geom остаётся 2560x1372). Тогда возвращаем
+    // сохранённый оконный размер из конфига.
+    function restoreWindowedGeometry() {
+        if (win.visibility !== Window.Windowed)
+            return
+        const sw = Screen.width
+        const sh = Screen.height
+        if (sw <= 0 || sh <= 0)
+            return
+        const looksFull = win.width >= sw - 8 && win.height >= Math.round(sh * 0.85)
+        if (!looksFull)
+            return
+        const savedW = Config.value("ui.windowWidth", 1100)
+        const savedH = Config.value("ui.windowHeight", 720)
+        if (savedW <= 0 || savedH <= 0)
+            return
+        // не «восстанавливаем» в такой же полноэкранный размер
+        if (savedW >= sw - 8 && savedH >= Math.round(sh * 0.85))
+            return
+        win.width = savedW
+        win.height = savedH
+    }
 
     Component.onCompleted: {
         const args = Qt.application.arguments
 
-        win.width = Config.value("ui.windowWidth", 1100)
-        win.height = Config.value("ui.windowHeight", 720)
+        // Восстановление размера: старые базы могли сохранить размер развёрнутого
+        // окна — тогда открываемся в дефолтном размере, ничего не перезаписывая
+        // (сам размер запишется, когда пользователь реально изменит окно).
+        let winW = Config.value("ui.windowWidth", 1100)
+        let winH = Config.value("ui.windowHeight", 720)
+        const screenW = Screen.width
+        const screenH = Screen.height
+        const wasMaximizedSize = screenW > 0 && screenH > 0
+                && winW >= screenW - 8
+                && winH >= Math.round(screenH * 0.85)
+        if (wasMaximizedSize) {
+            winW = Math.min(1100, Math.round(screenW * 0.6))
+            winH = Math.min(720, Math.round(screenH * 0.6))
+        }
+        if (screenW > 0)
+            winW = Math.min(winW, screenW)
+        if (screenH > 0)
+            winH = Math.min(winH, screenH)
+        win.width = winW
+        win.height = winH
         win.sizeRestored = true
         win.applyTheme()
 
         const startMinimized = Config.value("ui.startMinimized", false)
         const forceShow = args.indexOf("--show") >= 0 || args.indexOf("--grab") >= 0
         win.visible = !startMinimized || forceShow
+
+        // Прошлая сессия была закрыта развёрнутой — возвращаем это состояние
+        // (оконный размер остаётся прежним, «восстановить» вернёт его).
+        const grabMode = args.indexOf("--grab") >= 0
+        const savedMaximized = Config.value("ui.windowMaximized", false)
+        win.lastShownVisibility = savedMaximized ? Window.Maximized : Window.Windowed
+        if (savedMaximized && !grabMode) {
+            if (win.visible)
+                win.showMaximized()
+            else
+                win.restoreVisibilityOnShow = true
+        }
 
         if (args.indexOf("--hide-main") >= 0)
             win.hide()
@@ -378,6 +526,59 @@ ApplicationWindow {
     readonly property bool allImages: sourceFiles.length > 0
                                       && sourceFiles.every(f => isImageFile(f.ext))
 
+    // Одиночная картинка: результат показываем в общем поле результата, как
+    // текст; пакет из нескольких картинок идёт списком, как текстовые файлы.
+    readonly property bool imageFieldMode: win.singleImage
+
+    // Текст результатов картинок: одна — без заголовка; несколько — блоки
+    // «— имя —» через пустую строку, порядок как в resultFiles (порядок входа).
+    // Берём только результаты, чей url есть среди исходных картинок.
+    function imagesResultText() {
+        const parts = []
+        for (let i = 0; i < win.resultFiles.length; ++i) {
+            const r = win.resultFiles[i]
+            let name = ""
+            for (let j = 0; j < win.sourceFiles.length; ++j) {
+                const f = win.sourceFiles[j]
+                if (win.isImageFile(f.ext) && String(f.url) === String(r.url)) {
+                    name = String(f.name)
+                    break
+                }
+            }
+            if (name.length === 0)
+                continue
+            parts.push({
+                name: name,
+                text: String(r.text === null || r.text === undefined ? "" : r.text)
+            })
+        }
+        if (parts.length === 1)
+            return parts[0].text
+        let out = ""
+        for (let i = 0; i < parts.length; ++i) {
+            if (i > 0)
+                out += "\n\n"
+            out += "— " + parts[i].name + " —\n" + parts[i].text
+        }
+        return out
+    }
+
+    // Поле результата одно: для картинок текст кладём в него сами, в текстовом
+    // режиме им управляют processText/finishChunk/failChunk как раньше.
+    function refreshImageResultText() {
+        if (!win.imageFieldMode)
+            return
+        dstText.text = win.imagesResultText()
+    }
+
+    onSingleImageChanged: {
+        if (win.imageFieldMode) {
+            win.viewIndex = -1
+            win.refreshImageResultText()
+        }
+    }
+    onResultFilesChanged: win.refreshImageResultText()
+
     // Статус входного файла меняем иммутабельно — иначе ListView не обновится.
     // chunkIndex/chunkCount — прогресс перевода частями (0/0 — не разбивался).
     function setSourceState(index, state, error, chunkIndex, chunkCount) {
@@ -403,6 +604,9 @@ ApplicationWindow {
 
     // Текст результата справа: выбранный файл, одиночная картинка или поле перевода.
     function currentResultText() {
+        // картинки: всё видимое содержимое живёт в поле результата
+        if (win.imageFieldMode)
+            return dstText.text
         if (win.viewIndex >= 0 && win.resultFiles[win.viewIndex])
             return String(win.resultFiles[win.viewIndex].text)
         // Один результат — в т.ч. после очистки исходника (viewText).
@@ -414,8 +618,9 @@ ApplicationWindow {
     function copyResultText() {
         // Текст лежит в viewText для просмотра и одиночного результата
         // (singleImage или после clearSource), иначе — в dstText.
-        const inView = win.viewIndex >= 0
-                       || (win.resultFiles.length === 1 && (win.singleImage || !win.fileMode))
+        const inView = !win.imageFieldMode
+                       && (win.viewIndex >= 0
+                           || (win.resultFiles.length === 1 && (win.singleImage || !win.fileMode)))
         const src = inView ? viewText : dstText
         src.selectAll()
         src.copy()
@@ -1343,7 +1548,7 @@ ApplicationWindow {
         win.cancelTranslation()
         win.resultFiles = []
         win.viewIndex = -1
-        if (!win.fileMode)
+        if (!win.fileMode || win.imageFieldMode)
             dstText.text = ""
     }
 
@@ -1687,6 +1892,9 @@ ApplicationWindow {
         // результаты от прошлых, уже очищенных исходников не должны
         // раздувать resultFiles и прятать вывод одиночного файла
         win.pruneOrphanResults()
+        // картинки: список недоступен, просмотр файла не нужен
+        if (win.allImages)
+            win.viewIndex = -1
         let queue = []
         const limit = win.profileChunkChars(win.activeProfile)
         for (let i = 0; i < win.sourceFiles.length; ++i) {
@@ -3404,6 +3612,7 @@ ApplicationWindow {
                             PaneAction {
                                 // текст результата доступен и в просмотре, и у одиночной картинки
                                 visible: win.viewIndex >= 0 || !win.fileMode || win.singleImage
+                                         || win.imageFieldMode
                                 iconName: "edit-copy"
                                 tip: qsTr("Копировать перевод")
                                 hoverColor: th.panel2
@@ -3474,7 +3683,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         visible: win.viewIndex < 0 && win.hasResults
-                                 && !(win.singleImage && win.resultFiles.length === 1)
+                                 && !win.imageFieldMode
                         clip: true
                         topMargin: 8
                         bottomMargin: 8
@@ -3563,7 +3772,8 @@ ApplicationWindow {
 
                     // пустое состояние: результатов ещё нет
                     Text {
-                        visible: win.fileMode && win.viewIndex < 0
+                        visible: win.fileMode && !win.imageFieldMode
+                                 && win.viewIndex < 0
                                  && win.resultFiles.length === 0
                         Layout.fillWidth: true
                         Layout.fillHeight: true
@@ -3579,9 +3789,8 @@ ApplicationWindow {
                         id: viewScroll
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        visible: win.viewIndex >= 0
-                                 || (win.resultFiles.length === 1
-                                     && (win.singleImage || !win.fileMode)
+                        visible: (win.viewIndex >= 0 && !win.imageFieldMode)
+                                 || (win.resultFiles.length === 1 && !win.fileMode
                                      && win.viewIndex < 0)
                         clip: true
                         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
@@ -3609,8 +3818,9 @@ ApplicationWindow {
                         id: dstScroll
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        visible: !win.fileMode && win.viewIndex < 0
-                                 && win.resultFiles.length === 0
+                        visible: (win.imageFieldMode && win.viewIndex < 0)
+                                 || (!win.fileMode && win.viewIndex < 0
+                                     && win.resultFiles.length === 0)
                         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                         TextArea {
                             id: dstText

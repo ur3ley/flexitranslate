@@ -16,15 +16,20 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QDateTime>
+#include <QStandardPaths>
 #include <QHash>
 #include <QIcon>
 #include <QMenu>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QScreen>
 #include <QSystemTrayIcon>
 #include <QTextToSpeech>
 #include <QTimer>
+
+#include <memory>
 #include <QVariantList>
 #include <QVariantMap>
 
@@ -40,6 +45,37 @@
 #include <cstdio>
 
 namespace {
+
+// Журнал геометрии главного окна (диагностика проблем с maximized/размером).
+// Пишется в <GenericData>/flexitranslate/window.log, очищается при старте.
+void logWindowState(QWindow *window, const QString &tag)
+{
+    if (!window)
+        return;
+    static QFile file(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
+                      + QStringLiteral("/flexitranslate/window.log"));
+    if (!file.isOpen() && !file.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text))
+        return;
+    const QScreen *screen = window->screen();
+    const QString line =
+        QStringLiteral("%1 %2 | vis=%3 states=0x%4 visible=%5 geom=%6x%7+%8+%9 "
+                       "screen=%10x%11 avail=%12x%13 dpr=%14 plat=%15")
+            .arg(QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss.zzz")), tag)
+            .arg(int(window->visibility()))
+            .arg(int(window->windowStates()))
+            .arg(window->isVisible())
+            .arg(window->width()).arg(window->height())
+            .arg(window->x()).arg(window->y())
+            .arg(screen ? screen->geometry().width() : -1)
+            .arg(screen ? screen->geometry().height() : -1)
+            .arg(screen ? screen->availableGeometry().width() : -1)
+            .arg(screen ? screen->availableGeometry().height() : -1)
+            .arg(screen ? screen->devicePixelRatio() : 0.0)
+            .arg(QGuiApplication::platformName());
+    file.write(line.toUtf8());
+    file.write("\n");
+    file.flush();
+}
 
 // Дефолтный промпт (копия ConfigStore::defaultTextPrompt) — только запасной
 // вариант, если в базе ключ пуст.
@@ -623,15 +659,29 @@ QAction *setupTray(QApplication &app, QWindow *window, QObject *qmlRoot, const Q
     };
     syncToggleText();
 
-    QObject::connect(toggle, &QAction::triggered, &app, [window, syncToggleText]() {
+    // QWindow::hide() сбрасывает maximized на части платформ и в Qt 6.7+
+    // (QTBUG-69711): окно возвращается полноэкранной геометрией, а кнопка
+    // «восстановить» не работает. Как в KWindowConfig/KWindowStateSaver:
+    // запоминаем windowStates() до скрытия и возвращаем их через
+    // setWindowStates() ДО показа — окно появляется сразу развёрнутым.
+    auto hiddenStates = std::make_shared<Qt::WindowStates>(Qt::WindowNoState);
+    auto toggleWindow = [window, hiddenStates, syncToggleText]() {
         if (window->isVisible()) {
+            *hiddenStates = window->windowStates();
+            logWindowState(window, QStringLiteral("tray:hide"));
             window->hide();
         } else {
+            logWindowState(window, QStringLiteral("tray:show-before"));
+            if (*hiddenStates != Qt::WindowNoState)
+                window->setWindowStates(*hiddenStates);
             window->show();
             window->requestActivate();
+            logWindowState(window, QStringLiteral("tray:show-after"));
         }
         syncToggleText();
-    });
+    };
+
+    QObject::connect(toggle, &QAction::triggered, &app, toggleWindow);
 
     // Сигнатура openSettings() в Main.qml — БЕЗ аргументов: из C++ она
     // вызывается через QMetaObject::invokeMethod по имени+числу аргументов.
@@ -645,17 +695,11 @@ QAction *setupTray(QApplication &app, QWindow *window, QObject *qmlRoot, const Q
 
     QObject::connect(quit, &QAction::triggered, &app, &QCoreApplication::quit);
     QObject::connect(tray, &QSystemTrayIcon::activated, &app,
-                     [window, syncToggleText](QSystemTrayIcon::ActivationReason reason) {
+                     [toggleWindow](QSystemTrayIcon::ActivationReason reason) {
                          if (reason != QSystemTrayIcon::Trigger
                              && reason != QSystemTrayIcon::MiddleClick)
                              return;
-                         if (window->isVisible()) {
-                             window->hide();
-                         } else {
-                             window->show();
-                             window->requestActivate();
-                         }
-                         syncToggleText();
+                         toggleWindow();
                      });
 
     tray->setContextMenu(menu);
@@ -883,6 +927,40 @@ int main(int argc, char *argv[])
         return 1;
 
     if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst())) {
+        // Диагностика геометрии окна (см. logWindowState) — только по флагу
+        // --window-log: старт, visibility/states/размер, экран, закрытие,
+        // записи ui.window*. Без флага журнал не пишется.
+        if (app.arguments().contains(QStringLiteral("--window-log"))) {
+            QFile::remove(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
+                          + QStringLiteral("/flexitranslate/window.log"));
+            logWindowState(window, QStringLiteral("start"));
+            QObject::connect(window, &QWindow::visibilityChanged, window,
+                             [window](QWindow::Visibility) {
+                                 logWindowState(window, QStringLiteral("visibility"));
+                             });
+            QObject::connect(window, &QWindow::windowStateChanged, window,
+                             [window](Qt::WindowState) {
+                                 logWindowState(window, QStringLiteral("state"));
+                             });
+            QObject::connect(window, &QWindow::widthChanged, window,
+                             [window](int) { logWindowState(window, QStringLiteral("width")); });
+            QObject::connect(window, &QWindow::heightChanged, window,
+                             [window](int) { logWindowState(window, QStringLiteral("height")); });
+            QObject::connect(window, &QWindow::screenChanged, window,
+                             [window](QScreen *) {
+                                 logWindowState(window, QStringLiteral("screen"));
+                             });
+            QObject::connect(window, &QQuickWindow::closing, window,
+                             [window](QQuickCloseEvent *) {
+                                 logWindowState(window, QStringLiteral("closing"));
+                             });
+            QObject::connect(&config, &ConfigStore::changed, window,
+                             [window](const QString &key) {
+                                 if (key.startsWith(QLatin1String("ui.window")))
+                                     logWindowState(window, QStringLiteral("config:") + key);
+                             });
+        }
+
         // Ctrl+V с картинкой — независимо от того, где фокус (srcText/dstText/viewText).
         window->installEventFilter(
             new PasteImageFilter(engine.rootObjects().constFirst(), window));
