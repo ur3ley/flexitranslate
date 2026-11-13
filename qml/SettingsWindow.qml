@@ -25,6 +25,23 @@ Window {
     property bool light: false
     property int section: 0
 
+    // Диагностика (P-13): просмотр лога запросов. logViewLevel — максимальная
+    // подробность записей в просмотре (0 — только ошибки, 3 — с отладкой).
+    property int logViewLevel: 3
+    property int logRevision: 0
+    readonly property string logText: {
+        sw.logRevision
+        return RequestLog.recent(sw.logViewLevel, 200)
+    }
+    function refreshLog() {
+        sw.logRevision++
+    }
+    function copyLog() {
+        logTextArea.selectAll()
+        logTextArea.copy()
+        logTextArea.deselect()
+    }
+
     // Полный список языков передаёт главное окно (Main.qml).
     property var languageTable: []
     // Языки, показываемые без сохранённого набора (прежний список).
@@ -2248,6 +2265,8 @@ Window {
             sw.flushTextPrompt()
         if (sw.section !== 3)
             sw.flushImageForm()
+        if (sw.section === 6)
+            sw.refreshLog()
     }
     onVisibleChanged: {
         if (sw.visible)
@@ -2535,7 +2554,7 @@ Window {
                 }
 
                 Repeater {
-                    model: [qsTr("Общие"), qsTr("Провайдеры"), qsTr("Текст"), qsTr("Изображения"), qsTr("Диктовка"), qsTr("Горячие клавиши")]
+                    model: [qsTr("Общие"), qsTr("Провайдеры"), qsTr("Текст"), qsTr("Изображения"), qsTr("Диктовка"), qsTr("Горячие клавиши"), qsTr("Диагностика")]
                     delegate: Rectangle {
                         required property int index
                         required property string modelData
@@ -2599,7 +2618,7 @@ Window {
                     anchors.left: parent.left
                     anchors.leftMargin: 20
                     anchors.verticalCenter: parent.verticalCenter
-                    text: [qsTr("Общие"), qsTr("Провайдеры"), qsTr("Текст"), qsTr("Изображения"), qsTr("Диктовка"), qsTr("Горячие клавиши")][sw.section]
+                    text: [qsTr("Общие"), qsTr("Провайдеры"), qsTr("Текст"), qsTr("Изображения"), qsTr("Диктовка"), qsTr("Горячие клавиши"), qsTr("Диагностика")][sw.section]
                     color: th.text
                     font.pixelSize: 15
                     font.bold: true
@@ -4470,6 +4489,113 @@ Window {
                                     text: Config.value("hotkeys." + modelData.key, "")
                                     onEditingFinished: Config.setValue("hotkeys." + modelData.key, text)
                                 }
+                            }
+                        }
+                    }
+
+                    // ---- ДИАГНОСТИКА (P-13) ----
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+                        visible: sw.section === 6
+
+                        SettingCard {
+                            label: qsTr("Вести лог запросов")
+                            hint: qsTr("Файл в каталоге данных: метрики запросов и ошибки, на уровне «Отладка» — промпт и ответ. По умолчанию выключено: в лог попадают тексты")
+                            Switch {
+                                checked: Config.value("logging.enabled", false)
+                                onToggled: {
+                                    Config.setValue("logging.enabled", checked)
+                                    sw.refreshLog()
+                                }
+                            }
+                        }
+
+                        SettingCard {
+                            label: qsTr("Уровень записи")
+                            hint: qsTr("Ошибки — только неудачи; Отладка — плюс промпт и сырой ответ модели")
+                            ThemedCombo {
+                                theme: th
+                                Layout.preferredWidth: 220
+                                model: [0, 1, 2, 3]
+                                labels: [qsTr("Ошибки"), qsTr("Предупреждения"),
+                                         qsTr("Информация"), qsTr("Отладка")]
+                                currentIndex: {
+                                    sw.logRevision
+                                    return Math.max(0, Math.min(3, RequestLog.level()))
+                                }
+                                onActivated: (index) => {
+                                    RequestLog.setLevel(index)
+                                    sw.refreshLog()
+                                }
+                            }
+                        }
+
+                        SettingCard {
+                            label: qsTr("Файл лога")
+                            hint: RequestLog.path()
+                            Button {
+                                text: qsTr("Открыть папку")
+                                onClicked: Qt.openUrlExternally("file://" + RequestLog.directory())
+                            }
+                        }
+
+                        SettingCard {
+                            label: qsTr("Просмотр")
+                            hint: qsTr("Последние 200 записей; фильтр — по уровню значимости")
+                            ThemedCombo {
+                                theme: th
+                                Layout.preferredWidth: 260
+                                model: [0, 1, 2, 3]
+                                labels: [qsTr("Только ошибки"), qsTr("Ошибки и предупреждения"),
+                                         qsTr("Без отладки"), qsTr("Всё (с отладкой)")]
+                                currentIndex: sw.logViewLevel
+                                onActivated: (index) => {
+                                    sw.logViewLevel = index
+                                    sw.refreshLog()
+                                }
+                            }
+                        }
+
+                        FormRow {
+                            label: ""
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                FormButton { label: qsTr("Обновить"); onClicked: sw.refreshLog() }
+                                FormButton { label: qsTr("Копировать"); onClicked: sw.copyLog() }
+                                FormButton {
+                                    label: qsTr("Очистить")
+                                    danger: true
+                                    onClicked: {
+                                        RequestLog.clear()
+                                        sw.refreshLog()
+                                    }
+                                }
+                                Item { Layout.fillWidth: true }
+                            }
+                        }
+
+                        TextArea {
+                            id: logTextArea
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 300
+                            readOnly: true
+                            text: sw.logText
+                            wrapMode: TextArea.NoWrap
+                            color: th.text
+                            placeholderText: qsTr("Лог пуст: включите запись и сделайте запрос")
+                            placeholderTextColor: th.faint
+                            font.family: "monospace"
+                            font.pixelSize: 12
+                            topPadding: 14
+                            leftPadding: 16
+                            rightPadding: 16
+                            background: Rectangle {
+                                radius: 8
+                                color: th.panel2
+                                border.width: 1
+                                border.color: th.line
                             }
                         }
                     }

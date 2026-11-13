@@ -2,9 +2,11 @@
 #include "translator.h"
 
 #include "aimodel.h"
+#include "requestlog.h"
 #include "secrets.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -98,9 +100,10 @@ QString errorFromJson(const QJsonDocument &doc)
 
 } // namespace
 
-Translator::Translator(Secrets *secrets, QObject *parent)
+Translator::Translator(Secrets *secrets, RequestLog *log, QObject *parent)
     : QObject(parent)
     , m_secrets(secrets)
+    , m_log(log)
     , m_nam(new QNetworkAccessManager(this))
 {
 }
@@ -210,6 +213,7 @@ void Translator::sendRequest(const QString &id)
 
     Request &request = *it;
     const QString key = m_secrets ? m_secrets->cached(request.providerId).trimmed() : QString();
+    request.startedMs = QDateTime::currentMSecsSinceEpoch();
 
     QNetworkRequest networkRequest{QUrl(request.endpoint)};
     networkRequest.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("FlexiTranslate/0.1"));
@@ -288,6 +292,8 @@ void Translator::handleReply(const QString &id, QNetworkReply *reply)
 
     QString error;
     QString text;
+    // Ответ пришлось чистить пост-фильтром — повод записать WARN (B-03/P-13).
+    bool cleaned = false;
 
     if (networkError != QNetworkReply::NoError && status == 0) {
         // Нет HTTP-ответа вообще — сеть/соединение/таймаут.
@@ -312,6 +318,7 @@ void Translator::handleReply(const QString &id, QNetworkReply *reply)
         } else {
             const AiResponseText answer = aiResponseText(doc);
             text = aiCleanReply(answer.text);
+            cleaned = !answer.text.isEmpty() && answer.text != text;
             if (text.isEmpty() && answer.reasoningOnly)
                 error = QCoreApplication::translate("Translator",
                                                     "модель вернула только рассуждения");
@@ -321,6 +328,30 @@ void Translator::handleReply(const QString &id, QNetworkReply *reply)
     }
 
     m_requests.remove(id);
+
+    if (m_log != nullptr) {
+        QJsonObject fields;
+        fields.insert(QStringLiteral("type"), request.type);
+        fields.insert(QStringLiteral("endpoint"), request.endpoint);
+        fields.insert(QStringLiteral("model"), request.model);
+        if (status > 0)
+            fields.insert(QStringLiteral("status"), status);
+        if (request.startedMs > 0)
+            fields.insert(QStringLiteral("ms"),
+                          QDateTime::currentMSecsSinceEpoch() - request.startedMs);
+        fields.insert(QStringLiteral("temperature"), request.temperature);
+        fields.insert(QStringLiteral("reasoning"), !request.disableReasoning);
+        if (!error.isEmpty())
+            fields.insert(QStringLiteral("error"), error);
+        else if (cleaned)
+            fields.insert(QStringLiteral("note"),
+                          QStringLiteral("ответ очищен пост-фильтром"));
+        const int level = !error.isEmpty() ? int(RequestLog::Error)
+                        : cleaned       ? int(RequestLog::Warn)
+                                        : int(RequestLog::Info);
+        m_log->add(level, QStringLiteral("translate"), fields, request.prompt, text);
+    }
+
     if (error.isEmpty()) {
         emit finished(id, true, text, QString());
     } else {

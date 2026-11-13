@@ -30,6 +30,8 @@ public:
     Q_INVOKABLE QVariantMap prefix(const QString &prefix) const;
 
     Q_INVOKABLE QString databasePath() const { return m_dbPath; }
+    // Каталог данных (там же БД и диагностический лог) — для кнопки «Открыть папку».
+    Q_INVOKABLE QString directory() const;
 
     // Дефолтные промпты — единственный источник для QML и CLI (P-14):
     // форма настроек и главное окно не держат своих копий шаблонов.

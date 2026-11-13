@@ -3,10 +3,12 @@
 
 #include "aimodel.h"
 #include "providerprobe.h"
+#include "requestlog.h"
 #include "secrets.h"
 
 #include <QBuffer>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -236,9 +238,10 @@ QString renderWithText(const QString &prompt, const QString &text)
 
 } // namespace
 
-Ocr::Ocr(Secrets *secrets, QObject *parent)
+Ocr::Ocr(Secrets *secrets, RequestLog *log, QObject *parent)
     : QObject(parent)
     , m_secrets(secrets)
+    , m_log(log)
     , m_nam(new QNetworkAccessManager(this))
 {
 }
@@ -427,6 +430,7 @@ void Ocr::sendVision(const QString &id)
     networkRequest.setTransferTimeout(request.timeoutSec * 1000);
     if (!key.isEmpty())
         networkRequest.setRawHeader("Authorization", "Bearer " + key.toUtf8());
+    request.startedMs = QDateTime::currentMSecsSinceEpoch();
 
     QNetworkReply *reply =
         m_nam->post(networkRequest, QJsonDocument(body).toJson(QJsonDocument::Compact));
@@ -476,6 +480,27 @@ void Ocr::handleVisionReply(const QString &id, QNetworkReply *reply)
                 error = QCoreApplication::translate("Ocr", "модель не вернула текст");
             }
         }
+    }
+
+    if (m_log != nullptr && m_requests.contains(id)) {
+        const Request logged = m_requests.value(id);
+        QJsonObject fields;
+        fields.insert(QStringLiteral("type"), logged.type);
+        fields.insert(QStringLiteral("endpoint"),
+                      aiChatEndpoint(logged.type, normalizeUrl(logged.url)));
+        fields.insert(QStringLiteral("model"), logged.model);
+        if (status > 0)
+            fields.insert(QStringLiteral("status"), status);
+        if (logged.startedMs > 0)
+            fields.insert(QStringLiteral("ms"),
+                          QDateTime::currentMSecsSinceEpoch() - logged.startedMs);
+        fields.insert(QStringLiteral("temperature"), logged.temperature);
+        fields.insert(QStringLiteral("max_side"), logged.maxSide);
+        fields.insert(QStringLiteral("image_bytes"), logged.imageData.size());
+        if (!error.isEmpty())
+            fields.insert(QStringLiteral("error"), error);
+        m_log->add(error.isEmpty() ? int(RequestLog::Info) : int(RequestLog::Error),
+                   QStringLiteral("ocr-vision"), fields, logged.prompt, text);
     }
 
     if (!error.isEmpty()) {
@@ -734,6 +759,7 @@ void Ocr::sendPostProcess(const QString &id)
     networkRequest.setTransferTimeout(request.timeoutSec * 1000);
     if (!key.isEmpty())
         networkRequest.setRawHeader("Authorization", "Bearer " + key.toUtf8());
+    request.startedMs = QDateTime::currentMSecsSinceEpoch();
 
     setStage(id, QStringLiteral("post"));
 
@@ -769,6 +795,26 @@ void Ocr::handlePostReply(const QString &id, QNetworkReply *reply)
     }
 
     // Пост-обработка — необязательный шаг: при ошибке отдаём сырой OCR-текст.
+    if (m_log != nullptr && m_requests.contains(id)) {
+        const Request logged = m_requests.value(id);
+        QJsonObject fields;
+        fields.insert(QStringLiteral("type"), logged.type);
+        fields.insert(QStringLiteral("endpoint"),
+                      aiChatEndpoint(logged.type, normalizeUrl(logged.url)));
+        fields.insert(QStringLiteral("model"), logged.model);
+        if (status > 0)
+            fields.insert(QStringLiteral("status"), status);
+        if (logged.startedMs > 0)
+            fields.insert(QStringLiteral("ms"),
+                          QDateTime::currentMSecsSinceEpoch() - logged.startedMs);
+        fields.insert(QStringLiteral("temperature"), logged.temperature);
+        if (text.isEmpty())
+            fields.insert(QStringLiteral("note"),
+                          QStringLiteral("пост-обработка без результата, отдан OCR-текст"));
+        m_log->add(text.isEmpty() ? int(RequestLog::Warn) : int(RequestLog::Info),
+                   QStringLiteral("ocr-post"), fields, logged.postPrompt, text);
+    }
+
     if (text.isEmpty()) {
         finishOk(id, m_requests.value(id).ocrText);
         return;

@@ -541,6 +541,11 @@ QStringList ConfigStore::applyCommandLine(const QStringList &args)
     return changedKeys;
 }
 
+QString ConfigStore::directory() const
+{
+    return QFileInfo(m_dbPath).absolutePath();
+}
+
 void ConfigStore::migrateTextProfiles()
 {
     // Дефолтный промпт живёт отдельным ключом: кнопка «Сбросить промпт» и новые

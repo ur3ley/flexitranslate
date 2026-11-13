@@ -28,13 +28,14 @@ class QNetworkReply;
 class QProcess;
 class QTimer;
 class Secrets;
+class RequestLog;
 
 class Ocr : public QObject
 {
     Q_OBJECT
 
 public:
-    explicit Ocr(Secrets *secrets, QObject *parent = nullptr);
+    explicit Ocr(Secrets *secrets, RequestLog *log = nullptr, QObject *parent = nullptr);
     ~Ocr() override;
 
     // params: providerId,type,url,path,model,prompt,imagePath,lang,
@@ -80,6 +81,8 @@ private:
         // 0 — не трогать файл, иначе px. Мелкий текст на хорошем скане не
         // страдает, пока сторона ≤ порога (порог задаётся в профиле).
         int maxSide = 1568;
+        // Время отправки запроса — для записи в диагностический лог (P-13).
+        qint64 startedMs = 0;
         bool postProcessOcr = false;
         // Принудительно Tesseract: не отправлять картинку в vision-модель.
         bool forceTesseract = false;
@@ -121,6 +124,7 @@ private:
     void failLater(const QString &id, const QString &error);
 
     Secrets *m_secrets = nullptr;
+    RequestLog *m_log = nullptr;
     QNetworkAccessManager *m_nam = nullptr;
     QHash<QString, Request> m_requests;
     quint64 m_counter = 0;

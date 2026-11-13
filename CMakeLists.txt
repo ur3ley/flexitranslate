@@ -20,6 +20,8 @@ qt_add_executable(flexitranslate
     src/ocr.h
     src/providerprobe.cpp
     src/providerprobe.h
+    src/requestlog.cpp
+    src/requestlog.h
     src/secrets.cpp
     src/secrets.h
     src/tessdata.cpp

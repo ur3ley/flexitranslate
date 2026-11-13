@@ -18,13 +18,15 @@
 class QNetworkAccessManager;
 class QNetworkReply;
 class Secrets;
+class RequestLog;
 
 class Translator : public QObject
 {
     Q_OBJECT
 
 public:
-    explicit Translator(Secrets *secrets, QObject *parent = nullptr);
+    explicit Translator(Secrets *secrets, RequestLog *log = nullptr,
+                        QObject *parent = nullptr);
     ~Translator() override;
 
     // providerId — id профиля провайдера (ключ в Secrets), type — тип провайдера
@@ -54,6 +56,8 @@ private:
         // 0..2; дефолт 0 — как было зашито до появления поля в профиле.
         double temperature = 0.0;
         int timeoutSec = 120;
+        // Время отправки запроса — для записи в диагностический лог (P-13).
+        qint64 startedMs = 0;
         QNetworkReply *reply = nullptr;
         QMetaObject::Connection keyConnection;
     };
@@ -66,6 +70,7 @@ private:
     void failLater(const QString &id, const QString &error);
 
     Secrets *m_secrets = nullptr;
+    RequestLog *m_log = nullptr;
     QNetworkAccessManager *m_nam = nullptr;
     QHash<QString, Request> m_requests;
     quint64 m_counter = 0;

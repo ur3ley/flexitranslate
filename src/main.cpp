@@ -37,6 +37,7 @@
 #include "fileservice.h"
 #include "ocr.h"
 #include "providerprobe.h"
+#include "requestlog.h"
 #include "secrets.h"
 #include "tessdata.h"
 #include "translator.h"
@@ -836,13 +837,18 @@ int main(int argc, char *argv[])
     ProviderProbe providers(&secrets);
     qmlRegisterSingletonInstance("FlexiTranslate", 1, 0, "Providers", &providers);
 
+    // Диагностический лог запросов к моделям (P-13): файл в каталоге данных,
+    // включается в настройках, уровни ERROR..DEBUG.
+    RequestLog requestLog(&config);
+    qmlRegisterSingletonInstance("FlexiTranslate", 1, 0, "RequestLog", &requestLog);
+
     // Перевод текста по активному профилю: HTTP-запросы и разбор ответа.
     // API-ключ синглтон берёт из Secrets по id провайдера.
-    Translator translator(&secrets);
+    Translator translator(&secrets, &requestLog);
     qmlRegisterSingletonInstance("FlexiTranslate", 1, 0, "Translator", &translator);
 
     // Распознавание текста на картинках: tesseract и/или vision-модель.
-    Ocr ocr(&secrets);
+    Ocr ocr(&secrets, &requestLog);
     qmlRegisterSingletonInstance("FlexiTranslate", 1, 0, "Ocr", &ocr);
 
     // Синтез речи: системный Qt Speech (провайдеры типа qt-tts и кнопка
