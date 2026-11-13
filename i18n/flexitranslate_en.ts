@@ -909,11 +909,6 @@
         <translation>Auto: the system part is sent separately if the model chat template supports it (detected via /api/show, /props). Gemma — user only. Text after {text} stays in the user message</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="3940"/>
-        <source>Подстановки: {target_lang}, {target_code}. Исходный текст добавляется в конец автоматически; {text} в шаблоне не нужен — он только задаёт место, если текст надо обернуть или поставить в середину</source>
-        <translation>Placeholders: {target_lang}, {target_code}. The source text is appended automatically; {text} is optional — it only sets the position if the text must be wrapped or placed in the middle</translation>
-    </message>
-    <message>
         <location filename="../qml/SettingsWindow.qml" line="3991"/>
         <source>Распознавание текста на картинках: движок, модель и промпт. Язык результата выбирается в главном окне.</source>
         <translation>Text recognition in images: engine, model and prompt. The result language is chosen in the main window.</translation>
@@ -1703,6 +1698,11 @@
         <location filename="../qml/SettingsWindow.qml" line="4280"/>
         <source>Промпт</source>
         <translation>Prompt</translation>
+    </message>
+    <message>
+        <location filename="../qml/SettingsWindow.qml" line="3940"/>
+        <source>Подстановки: {target_lang} — название языка, {target_code} — его код. Исходный текст добавляется в конец автоматически</source>
+        <translation>Placeholders: {target_lang} — language name, {target_code} — its code. The source text is appended automatically</translation>
     </message>
     <message>
         <location filename="../qml/SettingsWindow.qml" line="3955"/>

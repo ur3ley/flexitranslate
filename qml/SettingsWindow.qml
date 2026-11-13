@@ -3937,7 +3937,7 @@ Window {
                                                 Layout.fillWidth: true
                                                 Layout.preferredWidth: 0
                                                 Layout.minimumWidth: 0
-                                                text: qsTr("Подстановки: {target_lang}, {target_code}. Исходный текст добавляется в конец автоматически; {text} в шаблоне не нужен — он только задаёт место, если текст надо обернуть или поставить в середину")
+                                                text: qsTr("Подстановки: {target_lang} — название языка, {target_code} — его код. Исходный текст добавляется в конец автоматически")
                                                 color: th.faint
                                                 font.pixelSize: 11
                                                 wrapMode: Text.WordWrap

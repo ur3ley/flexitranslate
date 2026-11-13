@@ -911,11 +911,6 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="3940"/>
-        <source>Подстановки: {target_lang}, {target_code}. Исходный текст добавляется в конец автоматически; {text} в шаблоне не нужен — он только задаёт место, если текст надо обернуть или поставить в середину</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <location filename="../qml/SettingsWindow.qml" line="3991"/>
         <source>Распознавание текста на картинках: движок, модель и промпт. Язык результата выбирается в главном окне.</source>
         <translation type="unfinished"></translation>
@@ -1704,6 +1699,11 @@
         <location filename="../qml/SettingsWindow.qml" line="3897"/>
         <location filename="../qml/SettingsWindow.qml" line="4280"/>
         <source>Промпт</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location filename="../qml/SettingsWindow.qml" line="3940"/>
+        <source>Подстановки: {target_lang} — название языка, {target_code} — его код. Исходный текст добавляется в конец автоматически</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
