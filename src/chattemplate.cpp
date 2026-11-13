@@ -122,6 +122,7 @@ void ChatTemplate::store(const QString &providerId, const QString &model,
                          const ChatTemplateInfo &info, const QString &endpoint)
 {
     m_cache.insert(cacheKey(providerId, model), info);
+    m_pending.remove(cacheKey(providerId, model));
     if (m_log != nullptr) {
         QJsonObject fields;
         fields.insert(QStringLiteral("type"), info.source);
@@ -143,8 +144,9 @@ void ChatTemplate::detect(const QString &providerId, const QString &type, const 
         return;
 
     const QString key = cacheKey(providerId, model);
-    if (m_cache.contains(key))
-        return; // уже определили в этой сессии
+    if (m_cache.contains(key) || m_pending.contains(key))
+        return; // уже определили или запрос в полёте
+    m_pending.insert(key);
 
     const QString nameFamily = familyFromName(model);
 

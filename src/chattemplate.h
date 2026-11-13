@@ -3,6 +3,7 @@
 
 #include <QHash>
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <QVariantMap>
 
@@ -55,4 +56,6 @@ private:
     RequestLog *m_log = nullptr;
     QNetworkAccessManager *m_nam = nullptr;
     QHash<QString, ChatTemplateInfo> m_cache;
+    // Запросы в полёте: повторный detect не должен плодить одинаковые запросы.
+    QSet<QString> m_pending;
 };

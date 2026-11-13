@@ -25,6 +25,54 @@ Window {
     property bool light: false
     property int section: 0
 
+    // P-03: пересчёт бейджа возможностей после детекта chat template.
+    property int templateRevision: 0
+    Connections {
+        target: Templates
+        function onDetected(providerId, model) { sw.templateRevision++ }
+    }
+
+    // Подпись возможностей модели: семейство и поддержка system (по детекту).
+    function modelCapabilityText(profile) {
+        const _rev = sw.templateRevision
+        if (profile === null || profile === undefined)
+            return ""
+        const model = String(profile.model || "").trim()
+        if (model.length === 0)
+            return ""
+        const info = Templates.info(String(profile.providerId), model)
+        if (info.known !== true)
+            return qsTr("возможности модели определяются…")
+        const parts = []
+        if (String(info.family).length > 0 && String(info.family) !== "unknown")
+            parts.push(String(info.family))
+        parts.push(info.supportsSystem === true ? qsTr("system: да")
+                                                : qsTr("только user"))
+        return parts.join(" · ")
+    }
+
+    function modelCapabilityColor(profile) {
+        const _rev = sw.templateRevision
+        if (profile === null || profile === undefined)
+            return th.faint
+        const info = Templates.info(String(profile.providerId), String(profile.model || ""))
+        if (info.known !== true)
+            return th.faint
+        return info.supportsSystem === true ? th.ok : th.warn
+    }
+
+    // Детект шаблона для выбранной модели (кэш в C++, повторный вызов бесплатен).
+    function detectTemplate(providerId, model) {
+        const modelName = String(model || "").trim()
+        if (modelName.length === 0)
+            return
+        const provider = sw.profileById(String(providerId))
+        if (provider === null)
+            return
+        Templates.detect(String(provider.id), String(provider.type),
+                         String(provider.url), modelName)
+    }
+
     // Диагностика (P-13): просмотр лога запросов. logViewLevel — максимальная
     // подробность записей в просмотре (0 — только ошибки, 3 — с отладкой).
     property int logViewLevel: 3
@@ -772,6 +820,8 @@ Window {
         textFormReasoning.checked = p !== null ? !p.disableReasoning : false
         textFormPrompt.text = sw.textPromptOf(p)
         textFormPromptMode.currentIndex = sw.promptModeIndex(p !== null ? p.promptMode : "auto")
+        if (p !== null)
+            sw.detectTemplate(p.providerId, p.model)
         sw.textFormSyncing = false
     }
 
@@ -1249,6 +1299,8 @@ Window {
         imageFormPrompt.text = sw.imagePromptOf(p)
         imageFormFallbackPrompt.text = sw.imageFallbackPromptOf(p)
         sw.imageFormSyncing = false
+        if (p !== null)
+            sw.detectTemplate(p.providerId, p.model)
     }
 
     // Клик по чипу не снимает фокус с TextField — сохраняем форму вручную.
@@ -3721,8 +3773,22 @@ Window {
                                             if (p === null || index < 0 || index >= opts.length)
                                                 return
                                             sw.updateTextField(p.id, "model", opts[index])
+                                            sw.detectTemplate(p.providerId, opts[index])
                                         }
                                     }
+                                }
+
+                                // P-03: бейдж возможностей модели (семейство, system).
+                                Text {
+                                    Layout.fillWidth: true
+                                    Layout.leftMargin: 162
+                                    visible: !sw.textIsTranslator()
+                                             && sw.textCurrent !== null
+                                             && sw.modelCapabilityText(sw.textCurrent).length > 0
+                                    text: sw.modelCapabilityText(sw.textCurrent)
+                                    color: sw.modelCapabilityColor(sw.textCurrent)
+                                    font.pixelSize: 11
+                                    wrapMode: Text.WordWrap
                                 }
 
                                 Text {
@@ -4155,7 +4221,19 @@ Window {
                                                 if (p === null || index < 0 || index >= opts.length)
                                                     return
                                                 sw.updateImageField(p.id, "model", opts[index])
+                                                sw.detectTemplate(p.providerId, opts[index])
                                             }
+                                        }
+                                        // P-03: возможности модели (для картинок
+                                        // system не используется, но семейство видно).
+                                        Text {
+                                            Layout.fillWidth: true
+                                            visible: sw.imageCurrent !== null
+                                                     && sw.modelCapabilityText(sw.imageCurrent).length > 0
+                                            text: sw.modelCapabilityText(sw.imageCurrent)
+                                            color: sw.modelCapabilityColor(sw.imageCurrent)
+                                            font.pixelSize: 11
+                                            wrapMode: Text.WordWrap
                                         }
                                         Text {
                                             Layout.fillWidth: true
