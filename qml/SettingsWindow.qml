@@ -73,6 +73,31 @@ Window {
                          String(provider.url), modelName)
     }
 
+    // P-16: рекомендации по семейству модели. Сейчас только температура
+    // (top_p/top_k появятся с P-05). DeepSeek: 1.3 для V3, у R1 — 0.6.
+    function familyOf(profile) {
+        const _rev = sw.templateRevision
+        if (profile === null || profile === undefined)
+            return ""
+        const info = Templates.info(String(profile.providerId), String(profile.model || ""))
+        return info.known === true ? String(info.family) : ""
+    }
+
+    function recommendedTemperature(profile) {
+        const family = sw.familyOf(profile)
+        if (family === "gemma")
+            return 1.0
+        if (family === "qwen")
+            return 0.6
+        if (family === "llama")
+            return 0.6
+        if (family === "mistral" || family === "phi")
+            return 0.7
+        if (family === "deepseek")
+            return 1.3
+        return -1
+    }
+
     // Диагностика (P-13): просмотр лога запросов. logViewLevel — максимальная
     // подробность записей в просмотре (0 — только ошибки, 3 — с отладкой).
     property int logViewLevel: 3
@@ -3908,6 +3933,38 @@ Window {
                                     }
                                 }
 
+                                // P-16: рекомендация по семейству модели (из детекта
+                                // шаблона) + кнопка «Применить».
+                                FormRow {
+                                    label: ""
+                                    visible: !sw.textIsTranslator()
+                                             && sw.textCurrent !== null
+                                             && sw.recommendedTemperature(sw.textCurrent) > 0
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: qsTr("Рекомендуется для %1: %2")
+                                              .arg(sw.familyOf(sw.textCurrent))
+                                              .arg(sw.recommendedTemperature(sw.textCurrent))
+                                        color: th.faint
+                                        font.pixelSize: 11
+                                        wrapMode: Text.WordWrap
+                                    }
+                                    FormButton {
+                                        label: qsTr("Применить")
+                                        visible: sw.textCurrent !== null
+                                                 && Math.abs(Number(sw.textCurrent.temperature)
+                                                             - sw.recommendedTemperature(sw.textCurrent)) > 0.001
+                                        onClicked: {
+                                            const p = sw.textCurrent
+                                            if (p === null)
+                                                return
+                                            const value = sw.recommendedTemperature(p)
+                                            sw.updateTextField(p.id, "temperature", value)
+                                            textFormTemperature.text = String(value)
+                                        }
+                                    }
+                                }
+
                                 // reasoning-модели: галочка «Включить reasoning»;
                                 // пояснение — в тултип, строка остаётся в один ряд
                                 FormRow {
@@ -4300,6 +4357,36 @@ Window {
                                     HintTip {
                                         hoverSource: imageTemperatureHover
                                         text: qsTr("1.0 — перевод вместо транскрипции на Gemma и подобных; 0 — если модель стабильна (детерминированный результат)")
+                                    }
+                                }
+
+                                // P-16: рекомендация по семейству модели.
+                                FormRow {
+                                    label: ""
+                                    visible: sw.imageCurrent !== null
+                                             && sw.recommendedTemperature(sw.imageCurrent) > 0
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: qsTr("Рекомендуется для %1: %2")
+                                              .arg(sw.familyOf(sw.imageCurrent))
+                                              .arg(sw.recommendedTemperature(sw.imageCurrent))
+                                        color: th.faint
+                                        font.pixelSize: 11
+                                        wrapMode: Text.WordWrap
+                                    }
+                                    FormButton {
+                                        label: qsTr("Применить")
+                                        visible: sw.imageCurrent !== null
+                                                 && Math.abs(Number(sw.imageCurrent.temperature)
+                                                             - sw.recommendedTemperature(sw.imageCurrent)) > 0.001
+                                        onClicked: {
+                                            const p = sw.imageCurrent
+                                            if (p === null)
+                                                return
+                                            const value = sw.recommendedTemperature(p)
+                                            sw.updateImageField(p.id, "temperature", value)
+                                            imageFormTemperature.text = String(value)
+                                        }
                                     }
                                 }
 
