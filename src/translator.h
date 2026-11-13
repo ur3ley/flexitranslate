@@ -19,6 +19,7 @@ class QNetworkAccessManager;
 class QNetworkReply;
 class Secrets;
 class RequestLog;
+class ChatTemplate;
 
 class Translator : public QObject
 {
@@ -26,7 +27,7 @@ class Translator : public QObject
 
 public:
     explicit Translator(Secrets *secrets, RequestLog *log = nullptr,
-                        QObject *parent = nullptr);
+                        ChatTemplate *templates = nullptr, QObject *parent = nullptr);
     ~Translator() override;
 
     // providerId — id профиля провайдера (ключ в Secrets), type — тип провайдера
@@ -60,6 +61,8 @@ private:
         // 0..2; дефолт 0 — как было зашито до появления поля в профиле.
         double temperature = 0.0;
         int timeoutSec = 120;
+        // P-07: стоп-последовательности по семейству шаблона (может быть пусто).
+        QStringList stop;
         // Время отправки запроса — для записи в диагностический лог (P-13).
         qint64 startedMs = 0;
         QNetworkReply *reply = nullptr;
@@ -75,6 +78,7 @@ private:
 
     Secrets *m_secrets = nullptr;
     RequestLog *m_log = nullptr;
+    ChatTemplate *m_templates = nullptr;
     QNetworkAccessManager *m_nam = nullptr;
     QHash<QString, Request> m_requests;
     quint64 m_counter = 0;

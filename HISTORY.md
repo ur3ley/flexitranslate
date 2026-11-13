@@ -2,6 +2,17 @@
 
 ## Change Log
 
+### 2026-11-13 — P-07: стоп-последовательности по семейству шаблона
+- `aiStopSequences(family)` (`src/aimodel.h`): qwen `<|im_end|>`/`<|endoftext|>`, llama
+  `<|eot_id|>`/`<|end_of_text|>`, gemma `<end_of_turn>`, deepseek `<｜end▁of▁sentence｜>`/`###`,
+  mistral `</s>`, phi `<|end|>`/`<|user|>`; неизвестное семейство — ничего не отправляем.
+- Семейство из детекта P-02: `Translator` получил указатель на `ChatTemplate`. Тело запроса:
+  `stop` в корне (OpenAI-совместимые) или `options.stop` (нативный Ollama). В лог добавлено `stops`.
+- CLI `--translate-test` теперь сам запускает детект шаблона (ждёт до 2.5 с) — стопы и режим
+  промпта можно проверять без UI.
+- Проверено через прокси на Ollama: qwen3.8 → `stop: ["<|im_end|>", "<|endoftext|>"]`,
+  gemma4:e4b → `stop: ["<end_of_turn>"]`, переводы корректные.
+
 ### 2026-11-13 — P-03: бейдж возможностей модели у поля выбора
 - Под полем «Модель» в профилях текста и изображений: семейство и поддержка system из детекта
   `Templates.info()` — «qwen · system: да» (зелёным), «gemma · только user» (жёлтым),

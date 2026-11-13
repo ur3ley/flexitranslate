@@ -2,6 +2,7 @@
 #include "translator.h"
 
 #include "aimodel.h"
+#include "chattemplate.h"
 #include "requestlog.h"
 #include "secrets.h"
 
@@ -100,10 +101,12 @@ QString errorFromJson(const QJsonDocument &doc)
 
 } // namespace
 
-Translator::Translator(Secrets *secrets, RequestLog *log, QObject *parent)
+Translator::Translator(Secrets *secrets, RequestLog *log, ChatTemplate *templates,
+                       QObject *parent)
     : QObject(parent)
     , m_secrets(secrets)
     , m_log(log)
+    , m_templates(templates)
     , m_nam(new QNetworkAccessManager(this))
 {
 }
@@ -143,6 +146,11 @@ QString Translator::translate(const QString &providerId, const QString &type,
     request.prompt = prompt;
     request.text = text;
     request.systemPrompt = systemPrompt.trimmed();
+    // P-07: стоп-последовательности по семейству шаблона (детект — ChatTemplate).
+    if (m_templates != nullptr) {
+        const ChatTemplateInfo info = m_templates->cached(providerId, request.model);
+        request.stop = aiStopSequences(info.family);
+    }
     request.targetCode = targetCode.trimmed().toLower();
     // MT-провайдер без целевого языка работать не может: раньше молча
     // подставлялся «en» и пользователь получал не тот язык (B-05).
@@ -261,9 +269,15 @@ void Translator::sendRequest(const QString &id)
         if (request.type == QLatin1String("ollama")) {
             QJsonObject options;
             options.insert(QStringLiteral("temperature"), request.temperature);
+            if (!request.stop.isEmpty())
+                options.insert(QStringLiteral("stop"),
+                               QJsonArray::fromStringList(request.stop));
             body.insert(QStringLiteral("options"), options);
         } else {
             body.insert(QStringLiteral("temperature"), request.temperature);
+            if (!request.stop.isEmpty())
+                body.insert(QStringLiteral("stop"),
+                            QJsonArray::fromStringList(request.stop));
         }
         // Ключи отключения thinking: у каждого провайдера свои (B-08).
         const QJsonObject reasoning = aiReasoningFields(request.type, request.disableReasoning);
@@ -352,6 +366,7 @@ void Translator::handleReply(const QString &id, QNetworkReply *reply)
         fields.insert(QStringLiteral("temperature"), request.temperature);
         fields.insert(QStringLiteral("reasoning"), !request.disableReasoning);
         fields.insert(QStringLiteral("system"), !request.systemPrompt.isEmpty());
+        fields.insert(QStringLiteral("stops"), request.stop.size());
         if (!error.isEmpty())
             fields.insert(QStringLiteral("error"), error);
         else if (cleaned)

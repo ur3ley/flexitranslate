@@ -213,6 +213,26 @@ inline QString strippedUrlTails(const QString &url, const QLatin1String *tails, 
     return root;
 }
 
+// Стоп-последовательности по семейству шаблона (P-07): модель не должна
+// продолжать после конца реплики — экономим токены и держим формат.
+// Неизвестное семейство — пусто (не рискуем обрезать нормальный текст).
+inline QStringList aiStopSequences(const QString &family)
+{
+    if (family == QLatin1String("qwen"))
+        return {QStringLiteral("<|im_end|>"), QStringLiteral("<|endoftext|>")};
+    if (family == QLatin1String("llama"))
+        return {QStringLiteral("<|eot_id|>"), QStringLiteral("<|end_of_text|>")};
+    if (family == QLatin1String("gemma"))
+        return {QStringLiteral("<end_of_turn>")};
+    if (family == QLatin1String("deepseek"))
+        return {QStringLiteral("<｜end▁of▁sentence｜>"), QStringLiteral("###")};
+    if (family == QLatin1String("mistral"))
+        return {QStringLiteral("</s>")};
+    if (family == QLatin1String("phi"))
+        return {QStringLiteral("<|end|>"), QStringLiteral("<|user|>")};
+    return {};
+}
+
 // Корень Gemini API. Пользователи копируют из консоли Google разные варианты
 // (…/v1beta/openai/, …/v1beta, полный …/chat/completions), а пути у нативного
 // каталога и у совместимого слоя строятся от одного корня.

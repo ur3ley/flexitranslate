@@ -180,7 +180,8 @@ QString renderTestPrompt(const QString &sourceText, const QVariantMap &profile,
 
 // --translate-test "ТЕКСТ": активный (или первый) текстовый профиль, его
 // провайдер, один запрос через Translator. Печать TRANSLATE-OK/FAIL, код 0/4.
-int runTranslateTest(ConfigStore &config, Translator &translator, const QString &sourceText)
+int runTranslateTest(ConfigStore &config, Translator &translator, ChatTemplate &templates,
+                     const QString &sourceText)
 {
     const auto fail = [](const QString &error) {
         std::printf("TRANSLATE-FAIL: %s\n", qPrintable(error));
@@ -231,6 +232,22 @@ int runTranslateTest(ConfigStore &config, Translator &translator, const QString 
 
     if (url.trimmed().isEmpty())
         return fail(QStringLiteral("URL провайдера не задан"));
+
+    // P-02/P-07: в CLI детект шаблона не запускается из QML — определяем сами,
+    // иначе стоп-последовательности и авто-режим промпта останутся неизвестными.
+    if (!model.isEmpty()) {
+        QEventLoop templateLoop;
+        const QMetaObject::Connection connection = QObject::connect(
+            &templates, &ChatTemplate::detected, &templateLoop,
+            [&](const QString &detectedProvider, const QString &detectedModel) {
+                if (detectedProvider == providerId && detectedModel == model)
+                    templateLoop.quit();
+            });
+        QTimer::singleShot(2500, &templateLoop, &QEventLoop::quit);
+        templates.detect(providerId, type, url, model);
+        templateLoop.exec();
+        QObject::disconnect(connection);
+    }
 
     QString systemPrompt;
     const QString prompt = renderTestPrompt(sourceText, profile, config, &systemPrompt);
@@ -872,7 +889,7 @@ int main(int argc, char *argv[])
 
     // Перевод текста по активному профилю: HTTP-запросы и разбор ответа.
     // API-ключ синглтон берёт из Secrets по id провайдера.
-    Translator translator(&secrets, &requestLog);
+    Translator translator(&secrets, &requestLog, &templates);
     qmlRegisterSingletonInstance("FlexiTranslate", 1, 0, "Translator", &translator);
 
     // Распознавание текста на картинках: tesseract и/или vision-модель.
@@ -898,7 +915,8 @@ int main(int argc, char *argv[])
             std::fflush(stdout);
             return 4;
         }
-        return runTranslateTest(config, translator, testArgs.at(translateTestIndex + 1));
+        return runTranslateTest(config, translator, templates,
+                                testArgs.at(translateTestIndex + 1));
     }
 
     // --ocr-test PATH: проверка распознавания картинки без UI.
