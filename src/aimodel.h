@@ -84,6 +84,68 @@ inline AiResponseText aiResponseText(const QJsonDocument &doc)
     return result;
 }
 
+// Вступление, которое модели добавляют вопреки промпту. Список намеренно
+// короткий и проверяется по началу строки: реальный перевод, начинающийся с
+// «Перевод:», — куда более редкий случай, чем болтливая модель.
+inline bool isReplyPreamble(const QString &line)
+{
+    const QString lower = line.toLower();
+    // QStringLiteral: кириллица в QLatin1String сравнивалась бы побайтово.
+    static const QString patterns[] = {
+        QStringLiteral("here is the translation"),
+        QStringLiteral("here is the translated"),
+        QStringLiteral("here's the translation"),
+        QStringLiteral("translated text:"),
+        QStringLiteral("translation:"),
+        QStringLiteral("вот перевод"),
+        QStringLiteral("перевод:"),
+        QStringLiteral("перевод текста:"),
+        QStringLiteral("перевод на"),
+    };
+    for (const QString &pattern : patterns) {
+        if (lower.startsWith(pattern))
+            return true;
+    }
+    return false;
+}
+
+// Пост-фильтр ответа (B-03/P-06): снимает парную ```-обёртку и типовое
+// вступление отдельной строкой. Всё остальное не трогаем — срезать
+// «I hope this helps» агрессивнее, чем нужно, и легко потерять часть текста.
+inline QString aiCleanReply(const QString &raw)
+{
+    QString text = raw.trimmed();
+    // Обёртка и вступление могут идти в любом порядке («Here is…» + ```).
+    for (int pass = 0; pass < 2; ++pass) {
+        if (text.startsWith(QLatin1String("```"))) {
+            const int firstBreak = text.indexOf(QLatin1Char('\n'));
+            if (firstBreak > 0) {
+                QString body = text.mid(firstBreak + 1).trimmed();
+                // Незакрытую обёртку не трогаем: модель могла начать с кода.
+                if (body.endsWith(QLatin1String("```"))) {
+                    body.chop(3);
+                    body = body.trimmed();
+                    if (!body.isEmpty())
+                        text = body;
+                }
+            }
+        }
+
+        const int lineEnd = text.indexOf(QLatin1Char('\n'));
+        if (lineEnd <= 0)
+            break;
+        const QString firstLine = text.left(lineEnd).trimmed();
+        const QString rest = text.mid(lineEnd + 1).trimmed();
+        if (!rest.isEmpty() && firstLine.endsWith(QLatin1Char(':'))
+            && firstLine.length() <= 80 && isReplyPreamble(firstLine)) {
+            text = rest;
+            continue;
+        }
+        break;
+    }
+    return text;
+}
+
 // Корень Gemini API. Пользователи копируют из консоли Google разные варианты
 // (…/v1beta/openai/, …/v1beta, полный …/chat/completions), а пути у нативного
 // каталога и у совместимого слоя строятся от одного корня.

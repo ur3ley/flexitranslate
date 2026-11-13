@@ -421,8 +421,8 @@ void Ocr::handleVisionReply(const QString &id, QNetworkReply *reply)
             error = QCoreApplication::translate("Ocr", "некорректный ответ: %1")
                         .arg(parseError.errorString());
         } else {
-            text = aiResponseText(doc).text;
-            if (text.trimmed().isEmpty()) {
+            text = aiCleanReply(aiResponseText(doc).text);
+            if (text.isEmpty()) {
                 text.clear();
                 error = QCoreApplication::translate("Ocr", "модель не вернула текст");
             }
@@ -707,11 +707,11 @@ void Ocr::handlePostReply(const QString &id, QNetworkReply *reply)
         QJsonParseError parseError{};
         const QJsonDocument doc = QJsonDocument::fromJson(payload, &parseError);
         if (parseError.error == QJsonParseError::NoError)
-            text = aiResponseText(doc).text;
+            text = aiCleanReply(aiResponseText(doc).text);
     }
 
     // Пост-обработка — необязательный шаг: при ошибке отдаём сырой OCR-текст.
-    if (text.trimmed().isEmpty()) {
+    if (text.isEmpty()) {
         finishOk(id, m_requests.value(id).ocrText);
         return;
     }

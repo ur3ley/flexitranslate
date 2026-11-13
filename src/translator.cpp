@@ -302,8 +302,8 @@ void Translator::handleReply(const QString &id, QNetworkReply *reply)
             text = doc.object().value(QLatin1String("translation")).toString();
         } else {
             const AiResponseText answer = aiResponseText(doc);
-            text = answer.text;
-            if (text.trimmed().isEmpty() && answer.reasoningOnly)
+            text = aiCleanReply(answer.text);
+            if (text.isEmpty() && answer.reasoningOnly)
                 error = QCoreApplication::translate("Translator",
                                                     "модель вернула только рассуждения");
         }
