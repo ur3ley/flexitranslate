@@ -26,9 +26,22 @@
 namespace {
 
 // Дефолтный промпт перевода (английский, как на референсе). Исходный язык модель
-// определяет сама — в шаблоне только целевой язык и текст.
-// Подстановки: {target_lang}, {target_code}, {text}.
+// определяет сама — в шаблоне только целевой язык; исходный текст приложение
+// дописывает в конец само, поэтому маркер {text} в дефолте не нужен.
+// Подстановки: {target_lang}, {target_code}, необязательный {text}.
 QString builtinTextPrompt()
+{
+    return QStringLiteral(
+        "You are a professional source text to {target_lang} ({target_code}) translator. "
+        "Your goal is to accurately convey the meaning and nuances of the original text "
+        "while adhering to {target_lang} grammar, vocabulary, and cultural sensitivities.\n"
+        "Produce only the {target_lang} translation, without any additional explanations "
+        "or commentary. Please translate the following source text into {target_lang}:");
+}
+
+// Прежний дефолт с маркером {text} в конце: нужен, чтобы заменить его у профилей,
+// где он сохранился как значение поля (иначе пользователь видел бы тег в форме).
+QString legacyTextPromptWithTag()
 {
     return QStringLiteral(
         "You are a professional source text to {target_lang} ({target_code}) translator. "
@@ -569,7 +582,8 @@ void ConfigStore::migrateTextProfiles()
     // Дефолтный промпт живёт отдельным ключом: кнопка «Сбросить промпт» и новые
     // профили берут его отсюда (seedDefaults добавляет ключ только новым базам).
     QString defaultPrompt = value(QStringLiteral("text.defaultPrompt"), QString()).toString();
-    if (defaultPrompt.isEmpty() || defaultPrompt == legacyTextPrompt()) {
+    if (defaultPrompt.isEmpty() || defaultPrompt == legacyTextPrompt()
+        || defaultPrompt == legacyTextPromptWithTag()) {
         defaultPrompt = builtinTextPrompt();
         setValue(QStringLiteral("text.defaultPrompt"), defaultPrompt);
     }
@@ -673,6 +687,10 @@ void ConfigStore::migrateTextProfiles()
             map.insert(QStringLiteral("prompt"), defaultPrompt);
         if (map.value(QStringLiteral("prompt")).toString() == legacyTextPrompt())
             map.insert(QStringLiteral("prompt"), defaultPrompt);
+        // Дефолт с маркером {text}: возвращаем к «пусто» — форма покажет новый
+        // дефолт, и тег не будет висеть в поле (P-01 работает и без маркера).
+        if (map.value(QStringLiteral("prompt")).toString() == legacyTextPromptWithTag())
+            map.insert(QStringLiteral("prompt"), QString());
         // Gemini отдаёт имена вида «models/gemini-2.5-flash»: профиль мог
         // сохранить такой id, а chat/completions ждёт короткое имя.
         const QString savedModel = map.value(QStringLiteral("model")).toString();

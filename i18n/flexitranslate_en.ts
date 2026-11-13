@@ -701,7 +701,7 @@
         <translation>General</translation>
     </message>
     <message>
-        <location filename="../src/configstore.cpp" line="606"/>
+        <location filename="../src/configstore.cpp" line="620"/>
         <source>Перевод</source>
         <translation>Translation</translation>
     </message>
@@ -726,8 +726,8 @@
     <message>
         <location filename="../qml/SettingsWindow.qml" line="2581"/>
         <location filename="../qml/SettingsWindow.qml" line="2645"/>
-        <location filename="../src/configstore.cpp" line="203"/>
-        <location filename="../src/configstore.cpp" line="868"/>
+        <location filename="../src/configstore.cpp" line="216"/>
+        <location filename="../src/configstore.cpp" line="886"/>
         <source>Изображения</source>
         <translation>Images</translation>
     </message>
@@ -907,6 +907,11 @@
         <location filename="../qml/SettingsWindow.qml" line="3890"/>
         <source>Авто: system-часть уходит отдельно, если chat template модели её поддерживает (определяется по /api/show, /props). Gemma — только User. Текст после {text} остаётся в user-сообщении</source>
         <translation>Auto: the system part is sent separately if the model chat template supports it (detected via /api/show, /props). Gemma — user only. Text after {text} stays in the user message</translation>
+    </message>
+    <message>
+        <location filename="../qml/SettingsWindow.qml" line="3940"/>
+        <source>Подстановки: {target_lang}, {target_code}. Исходный текст добавляется в конец автоматически; {text} в шаблоне не нужен — он только задаёт место, если текст надо обернуть или поставить в середину</source>
+        <translation>Placeholders: {target_lang}, {target_code}. The source text is appended automatically; {text} is optional — it only sets the position if the text must be wrapped or placed in the middle</translation>
     </message>
     <message>
         <location filename="../qml/SettingsWindow.qml" line="3991"/>
@@ -1158,11 +1163,6 @@
         <location filename="../qml/SettingsWindow.qml" line="3917"/>
         <source>Пусто — используется промпт по умолчанию</source>
         <translation>Empty — the default prompt is used</translation>
-    </message>
-    <message>
-        <location filename="../qml/SettingsWindow.qml" line="3940"/>
-        <source>Подстановки: {target_lang}, {target_code}, {text}</source>
-        <translation>Placeholders: {target_lang}, {target_code}, {text}</translation>
     </message>
     <message>
         <location filename="../qml/SettingsWindow.qml" line="3946"/>
