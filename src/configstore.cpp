@@ -2,6 +2,7 @@
 #include "configstore.h"
 
 #include "aimodel.h"
+#include "providertypes.h"
 #include "providerprobe.h"
 
 #include <QDateTime>
@@ -546,6 +547,23 @@ QString ConfigStore::directory() const
     return QFileInfo(m_dbPath).absolutePath();
 }
 
+QVariantList ConfigStore::providerTypes() const
+{
+    QVariantList list;
+    for (const ProviderTypeInfo &info : ::providerTypes()) {
+        list.append(QVariantMap{
+            {QStringLiteral("id"), info.id},
+            {QStringLiteral("label"), info.label},
+            {QStringLiteral("category"), info.category},
+            {QStringLiteral("defaultName"), info.defaultName},
+            {QStringLiteral("defaultUrl"), info.defaultUrl},
+            {QStringLiteral("defaultPath"), info.defaultPath},
+            {QStringLiteral("reasoning"), info.reasoning},
+        });
+    }
+    return list;
+}
+
 void ConfigStore::migrateTextProfiles()
 {
     // Дефолтный промпт живёт отдельным ключом: кнопка «Сбросить промпт» и новые
@@ -672,11 +690,7 @@ void ConfigStore::migrateImageProfiles()
 
     // Профиль изображений — только ИИ-провайдер: tesseract теперь отдельный
     // профиль провайдера категории OCR и в image-профиль не попадает.
-    const auto isAiType = [](const QString &type) {
-        return type == QLatin1String("ollama") || type == QLatin1String("fastflowlm")
-            || type == QLatin1String("lmstudio") || type == QLatin1String("openai")
-            || type == QLatin1String("gemini") || type == QLatin1String("custom");
-    };
+    const auto isAiType = [](const QString &type) { return providerTypeServesAi(type); };
     const QVariantList providers =
         value(QStringLiteral("providers.profiles"), QVariantList{}).toList();
     QString providerId;
@@ -720,11 +734,7 @@ void ConfigStore::normalizeImageProfiles()
     QVariantList profiles =
         value(QStringLiteral("image.profiles"), QVariantList{}).toList();
 
-    const auto isAiType = [](const QString &type) {
-        return type == QLatin1String("ollama") || type == QLatin1String("fastflowlm")
-            || type == QLatin1String("lmstudio") || type == QLatin1String("openai")
-            || type == QLatin1String("gemini") || type == QLatin1String("custom");
-    };
+    const auto isAiType = [](const QString &type) { return providerTypeServesAi(type); };
     // Профиль изображений допустим и на MT-провайдере (LibreTranslate/Lingva):
     // тогда vision не используется — Tesseract читает текст, Translator переводит.
     const auto isVisionOrMtType = [&isAiType](const QString &type) {

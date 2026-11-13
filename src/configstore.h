@@ -33,6 +33,11 @@ public:
     // Каталог данных (там же БД и диагностический лог) — для кнопки «Открыть папку».
     Q_INVOKABLE QString directory() const;
 
+    // Реестр типов провайдеров (src/providertypes.cpp): QML берёт отсюда
+    // подписи, категорию и значения по умолчанию вместо собственных литералов.
+    Q_PROPERTY(QVariantList providerTypes READ providerTypes CONSTANT)
+    QVariantList providerTypes() const;
+
     // Дефолтные промпты — единственный источник для QML и CLI (P-14):
     // форма настроек и главное окно не держат своих копий шаблонов.
     Q_INVOKABLE QString defaultTextPrompt() const;

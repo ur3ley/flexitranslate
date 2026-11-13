@@ -213,18 +213,11 @@ Window {
     }
 
     // Типы по категориям: от категории зависит набор полей формы.
-    readonly property var providerTypeKeys: ["ollama", "fastflowlm", "lmstudio", "openai", "gemini",
-                                             "piper", "edge-tts", "qt-tts", "whispercpp",
-                                             "libretranslate", "lingva", "tesseract", "custom"]
-    readonly property var providerTypeLabels: [qsTr("ИИ · Ollama"), qsTr("ИИ · FastFlowLM"),
-                                               qsTr("ИИ · LM Studio"), qsTr("ИИ · OpenAI-совместимый"),
-                                               qsTr("ИИ · Gemini"),
-                                               qsTr("TTS · Piper"), qsTr("TTS · edge-tts"),
-                                               qsTr("TTS · Qt (системный)"),
-                                               qsTr("STT · whisper.cpp"),
-                                               qsTr("Перевод · LibreTranslate"), qsTr("Перевод · Lingva"),
-                                               qsTr("OCR · Tesseract"),
-                                               qsTr("Другое · свой URL")]
+    // Типы провайдеров — из реестра C++ (src/providertypes.cpp): здесь больше
+    // нет литералов, новый тип добавляется в одном месте.
+    readonly property var providerTypes: Config.providerTypes
+    readonly property var providerTypeKeys: providerTypes.map(function (t) { return t.id })
+    readonly property var providerTypeLabels: providerTypes.map(function (t) { return t.label })
 
     readonly property var providerProfiles: {
         sw.providerRevision
@@ -250,27 +243,18 @@ Window {
     }
 
     function categoryOfType(type) {
-        switch (type) {
-        case "ollama":
-        case "fastflowlm":
-        case "lmstudio":
-        case "openai":
-        case "gemini":
-            return "ai"
-        case "piper":
-        case "edge-tts":
-        case "qt-tts":
-            return "tts"
-        case "whispercpp":
-            return "stt"
-        case "libretranslate":
-        case "lingva":
-            return "translation"
-        case "tesseract":
-            return "ocr"
-        default:
-            return "other"
+        const info = sw.providerTypeInfo(type)
+        return info !== null ? String(info.category) : "other"
+    }
+
+    // Запись реестра по id типа (null — неизвестный тип).
+    function providerTypeInfo(type) {
+        const list = sw.providerTypes
+        for (let i = 0; i < list.length; ++i) {
+            if (String(list[i].id) === String(type))
+                return list[i]
         }
+        return null
     }
 
     // Читает providers.profiles и приводит записи к полному набору полей:
@@ -787,7 +771,8 @@ Window {
         const provider = sw.profileById(String(providerId))
         if (provider === null)
             return false
-        return String(provider.type) !== "lmstudio" && String(provider.type) !== "custom"
+        const info = sw.providerTypeInfo(String(provider.type))
+        return info !== null && info.reasoning === true
     }
 
     function textReasoningSupported() {
@@ -2040,46 +2025,23 @@ Window {
     }
 
     function providerDefaultName(type, number) {
-        switch (type) {
-        case "ollama": return "Ollama"
-        case "fastflowlm": return "FastFlowLM"
-        case "lmstudio": return "LM Studio"
-        case "openai": return qsTr("OpenAI-совместимый")
-        case "gemini": return "Gemini"
-        case "piper": return "Piper"
-        case "edge-tts": return "edge-tts"
-        case "qt-tts": return qsTr("Qt (системный)")
-        case "whispercpp": return "whisper.cpp"
-        case "libretranslate": return "LibreTranslate"
-        case "lingva": return "Lingva"
-        case "tesseract": return "Tesseract"
-        default: return qsTr("Провайдер %1").arg(number)
-        }
+        const info = sw.providerTypeInfo(type)
+        if (info !== null && String(info.defaultName).length > 0)
+            return String(info.defaultName)
+        return qsTr("Провайдер %1").arg(number)
     }
 
     function providerDefaultUrl(type) {
-        switch (type) {
-        case "ollama": return "http://127.0.0.1:11434"
-        case "fastflowlm": return "http://127.0.0.1:8082"
-        case "lmstudio": return "http://127.0.0.1:1234"
-        case "gemini": return "https://generativelanguage.googleapis.com"
-        case "libretranslate": return "http://127.0.0.1:5000"
-        case "lingva": return "http://127.0.0.1:3000"
-        default: return ""
-        }
+        const info = sw.providerTypeInfo(type)
+        return info !== null ? String(info.defaultUrl) : ""
     }
 
     // TTS/STT/OCR: пусто в поле — C++ ищет piper / edge-tts / whisper-cli /
     // tesseract в PATH, но при добавлении подставляем имя явно, чтобы его
     // было видно в форме.
     function providerDefaultPath(type) {
-        switch (type) {
-        case "piper": return "piper"
-        case "edge-tts": return "edge-tts"
-        case "whispercpp": return "whisper-cli"
-        case "tesseract": return "tesseract"
-        default: return ""
-        }
+        const info = sw.providerTypeInfo(type)
+        return info !== null ? String(info.defaultPath) : ""
     }
 
     // Языки OCR по умолчанию: rus+eng, если оба есть в tessdata; иначе первый
