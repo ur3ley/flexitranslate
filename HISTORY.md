@@ -2,6 +2,20 @@
 
 ## Change Log
 
+### 2026-11-13 — B-08/P-08: выключение reasoning по провайдерам + замер
+- Замер на Ollama 0.40.16 (`qwen3.8:latest`, 27B Q4): `reasoning_effort: "none"` на
+  OpenAI-совместимом слое работает — 276 → 21 токен, 15.2 → 6.0 с. Нативный `think: false`
+  даёт то же (5.8 с), но в compat его игнорируют (276 токенов) — это и есть «известный ключ
+  Ollama», он живёт только на `/api/chat`.
+- Новый `aiReasoningFields(type, disable)` в `src/aimodel.h`: `ollama`/`gemini`/`openai` →
+  `reasoning_effort: "none"`; `fastflowlm` → `think: false` **и** `reasoning_effort` (FLM
+  запоминает настройку у модели, поэтому шлём в каждом запросе); `lmstudio`/`custom` — ничего.
+- В форме настроек (текст и изображения) переключатель «Включить reasoning» неактивен для
+  LM Studio и «своего URL» с пояснением в подсказке: не обещаем то, что провайдер не принимает.
+- `docs/PROVIDERS-REASONING.md` — матрица по провайдерам со ссылками на документацию,
+  результаты замера и рецепт проверки конкретной модели через curl.
+- Сборка, `qmllint`, `ctest`, запуск приложения — без ошибок.
+
 ### 2026-11-13 — B-10/P-18: единое контекстное меню для всех текстовых полей
 - Новый компонент `qml/ContextTextMenu.qml`: одинаковые пункты и иконки темы (`icon.name`:
   `edit-undo`, `edit-redo`, `edit-cut`, `edit-copy`, `edit-paste`, `edit-delete`, `edit-select-all`),

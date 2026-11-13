@@ -244,8 +244,10 @@ void Translator::sendRequest(const QString &id)
         body.insert(QStringLiteral("messages"), messages);
         body.insert(QStringLiteral("temperature"), request.temperature);
         body.insert(QStringLiteral("stream"), false);
-        if (request.disableReasoning)
-            body.insert(QStringLiteral("reasoning_effort"), QStringLiteral("none"));
+        // Ключи отключения thinking: у каждого провайдера свои (B-08).
+        const QJsonObject reasoning = aiReasoningFields(request.type, request.disableReasoning);
+        for (auto it = reasoning.begin(); it != reasoning.end(); ++it)
+            body.insert(it.key(), it.value());
 
         if (!key.isEmpty())
             networkRequest.setRawHeader("Authorization", "Bearer " + key.toUtf8());

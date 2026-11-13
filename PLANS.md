@@ -68,8 +68,11 @@
 - Нужен per-provider набор (ChatML/`eot_id`/`<end_of_turn>`), связан с P-02.
 
 ### P-08. Честное выключение «размышлений»
-- `reasoning_effort:"none"` игнорируется большинством серверов. Рычаги: `chat_template_kwargs:{enable_thinking:false}` (vLLM/llama.cpp) или `/no_think` (Qwen3).
-- Требует знания семейства → зависит от P-02 (C-2).
+- **Сделано 2026-11-13:** ключи по типу провайдера (`aiReasoningFields()`): Ollama/Gemini/OpenAI —
+  `reasoning_effort:"none"`, FastFlowLM — `think:false` + effort; LM Studio/custom — не отправляем и
+  выключаем переключатель в UI. Замер и источники — `docs/PROVIDERS-REASONING.md`.
+- Осталось: модели, которые не умеют выключать thinking (Gemini 3.x/2.5 Pro, FLM `*-tk`), —
+  это уровень модели, а не провайдера: решается вместе с реестром возможностей (`P-03`).
 
 ### P-12. Подготовка изображения перед отправкой
 - Сейчас уходит сырой файл base64 без resize/JPEG (`ocr.cpp:373-379`). Большие фото → 400/таймаут.

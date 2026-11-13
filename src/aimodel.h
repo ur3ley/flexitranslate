@@ -146,6 +146,34 @@ inline QString aiCleanReply(const QString &raw)
     return text;
 }
 
+// Ключи отключения «размышлений» по типу провайдера (B-08). Матрица и ссылки
+// на документацию — docs/PROVIDERS-REASONING.md:
+//  * ollama     — OpenAI-слой принимает reasoning_effort: "none" (проверено на
+//                 0.40.16: 276 → 21 токен); think: false этот слой игнорирует.
+//  * fastflowlm — FLM-расширение think: false (настройка «липнет» к модели,
+//                 поэтому шлём в каждом запросе) плюс reasoning_effort.
+//  * gemini     — reasoning_effort: "none" отключает thinking только у 2.5;
+//                 у 2.5 Pro и 3.x выключить нельзя.
+//  * openai     — reasoning_effort: "none" (где модель поддерживает значение).
+//  * lmstudio, custom — документированного способа нет: поля не отправляем,
+//                 в форме настроек переключатель недоступен.
+inline QJsonObject aiReasoningFields(const QString &type, bool disable)
+{
+    if (!disable)
+        return {};
+    if (type == QLatin1String("fastflowlm")) {
+        return QJsonObject{
+            {QStringLiteral("reasoning_effort"), QStringLiteral("none")},
+            {QStringLiteral("think"), false},
+        };
+    }
+    if (type == QLatin1String("ollama") || type == QLatin1String("openai")
+        || type == QLatin1String("gemini")) {
+        return QJsonObject{{QStringLiteral("reasoning_effort"), QStringLiteral("none")}};
+    }
+    return {};
+}
+
 // Корень Gemini API. Пользователи копируют из консоли Google разные варианты
 // (…/v1beta/openai/, …/v1beta, полный …/chat/completions), а пути у нативного
 // каталога и у совместимого слоя строятся от одного корня.

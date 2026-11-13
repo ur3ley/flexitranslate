@@ -720,6 +720,26 @@ Window {
                                  : qsTr("Не найден: %1").arg(id)
     }
 
+    // Отключение reasoning поддерживают не все провайдеры
+    // (docs/PROVIDERS-REASONING.md): LM Studio и «свой URL» не принимают
+    // документированных ключей, поэтому переключатель там неактивен.
+    function reasoningSupportedFor(providerId) {
+        const provider = sw.profileById(String(providerId))
+        if (provider === null)
+            return false
+        return String(provider.type) !== "lmstudio" && String(provider.type) !== "custom"
+    }
+
+    function textReasoningSupported() {
+        const p = sw.textCurrent
+        return p !== null && sw.reasoningSupportedFor(p.providerId)
+    }
+
+    function imageReasoningSupported() {
+        const p = sw.imageCurrent
+        return p !== null && sw.reasoningSupportedFor(p.providerId)
+    }
+
     function openAddTextDialog() {
         const fallback = qsTr("Перевод %1").arg(sw.textProfiles.length + 1)
         addTextName.text = fallback
@@ -3767,6 +3787,7 @@ Window {
                                     visible: !sw.textIsTranslator()
                                     ThemedCheckBox {
                                         id: textFormReasoning
+                                        enabled: sw.textReasoningSupported()
                                         onToggled: {
                                             const p = sw.textCurrent
                                             if (p !== null)
@@ -3777,7 +3798,9 @@ Window {
                                     HoverHandler { id: textReasoningHover }
                                     HintTip {
                                         hoverSource: textReasoningHover
-                                        text: qsTr("Для reasoning-моделей: модель сначала обдумывает ответ — точнее на сложных языках, но медленнее и дороже")
+                                        text: sw.textReasoningSupported()
+                                              ? qsTr("Для reasoning-моделей: модель сначала обдумывает ответ — точнее на сложных языках, но медленнее и дороже")
+                                              : qsTr("Этот провайдер не принимает параметр отключения reasoning (LM Studio, «свой URL») — переключатель недоступен")
                                     }
                                 }
 
@@ -4122,6 +4145,7 @@ Window {
                                     visible: !sw.imageIsTranslator()
                                     ThemedCheckBox {
                                         id: imageFormReasoning
+                                        enabled: sw.imageReasoningSupported()
                                         onToggled: {
                                             const p = sw.imageCurrent
                                             if (p === null || sw.imageFormSyncing)
@@ -4133,7 +4157,9 @@ Window {
                                     HoverHandler { id: imageReasoningHover }
                                     HintTip {
                                         hoverSource: imageReasoningHover
-                                        text: qsTr("Для reasoning-моделей: модель сначала обдумывает ответ — точнее на сложных языках, но медленнее и дороже")
+                                        text: sw.imageReasoningSupported()
+                                              ? qsTr("Для reasoning-моделей: модель сначала обдумывает ответ — точнее на сложных языках, но медленнее и дороже")
+                                              : qsTr("Этот провайдер не принимает параметр отключения reasoning (LM Studio, «свой URL») — переключатель недоступен")
                                     }
                                 }
 
