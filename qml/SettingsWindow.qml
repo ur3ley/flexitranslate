@@ -42,6 +42,30 @@ Window {
         logTextArea.deselect()
     }
 
+    // Подсказка раздела «Диагностика» под текущий выбор, а не список всех
+    // вариантов через запятую: видно, что именно попадёт в файл.
+    function logLevelHint() {
+        sw.logRevision
+        const level = RequestLog.level()
+        if (level <= 0)
+            return qsTr("Только неудачи: сеть, таймаут, HTTP-ошибка, пустой ответ")
+        if (level === 1)
+            return qsTr("Ошибки и предупреждения: плюс чистка ответа и пустая пост-обработка OCR")
+        if (level === 2)
+            return qsTr("Каждый запрос: endpoint, модель, статус, время, температура, reasoning")
+        return qsTr("Плюс промпт и сырой ответ модели — в файл попадают тексты")
+    }
+
+    function logViewHint() {
+        if (sw.logViewLevel <= 0)
+            return qsTr("Только записи уровня ERROR")
+        if (sw.logViewLevel === 1)
+            return qsTr("ERROR и WARN — неудачи и оговорки")
+        if (sw.logViewLevel === 2)
+            return qsTr("Все записи, кроме промпта и ответа")
+        return qsTr("Все записи; промпт и ответ — если писались на уровне «Отладка»")
+    }
+
     // Полный список языков передаёт главное окно (Main.qml).
     property var languageTable: []
     // Языки, показываемые без сохранённого набора (прежний список).
@@ -4513,7 +4537,7 @@ Window {
 
                         SettingCard {
                             label: qsTr("Уровень записи")
-                            hint: qsTr("Ошибки — только неудачи; Отладка — плюс промпт и сырой ответ модели")
+                            hint: sw.logLevelHint()
                             ThemedCombo {
                                 theme: th
                                 Layout.preferredWidth: 220
@@ -4542,7 +4566,7 @@ Window {
 
                         SettingCard {
                             label: qsTr("Просмотр")
-                            hint: qsTr("Последние 200 записей; фильтр — по уровню значимости")
+                            hint: sw.logViewHint()
                             ThemedCombo {
                                 theme: th
                                 Layout.preferredWidth: 260
