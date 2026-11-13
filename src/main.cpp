@@ -34,6 +34,7 @@
 #include <QVariantMap>
 
 #include "configstore.h"
+#include "chattemplate.h"
 #include "fileservice.h"
 #include "ocr.h"
 #include "providerprobe.h"
@@ -841,6 +842,11 @@ int main(int argc, char *argv[])
     // включается в настройках, уровни ERROR..DEBUG.
     RequestLog requestLog(&config);
     qmlRegisterSingletonInstance("FlexiTranslate", 1, 0, "RequestLog", &requestLog);
+
+    // Определение chat template модели (P-02): Ollama /api/show, llama.cpp /props,
+    // vLLM /tokenizer_info; результат кэшируется и пишется в лог.
+    ChatTemplate templates(&requestLog);
+    qmlRegisterSingletonInstance("FlexiTranslate", 1, 0, "Templates", &templates);
 
     // Перевод текста по активному профилю: HTTP-запросы и разбор ответа.
     // API-ключ синглтон берёт из Secrets по id провайдера.

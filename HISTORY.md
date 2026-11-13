@@ -2,6 +2,21 @@
 
 ## Change Log
 
+### 2026-11-13 — P-02: детект chat template по HTTP
+- Новый `src/chattemplate.h/.cpp` (синглтон `Templates`): Ollama `POST /api/show` (берём `template`,
+  а в новых версиях — `renderer`/`parser`), llama.cpp `GET /props`, vLLM `GET /tokenizer_info`
+  (второй запрос, если `/props` ответил 404). LM Studio/FastFlowLM/Gemini и облачные URL — только
+  эвристика по имени модели, к чужим серверам не ходим. Кэш в памяти по `providerId+model`.
+- Классификация: семейство (qwen/gemma/llama/deepseek/mistral/phi) и `supportsSystem` — Gemma
+  system-роль не поддерживает (ошибка или склейка с user), остальные с явной ролью system — да.
+  Результат пишется в диагностический лог записью `template` (семейство, system, источник, endpoint).
+- Запуск: `Main.qml` вызывает `Templates.detect()` при старте и при изменении профилей — для всех
+  профилей текста и изображений с выбранной моделью.
+- Проверено: живой Ollama (`qwen3.8` → qwen/system=true через renderer, `gemma4:e4b` → gemma/
+  system=false); llama.cpp и vLLM — на тестовом HTTP-сервере (`/props`, затем `/tokenizer_info`).
+- Готово для P-01: `Templates.info(providerId, model)` и `ChatTemplate::cached()` отдают
+  `family`/`supportsSystem`/`source`.
+
 ### 2026-11-13 — шаг 1: единый реестр типов провайдеров
 - Новый `src/providertypes.h/.cpp`: список типов как данные — `id`, подпись (переводится),
   категория (`ai`/`translation`/`tts`/`stt`/`ocr`/`other`), `defaultName`, `defaultUrl`,

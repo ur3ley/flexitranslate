@@ -25,6 +25,7 @@ ApplicationWindow {
     // Config.value() не реактивен: счётчик правок text.* — повод перечитать
     // профили, активный профиль и язык результата.
     property int profileRevision: 0
+    onProfileRevisionChanged: win.detectChatTemplates()
     // Счётчик правок ui.resultLanguages: фильтр языков результата перечитывается.
     property int resultLanguagesRevision: 0
     // Статусы провайдеров (как в настройках): probe в главном окне, чтобы
@@ -337,6 +338,7 @@ ApplicationWindow {
         win.height = winH
         win.sizeRestored = true
         win.applyTheme()
+        win.detectChatTemplates()
 
         const startMinimized = Config.value("ui.startMinimized", false)
         const forceShow = args.indexOf("--show") >= 0 || args.indexOf("--grab") >= 0
@@ -1434,6 +1436,24 @@ ApplicationWindow {
                 return list[i]
         }
         return null
+    }
+
+    // P-02: определить chat template моделей из профилей (текст и картинки).
+    // Запросы идут только к локальным серверам; результат кэшируется в C++ и
+    // пишется в лог «Диагностики». Используется будущим разрезом промпта (P-01).
+    function detectChatTemplates() {
+        const profiles = win.textProfiles.concat(win.imageProfiles)
+        for (let i = 0; i < profiles.length; ++i) {
+            const profile = profiles[i]
+            const model = String(profile.model || "").trim()
+            if (model.length === 0)
+                continue
+            const provider = win.providerById(profile.providerId)
+            if (provider === null)
+                continue
+            Templates.detect(String(provider.id), String(provider.type),
+                             String(provider.url), model)
+        }
     }
 
     // ---------- статусы провайдеров (probe как в настройках) ----------

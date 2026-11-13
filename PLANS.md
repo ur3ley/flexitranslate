@@ -31,30 +31,25 @@
 ### P-01. Разрез промпта: system / user
 - Один шаблон, граница по `{text}`: до — system-часть, `{text}` и после — user. Режимы: авто/система/user.
 - Зачем: Gemma 2 падает на system-роли, Gemma 3 её молча склеивает с user — сейчас всё уходит
-  одним user-сообщением, что для части моделей хуже.
+  одним user-сообщением, что для части моделей хуже. Уже есть детект (`P-02`): `supportsSystem`.
 - Детали и крайние случаи: `PROMPT-DELIVERY.md` §3. Связано с C-2, C-6.
 
-### P-02. Детект chat template по HTTP
-- Ollama `POST /api/show` (`template`), llama.cpp `GET /props` (`chat_template`), vLLM
-  `GET /tokenizer_info`; LM Studio/fastflowlm — только эвристика по имени модели.
-- Regex-признаки и стоимость: `PROMPT-DELIVERY.md` §7. Кэш по `provider+model`. Связано с C-3.
+### P-03. UI: бейдж возможностей + селектор режима
+- Бейдж рядом с полем модели (🟢/⚪/🟡/⚫/⛔) + сегмент «Авто/Система/User» в «Дополнительно».
+- Данные для бейджа уже есть: `Templates.info(providerId, model)` (`family`, `supportsSystem`,
+  `source`). `PROMPT-DELIVERY.md` §6. Делать после P-01.
+
+### P-07. `stop`-последовательности
+- Сейчас не отправляются вообще. Дешёвый способ держать формат + экономия токенов.
+- Набор по семейству шаблона теперь можно брать из детекта P-02 (ChatML/<|eot_id|>/<end_of_turn>).
 
 ---
 
 ## Обсуждено, ждёт очереди
 
-### P-03. UI: бейдж возможностей + селектор режима
-- Бейдж рядом с полем модели (🟢/⚪/🟡/⚫/⛔) + сегмент «Авто/Система/User» в «Дополнительно».
-- `PROMPT-DELIVERY.md` §6. Не начинать раньше P-01/P-02 (C-6).
-
-### P-07. `stop`-последовательности
-- Сейчас не отправляются вообще. Дешёвый способ держать формат + экономия токенов.
-- Нужен per-provider набор (ChatML/`eot_id`/`<end_of_turn>`), связан с P-02.
-
 ### P-15. Один источник списка языков
 - `languageTable` в `qml/Main.qml` дублируется в `src/main.cpp`; `mtTargetCode` — в двух местах.
-- Плюс список типов провайдеров живёт литералом в `SettingsWindow.qml` (`providerTypeKeys`) —
-  после добавления `gemini` это уже приводило к ручной синхронизации трёх мест.
+- Типы провайдеров уже переехали в реестр (шаг 1) — пример того, как должно быть и здесь.
 
 ### P-16. Пресеты параметров по семействам моделей
 - Gemma 1.0/0.95/64, Qwen3 0.6–0.7, DeepSeek 1.3, Mistral 0.7 — как подсказка и/или
@@ -81,6 +76,16 @@
 ---
 
 ## Сделано
+
+### P-02. Детект chat template по HTTP — 2026-11-13
+- `src/chattemplate.h/.cpp` (синглтон `Templates`): Ollama `POST /api/show` (`template`,
+  `renderer`, `parser`), llama.cpp `GET /props` (`chat_template`), vLLM `GET /tokenizer_info`
+  (fallback после 404 на `/props`). Для LM Studio/FastFlowLM/Gemini и облачных — только эвристика
+  по имени модели, сеть не трогаем. Кэш в памяти по `providerId+model`, результат — записью
+  `template` в диагностический лог (семейство, `supportsSystem`, источник, endpoint).
+- Проверено на живом Ollama: `qwen3.8` → qwen, system=true (renderer); `gemma4:e4b` → gemma,
+  system=false. llama.cpp и vLLM — на тестовом HTTP-сервере (`/props` и `/tokenizer_info`).
+- Готово для P-01: `Templates.info(providerId, model)` отдаёт `family`/`supportsSystem`/`source`.
 
 ### P-13. Диагностический лог запросов — 2026-11-13
 - `src/requestlog.h/.cpp` (синглтон `RequestLog`): файл `<GenericData>/flexitranslate/ai-requests.log`,
