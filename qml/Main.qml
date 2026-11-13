@@ -2059,18 +2059,15 @@ ApplicationWindow {
     }
 
     // ---------- распознавание картинки (Ocr) ----------
-    // Дефолтный OCR-промпт — ключ image.defaultPrompt (запасная строка как в C++).
-    readonly property string defaultImagePromptFallback: "Translate all text in the image into {target_lang} ({target_code}). Write the translation only, not the original text: no transcription, no comments, no markdown fences. If the text is already in {target_lang}, return it unchanged. Preserve paragraphs, line breaks, lists and reading order."
-    // Промпт пост-обработки после tesseract: модель получает текст, а не картинку.
-    readonly property string defaultImageFallbackPromptFallback: "Below is text recognized from the image by OCR. Fix recognition artifacts, broken words, punctuation and typos, then produce the result only in {target_lang} ({target_code}). Preserve paragraphs, line breaks, lists and reading order. Return only one result, without comments or markdown fences, do not repeat the text."
-
+    // Дефолтные промпты — ключи image.defaultPrompt / image.defaultFallbackPrompt;
+    // запасной вариант отдаёт C++ (ConfigStore), копий шаблона в QML нет (P-14).
     function imageDefaultPrompt() {
-        return win.textOf(Config.value("image.defaultPrompt", ""), win.defaultImagePromptFallback)
+        return win.textOf(Config.value("image.defaultPrompt", ""), Config.defaultImagePrompt())
     }
 
     function imageDefaultFallbackPrompt() {
         return win.textOf(Config.value("image.defaultFallbackPrompt", ""),
-                          win.defaultImageFallbackPromptFallback)
+                          Config.defaultImageFallbackPrompt())
     }
 
     // Язык результата картинок — глобальный image.to (селектор в главном окне).
@@ -2419,13 +2416,11 @@ ApplicationWindow {
         { code: "zu", name: "isiZulu", en: "Zulu" },
     ]
 
-    // Дефолтный промпт — ключ text.defaultPrompt (дефолт задан в C++).
-    // Запасная строка совпадает с C++ — на случай пустой/битой базы.
-    readonly property string defaultPromptFallback: "You are a professional source text to {target_lang} ({target_code}) translator. Your goal is to accurately convey the meaning and nuances of the original text while adhering to {target_lang} grammar, vocabulary, and cultural sensitivities.\nProduce only the {target_lang} translation, without any additional explanations or commentary. Please translate the following source text into {target_lang}:\n\n\n{text}"
-
+    // Дефолтный промпт — ключ text.defaultPrompt; запасной вариант берём из C++
+    // (ConfigStore::defaultTextPrompt) — копий шаблона в QML нет (P-14).
     readonly property string defaultPrompt: {
         win.profileRevision
-        return win.textOf(Config.value("text.defaultPrompt", ""), win.defaultPromptFallback)
+        return win.textOf(Config.value("text.defaultPrompt", ""), Config.defaultTextPrompt())
     }
 
     // Нативное название языка по коду из languageTable; код вне списка —

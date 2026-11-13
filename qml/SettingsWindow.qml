@@ -412,12 +412,10 @@ Window {
 
     readonly property var textCurrent: sw.textProfileById(sw.textCurrentId)
 
-    // Дефолтный промпт — ключ text.defaultPrompt (дефолт задан в C++).
-    // Запасная строка совпадает с C++ на случай пустой/битой базы.
-    readonly property string textPromptFallback: "You are a professional translator into {target_lang} ({target_code}). Accurately convey the meaning and nuances of the original text while following {target_lang} grammar, vocabulary, and cultural conventions.\nProduce only the {target_lang} translation, without any explanations or commentary.\n\n{text}"
-
+    // Дефолтный промпт — ключ text.defaultPrompt; запасной вариант берём из C++
+    // (ConfigStore::defaultTextPrompt): копий шаблона в QML больше нет (P-14).
     function textDefaultPrompt() {
-        return sw.textOr(Config.value("text.defaultPrompt", ""), sw.textPromptFallback)
+        return sw.textOr(Config.value("text.defaultPrompt", ""), Config.defaultTextPrompt())
     }
 
     // Промпт для отображения: пустой в профиле — показываем дефолтный шаблон,
@@ -1089,12 +1087,11 @@ Window {
         return i >= 0 ? i : 0
     }
 
-    // Дефолтный промпт картинки — ключ ConfigStore (запасная строка совпадает
-    // с C++). Задачу определяет промпт, подстановки — {target_lang}/{target_code}.
-    readonly property string imageDefaultPromptFallback: "Translate all text in the image into {target_lang} ({target_code}). Write the translation only, not the original text: no transcription, no comments, no markdown fences. If the text is already in {target_lang}, return it unchanged. Preserve paragraphs, line breaks, lists and reading order."
-
+    // Дефолтный промпт картинки — ключ ConfigStore, запасной вариант из C++
+    // (ConfigStore::defaultImagePrompt). Задачу определяет промпт,
+    // подстановки — {target_lang}/{target_code}.
     function imageDefaultPrompt() {
-        return sw.textOr(Config.value("image.defaultPrompt", ""), sw.imageDefaultPromptFallback)
+        return sw.textOr(Config.value("image.defaultPrompt", ""), Config.defaultImagePrompt())
     }
 
     // Пустой prompt в профиле показываем дефолтом, в БД не пишем.
@@ -1112,12 +1109,11 @@ Window {
     }
 
     // Промпт пост-обработки после tesseract: модель получает текст, поэтому
-    // свой шаблон — починить артефакты OCR и перевести. Пусто = дефолт.
-    readonly property string imageDefaultFallbackPromptFallback: "Below is text recognized from the image by OCR. Fix recognition artifacts, broken words, punctuation and typos, then produce the result only in {target_lang} ({target_code}). Preserve paragraphs, line breaks, lists and reading order. Return only one result, without comments or markdown fences, do not repeat the text."
-
+    // свой шаблон — починить артефакты OCR и перевести. Пусто = дефолт из C++
+    // (ConfigStore::defaultImageFallbackPrompt).
     function imageDefaultFallbackPrompt() {
         return sw.textOr(Config.value("image.defaultFallbackPrompt", ""),
-                         sw.imageDefaultFallbackPromptFallback)
+                         Config.defaultImageFallbackPrompt())
     }
 
     function imageFallbackPromptOf(profile) {

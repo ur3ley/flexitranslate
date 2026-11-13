@@ -77,19 +77,6 @@ void logWindowState(QWindow *window, const QString &tag)
     file.flush();
 }
 
-// Дефолтный промпт (копия ConfigStore::defaultTextPrompt) — только запасной
-// вариант, если в базе ключ пуст.
-QString fallbackTextPrompt()
-{
-    return QStringLiteral(
-        "You are a professional source text to {target_lang} ({target_code}) translator. "
-        "Your goal is to accurately convey the meaning and nuances of the original text "
-        "while adhering to {target_lang} grammar, vocabulary, and cultural sensitivities.\n"
-        "Produce only the {target_lang} translation, without any additional explanations "
-        "or commentary. Please translate the following source text into {target_lang}:\n\n\n"
-        "{text}");
-}
-
 // --translate-test: рендер промпта как в Main.qml. Английские названия языков
 // продублированы здесь только для CLI-проверки (в UI — languageTable).
 QString languageNameForCode(const QString &code)
@@ -157,7 +144,7 @@ QString renderTestPrompt(const QString &sourceText, const QVariantMap &profile,
     if (prompt.isEmpty())
         prompt = config.value(QStringLiteral("text.defaultPrompt"), QString()).toString();
     if (prompt.isEmpty())
-        prompt = fallbackTextPrompt();
+        prompt = config.defaultTextPrompt();
 
     const QString code = profile.value(QStringLiteral("to"), QStringLiteral("ru"))
                              .toString()

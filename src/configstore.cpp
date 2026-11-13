@@ -27,7 +27,7 @@ namespace {
 // Дефолтный промпт перевода (английский, как на референсе). Исходный язык модель
 // определяет сама — в шаблоне только целевой язык и текст.
 // Подстановки: {target_lang}, {target_code}, {text}.
-QString defaultTextPrompt()
+QString builtinTextPrompt()
 {
     return QStringLiteral(
         "You are a professional source text to {target_lang} ({target_code}) translator. "
@@ -128,7 +128,7 @@ QString legacyImageOcrPrompt()
         "without comments or markdown fences.");
 }
 
-QString defaultImageTranslatePrompt()
+QString builtinImagePrompt()
 {
     // Перевод, а не транскрипция: старый «Read all text in the image and
     // translate…» на части моделей залипал в режиме распознавания и отдавал
@@ -152,7 +152,7 @@ QString legacyImageTranslatePrompt()
 
 // Промпт пост-обработки OCR-текста (fallback tesseract): модель получает уже
 // текст, поэтому просим починить артефакты распознавания, а не «прочитать картинку».
-QString defaultImageFallbackPrompt()
+QString builtinImageFallbackPrompt()
 {
     // Не «переведи на …», а «выдай результат только на …»: если текст уже на
     // целевом языке, модель не делает вид, что переводит, и не выдаёт вторую
@@ -301,7 +301,7 @@ QVariantMap ConfigStore::defaults()
         // (0 — не разбивать; 6000 ≈ контекст при ~4 символах на токен).
         {QStringLiteral("text.profiles"), QVariantList{}},
         {QStringLiteral("text.activeId"), QStringLiteral("")},
-        {QStringLiteral("text.defaultPrompt"), defaultTextPrompt()},
+        {QStringLiteral("text.defaultPrompt"), builtinTextPrompt()},
         {QStringLiteral("text.migrated"), false},
 
         // провайдеры
@@ -337,9 +337,9 @@ QVariantMap ConfigStore::defaults()
         {QStringLiteral("image.schemaVersion"), 5},
         // Дефолтный промпт картинки — перевод; пустой prompt профиля = он.
         // Подстановки {target_lang}/{target_code} (текст OCR C++ добавляет сам).
-        {QStringLiteral("image.defaultPrompt"), defaultImageTranslatePrompt()},
+        {QStringLiteral("image.defaultPrompt"), builtinImagePrompt()},
         // Промпт пост-обработки после tesseract (модель получает текст, не картинку).
-        {QStringLiteral("image.defaultFallbackPrompt"), defaultImageFallbackPrompt()},
+        {QStringLiteral("image.defaultFallbackPrompt"), builtinImageFallbackPrompt()},
         {QStringLiteral("image.to"), QStringLiteral("ru")},
 
         // tesseract: legacy-ключи старой вкладки. UI их больше не читает —
@@ -475,6 +475,21 @@ QVariantMap ConfigStore::prefix(const QString &prefix) const
     return out;
 }
 
+QString ConfigStore::defaultTextPrompt() const
+{
+    return builtinTextPrompt();
+}
+
+QString ConfigStore::defaultImagePrompt() const
+{
+    return builtinImagePrompt();
+}
+
+QString ConfigStore::defaultImageFallbackPrompt() const
+{
+    return builtinImageFallbackPrompt();
+}
+
 QStringList ConfigStore::applyCommandLine(const QStringList &args)
 {
     QStringList changedKeys;
@@ -528,7 +543,7 @@ void ConfigStore::migrateTextProfiles()
     // профили берут его отсюда (seedDefaults добавляет ключ только новым базам).
     QString defaultPrompt = value(QStringLiteral("text.defaultPrompt"), QString()).toString();
     if (defaultPrompt.isEmpty() || defaultPrompt == legacyTextPrompt()) {
-        defaultPrompt = defaultTextPrompt();
+        defaultPrompt = builtinTextPrompt();
         setValue(QStringLiteral("text.defaultPrompt"), defaultPrompt);
     }
 
@@ -766,7 +781,7 @@ void ConfigStore::normalizeImageProfiles()
         value(QStringLiteral("image.defaultPrompt"), QString()).toString();
     if (needsV4 || defaultPrompt.isEmpty() || defaultPrompt == legacyImageOcrPrompt()
         || defaultPrompt == legacyImageTranslatePrompt())
-        setValue(QStringLiteral("image.defaultPrompt"), defaultImageTranslatePrompt());
+        setValue(QStringLiteral("image.defaultPrompt"), builtinImagePrompt());
 
     // image.defaultFallbackPrompt: обновляем прежние дефолты (без «ровно один
     // раз» и с ним) — новая формулировка «выдай результат только на …» не
@@ -775,7 +790,7 @@ void ConfigStore::normalizeImageProfiles()
         value(QStringLiteral("image.defaultFallbackPrompt"), QString()).toString();
     if (fallbackDefaultPrompt.isEmpty() || fallbackDefaultPrompt == legacyImageFallbackPrompt()
         || fallbackDefaultPrompt == legacyImageFallbackPromptWithOnce())
-        setValue(QStringLiteral("image.defaultFallbackPrompt"), defaultImageFallbackPrompt());
+        setValue(QStringLiteral("image.defaultFallbackPrompt"), builtinImageFallbackPrompt());
 
     // Промпт vision-шага удалённой схемы v6: ключ в БД больше не нужен.
     remove(QStringLiteral("image.defaultOcrPrompt"));

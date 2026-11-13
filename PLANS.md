@@ -39,9 +39,9 @@
   вычищается миграцией. Проверка на наборе моделей — за владельцем (B-02).
 
 ### P-14. Единый источник дефолтных промптов
-- Сейчас копий три: `configstore.cpp:29-50`, `qml/Main.qml:2392`, `src/main.cpp:82` (+ расходится `SettingsWindow.qml:405`).
-- Предложение: один C++-дефолт, QML/CLI получают через свойство. Закрывает `B-01`.
-- Цена: низкая. Зависимость: C-5.
+- **Сделано 2026-11-13:** `ConfigStore::defaultTextPrompt/defaultImagePrompt/defaultImageFallbackPrompt`
+  (`Q_INVOKABLE`); QML (`SettingsWindow.qml`, `Main.qml`) и CLI (`--translate-test`) больше не держат
+  копий. Закрывает `B-01`.
 
 ---
 

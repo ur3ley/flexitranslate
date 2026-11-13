@@ -2,6 +2,16 @@
 
 ## Change Log
 
+### 2026-11-13 — B-01/P-14: единый источник дефолтных промптов
+- `ConfigStore` получил `Q_INVOKABLE defaultTextPrompt()/defaultImagePrompt()/defaultImageFallbackPrompt()`;
+  внутренние функции переименованы в `builtin*`, чтобы не путались с методами.
+- Из QML убраны все копии шаблонов: `SettingsWindow.qml` (бывший `textPromptFallback` — он и был
+  причиной B-01: показывал legacy-текст), `Main.qml` (`defaultPromptFallback`,
+  `defaultImagePromptFallback`, `defaultImageFallbackPromptFallback`). Пустой ключ `*.defaultPrompt`
+  теперь заполняется значением из C++.
+- Из `main.cpp` убрана `fallbackTextPrompt()`: CLI (`--translate-test`) берёт дефолт у `ConfigStore`.
+- Проверка: приложение стартует без QML-ошибок, `ctest` зелёный, `qmllint SettingsWindow.qml` чист.
+
 ### 2026-11-13 — B-03/P-06: пост-фильтр ответа модели
 - `aiCleanReply()` в `src/aimodel.h`: снимает парную ```-обёртку (с языком и без, в том числе после
   вступления) и первое вступление отдельной строкой (≤80 символов, оканчивается `:`, из короткого

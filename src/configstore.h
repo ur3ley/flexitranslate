@@ -31,6 +31,12 @@ public:
 
     Q_INVOKABLE QString databasePath() const { return m_dbPath; }
 
+    // Дефолтные промпты — единственный источник для QML и CLI (P-14):
+    // форма настроек и главное окно не держат своих копий шаблонов.
+    Q_INVOKABLE QString defaultTextPrompt() const;
+    Q_INVOKABLE QString defaultImagePrompt() const;
+    Q_INVOKABLE QString defaultImageFallbackPrompt() const;
+
     bool systemDark() const { return m_systemDark; }
 
     // Разбор командной строки: --set ключ=значение (можно несколько).
