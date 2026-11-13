@@ -83,6 +83,9 @@ private:
         int maxSide = 1568;
         // Время отправки запроса — для записи в диагностический лог (P-13).
         qint64 startedMs = 0;
+        // Чем и на каком языке читал tesseract (для лога).
+        QString tesseractExecutable;
+        QString tesseractLang;
         bool postProcessOcr = false;
         // Принудительно Tesseract: не отправлять картинку в vision-модель.
         bool forceTesseract = false;

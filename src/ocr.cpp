@@ -623,6 +623,9 @@ void Ocr::startTesseract(const QString &id, bool fallback)
         arguments << QStringLiteral("--tessdata-dir") << tessdataDir;
     }
     arguments << QStringLiteral("-l") << lang << QStringLiteral("--psm") << QStringLiteral("3");
+    request.tesseractExecutable = resolved;
+    request.tesseractLang = lang;
+    request.startedMs = QDateTime::currentMSecsSinceEpoch();
     process->start(resolved, arguments);
 }
 
@@ -642,6 +645,21 @@ void Ocr::finishTesseract(const QString &id, bool fallback, int exitCode, const 
     }
 
     Request &request = m_requests[id];
+    if (m_log != nullptr) {
+        QJsonObject fields;
+        fields.insert(QStringLiteral("engine"), QStringLiteral("tesseract"));
+        fields.insert(QStringLiteral("executable"), request.tesseractExecutable);
+        fields.insert(QStringLiteral("languages"), request.tesseractLang);
+        fields.insert(QStringLiteral("mode"),
+                      fallback ? QStringLiteral("fallback") : QStringLiteral("primary"));
+        fields.insert(QStringLiteral("exit"), exitCode);
+        fields.insert(QStringLiteral("chars"), text.size());
+        if (request.startedMs > 0)
+            fields.insert(QStringLiteral("ms"),
+                          QDateTime::currentMSecsSinceEpoch() - request.startedMs);
+        m_log->add(int(RequestLog::Info), QStringLiteral("ocr-tesseract"), fields,
+                   QString(), text);
+    }
     // Пост-обработка — только когда картинку читала ИИ-модель, а tesseract
     // был страховкой: у primary-tesseract профиля нет промпта для модели.
     if (fallback && request.postProcessOcr && request.type != QLatin1String("tesseract")) {
@@ -657,6 +675,20 @@ void Ocr::failTesseract(const QString &id, const QString &message)
     if (!m_requests.contains(id))
         return;
     const Request &request = m_requests.value(id);
+    if (m_log != nullptr) {
+        QJsonObject fields;
+        fields.insert(QStringLiteral("engine"), QStringLiteral("tesseract"));
+        fields.insert(QStringLiteral("executable"), request.tesseractExecutable);
+        fields.insert(QStringLiteral("languages"), request.tesseractLang);
+        fields.insert(QStringLiteral("mode"),
+                      request.tesseractFallback ? QStringLiteral("fallback")
+                                                : QStringLiteral("primary"));
+        fields.insert(QStringLiteral("error"), message);
+        if (request.startedMs > 0)
+            fields.insert(QStringLiteral("ms"),
+                          QDateTime::currentMSecsSinceEpoch() - request.startedMs);
+        m_log->add(int(RequestLog::Error), QStringLiteral("ocr-tesseract"), fields);
+    }
     if (request.tesseractFallback && !request.forceTesseract) {
         const QString vision = request.visionError.isEmpty()
                                    ? QCoreApplication::translate("Ocr", "ошибка")

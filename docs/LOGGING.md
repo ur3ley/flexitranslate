@@ -23,6 +23,18 @@
 (endpoint, промпт) переносятся по словам, а не обрезаются краем поля; в просмотре промпт и ответ
 показываются до 800 символов, метрики — до 160, полный текст всегда лежит в файле.
 
+## Виды записей
+
+| `kind` | Что это | Поля |
+|---|---|---|
+| `translate` | перевод текста через `Translator` | `type`, `endpoint`, `model`, `status`, `ms`, `temperature`, `reasoning`, `error`/`note`, при отладке `prompt`/`response` |
+| `ocr-vision` | картинка в vision-модель | то же плюс `image_bytes`, `max_side` |
+| `ocr-post` | пост-обработка OCR-текста моделью | `type`, `endpoint`, `model`, `status`, `ms`, `temperature`, `note` |
+| `ocr-tesseract` | локальный Tesseract (primary или fallback) | `engine`, `executable`, `languages`, `mode` (`primary`/`fallback`), `exit`, `chars`, `ms`, `error`; при отладке `response` — распознанный текст |
+
+У Tesseract нет промпта и температуры — в записи их не будет. Режим `forceOcr`/`forceTranslate`
+появляется как `mode: fallback` (vision не вызывался, Tesseract отработал сразу).
+
 ## Файл и ротация
 
 - Путь: `<GenericData>/flexitranslate/ai-requests.log` (там же, где `flexitranslate.db`);

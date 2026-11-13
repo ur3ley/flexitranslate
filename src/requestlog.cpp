@@ -43,6 +43,7 @@ QString clamped(const QString &text)
 // Порядок полей в просмотре: сначала то, что нужно для диагноза.
 const char *displayKeys[] = {"status", "ms", "endpoint", "model", "type",
                              "temperature", "reasoning", "image_bytes", "max_side",
+                             "engine", "executable", "languages", "mode", "exit", "chars",
                              "error", "note", "prompt", "response"};
 
 } // namespace
