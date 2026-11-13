@@ -382,6 +382,9 @@ int runOcrTest(ConfigStore &config, Ocr &ocr, Translator &translator, const QStr
                   config.value(QStringLiteral("tessdata.showSystem"), true).toBool());
     params.insert(QStringLiteral("disableReasoning"),
                   profile.value(QStringLiteral("disableReasoning"), true).toBool());
+    params.insert(QStringLiteral("temperature"),
+                  profile.value(QStringLiteral("temperature"), 1.0).toDouble());
+    params.insert(QStringLiteral("maxSide"), profile.value(QStringLiteral("maxSide"), 1568).toInt());
     params.insert(QStringLiteral("postProcessOcr"), postProcess);
     params.insert(QStringLiteral("forceTesseract"), forceTesseract);
     const int timeout =

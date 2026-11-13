@@ -189,7 +189,7 @@ QString legacyImageFallbackPromptWithOnce()
 
 // Схема профиля изображений (v5):
 // {id,name,providerId,model,prompt,fallbackMode,fallbackPrompt,disableReasoning,
-//  temperature,timeout}
+//  temperature,maxSide,timeout}
 // providerId — ИИ-провайдер (в т.ч. custom); задачу определяет промпт; язык
 // результата — глобальный image.to; tesseract — профиль провайдера категории
 // OCR. fallbackMode: "none" (ошибка ИИ как есть), "ocr" (сырой текст) или
@@ -207,6 +207,10 @@ QVariantMap defaultImageProfile(const QString &providerId)
         // Пусто — image.defaultFallbackPrompt (пост-обработка OCR-текста).
         {QStringLiteral("fallbackPrompt"), QString()},
         {QStringLiteral("disableReasoning"), true},
+        // Порог уменьшения картинки по длинной стороне, px (0 — не уменьшать):
+        // 1568 — безопасно для большинства vision-моделей, мелкий текст на
+        // хорошем скане страдает только ниже этого значения (B-06).
+        {QStringLiteral("maxSide"), 1568},
         // Vision: 1.0 по умолчанию — при 0 часть моделей (Gemma) уходит
         // в повторы/транскрипцию вместо перевода (B-02, B-07).
         {QStringLiteral("temperature"), 1.0},
@@ -891,6 +895,11 @@ void ConfigStore::normalizeImageProfiles()
         // temperature — 0..2, дефолт 1.0 (vision; раньше был зашит 0).
         const double temperature = map.value(QStringLiteral("temperature"), 1.0).toDouble();
         map.insert(QStringLiteral("temperature"), qBound(0.0, temperature, 2.0));
+
+        // maxSide — порог уменьшения картинки: 0 (не уменьшать) или 64..8192.
+        const int maxSide = map.value(QStringLiteral("maxSide"), 1568).toInt();
+        map.insert(QStringLiteral("maxSide"),
+                   maxSide <= 0 ? 0 : qBound(64, maxSide, 8192));
 
         // Поля v3 и раньше больше не нужны — и вообще всё, чего нет в схеме v5
         // (в т.ч. поля удалённой v6).

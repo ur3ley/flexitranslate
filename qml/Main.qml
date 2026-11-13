@@ -1074,6 +1074,19 @@ ApplicationWindow {
         return Math.min(2, Math.max(0, n))
     }
 
+    // Порог уменьшения картинки по длинной стороне: 0 — не уменьшать,
+    // иначе 64..8192 px (как в ConfigStore).
+    function clampImageSide(value) {
+        if (value === undefined || value === null || value === "")
+            return 1568
+        const n = parseInt(value)
+        if (isNaN(n))
+            return 1568
+        if (n <= 0)
+            return 0
+        return Math.min(8192, Math.max(64, n))
+    }
+
     // Размер части перевода в символах: 0 — не разбивать, иначе 1..1000000,
     // дефолт 6000 (≈4 символа на токен — грубая оценка контекста модели).
     function clampChunkChars(value) {
@@ -1148,7 +1161,9 @@ ApplicationWindow {
                 disableReasoning: p.disableReasoning === undefined || p.disableReasoning === null
                                   ? true : !!p.disableReasoning,
                 timeout: win.clampImageTimeout(p.timeout),
-                temperature: win.clampTemperature(p.temperature, 1)
+                temperature: win.clampTemperature(p.temperature, 1),
+                // Порог уменьшения картинки: 0 — не трогать (B-06).
+                maxSide: win.clampImageSide(p.maxSide)
             })
         }
         return out
@@ -2184,7 +2199,8 @@ ApplicationWindow {
                 postProcessOcr: mt ? false : postProcess,
                 forceTesseract: mt ? true : forceOcr,
                 timeoutSec: profile.timeout,
-                temperature: win.clampTemperature(profile.temperature, 1)
+                temperature: win.clampTemperature(profile.temperature, 1),
+                maxSide: win.clampImageSide(profile.maxSide)
             }
 
             win.ocrFileIndex = index

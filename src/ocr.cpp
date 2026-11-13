@@ -5,6 +5,7 @@
 #include "providerprobe.h"
 #include "secrets.h"
 
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
@@ -174,6 +175,33 @@ QString errorFromJson(const QJsonDocument &doc)
     return object.value(QLatin1String("message")).toString().trimmed();
 }
 
+// Готовит картинку к отправке модели (B-06/P-12): если длинная сторона больше
+// порога, уменьшает её с сохранением пропорций. Формат — PNG: JPEG-артефакты
+// портят мелкий текст на сканах. Возвращает true, если данные подменены.
+bool shrinkForVision(int maxSide, QByteArray *data, QString *mime)
+{
+    if (maxSide <= 0 || data->isEmpty())
+        return false;
+    QImage image;
+    if (!image.loadFromData(*data))
+        return false;
+    const QSize size = image.size();
+    if (size.width() <= maxSide && size.height() <= maxSide)
+        return false;
+
+    const int side = qMax(size.width(), size.height());
+    const QSize target(size.width() * maxSide / side, size.height() * maxSide / side);
+    QImage scaled = image.scaled(target, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    QBuffer buffer;
+    if (!buffer.open(QIODevice::WriteOnly))
+        return false;
+    if (!scaled.save(&buffer, "PNG"))
+        return false;
+    *data = buffer.data();
+    *mime = QStringLiteral("image/png");
+    return true;
+}
+
 // MIME по суффиксу: QMimeDatabase не всегда знает heic/avif.
 QString mimeForImage(const QString &path)
 {
@@ -243,6 +271,9 @@ QString Ocr::process(const QVariantMap &params)
     // Температура из профиля изображений: 0..2, дефолт 1.0.
     request.temperature =
         qBound(0.0, params.value(QStringLiteral("temperature"), 1.0).toDouble(), 2.0);
+    // Порог уменьшения картинки: 0 — не трогать, иначе 64..8192 px.
+    const int maxSide = params.value(QStringLiteral("maxSide"), 1568).toInt();
+    request.maxSide = maxSide <= 0 ? 0 : qBound(64, maxSide, 8192);
     request.postProcessOcr = params.value(QStringLiteral("postProcessOcr"), false).toBool();
     request.forceTesseract = params.value(QStringLiteral("forceTesseract"), false).toBool();
     request.postPrompt = params.value(QStringLiteral("postPrompt")).toString().trimmed();
@@ -271,6 +302,9 @@ QString Ocr::process(const QVariantMap &params)
         return id;
     }
     request.mime = mimeForImage(request.imagePath);
+    // Крупные снимки уменьшаем до порога профиля: base64 раздувает файл в 1.37
+    // раза, а большие фото часть провайдеров режет сама — вместе с мелким текстом.
+    shrinkForVision(request.maxSide, &request.imageData, &request.mime);
 
     m_requests.insert(id, request);
     // Старт после возврата в QML: pending id успевает сохраниться до сигналов.

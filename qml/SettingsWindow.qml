@@ -806,6 +806,18 @@ Window {
         return sw.textIntOf(value, 120, 1, 3600)
     }
 
+    // Порог уменьшения картинки: 0 — не уменьшать, иначе 64..8192 px (B-06).
+    function imageSide(value) {
+        if (value === undefined || value === null || value === "")
+            return 1568
+        const n = parseInt(value)
+        if (isNaN(n))
+            return 1568
+        if (n <= 0)
+            return 0
+        return Math.min(8192, Math.max(64, n))
+    }
+
     // Старые базы хранят bool fallbackTesseract: true → translate, false → none.
     function imageFallbackModeOf(p) {
         if (p === null || p === undefined)
@@ -839,7 +851,9 @@ Window {
                                   ? true : !!p.disableReasoning,
                 timeout: sw.imageTimeout(p.timeout),
                 // 0..2, дефолт 1.0 (vision: при 0 часть моделей транскрибирует).
-                temperature: sw.textRealOf(p.temperature, 1, 0, 2)
+                temperature: sw.textRealOf(p.temperature, 1, 0, 2),
+                // Порог уменьшения картинки: 0 — не уменьшать, иначе 64..8192.
+                maxSide: sw.imageSide(p.maxSide)
             })
         }
         return out
@@ -1166,6 +1180,7 @@ Window {
         imageFormName.text = p !== null ? String(p.name) : ""
         imageFormTimeout.text = p !== null ? String(p.timeout) : "120"
         imageFormTemperature.text = p !== null ? String(p.temperature) : "1"
+        imageFormMaxSide.text = p !== null ? String(p.maxSide) : "1568"
         imageFormReasoning.checked = p !== null ? !p.disableReasoning : false
         imageFormPrompt.text = sw.imagePromptOf(p)
         imageFormFallbackPrompt.text = sw.imageFallbackPromptOf(p)
@@ -1192,6 +1207,10 @@ Window {
         const temperature = sw.textRealOf(imageFormTemperature.text, 1, 0, 2)
         if (temperature !== p.temperature)
             sw.updateImageField(p.id, "temperature", temperature)
+
+        const maxSide = sw.imageSide(imageFormMaxSide.text)
+        if (maxSide !== p.maxSide)
+            sw.updateImageField(p.id, "maxSide", maxSide)
 
         const prompt = imageFormPrompt.text
         if (prompt !== sw.imagePromptOf(p))
@@ -4135,6 +4154,30 @@ Window {
                                     HintTip {
                                         hoverSource: imageTemperatureHover
                                         text: qsTr("1.0 — перевод вместо транскрипции на Gemma и подобных; 0 — если модель стабильна (детерминированный результат)")
+                                    }
+                                }
+
+                                // порог уменьшения картинки (B-06): выше — не трогаем
+                                FormRow {
+                                    label: qsTr("Уменьшать с, px")
+                                    TextField {
+                                        id: imageFormMaxSide
+                                        Layout.preferredWidth: 90
+                                        placeholderText: "1568"
+                                        validator: IntValidator { bottom: 0; top: 8192 }
+                                        onEditingFinished: {
+                                            const p = sw.imageCurrent
+                                            if (p === null)
+                                                return
+                                            const value = sw.imageSide(text)
+                                            text = String(value)
+                                            sw.updateImageField(p.id, "maxSide", value)
+                                        }
+                                    }
+                                    HoverHandler { id: imageMaxSideHover }
+                                    HintTip {
+                                        hoverSource: imageMaxSideHover
+                                        text: qsTr("Длинная сторона больше этого значения — картинка уменьшается перед отправкой (PNG, без потери пропорций). 0 — отправлять как есть. Для хороших сканов с мелким текстом — 2500–4000, чтобы модель не резала детали сама")
                                     }
                                 }
 
