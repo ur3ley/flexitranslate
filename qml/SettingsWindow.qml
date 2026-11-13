@@ -4600,26 +4600,35 @@ Window {
                             }
                         }
 
-                        TextArea {
-                            id: logTextArea
+                        ScrollView {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 300
-                            readOnly: true
-                            text: sw.logText
-                            wrapMode: TextArea.NoWrap
-                            color: th.text
-                            placeholderText: qsTr("Лог пуст: включите запись и сделайте запрос")
-                            placeholderTextColor: th.faint
-                            font.family: "monospace"
-                            font.pixelSize: 12
-                            topPadding: 14
-                            leftPadding: 16
-                            rightPadding: 16
-                            background: Rectangle {
-                                radius: 8
-                                color: th.panel2
-                                border.width: 1
-                                border.color: th.line
+                            clip: true
+                            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+
+                            TextArea {
+                                id: logTextArea
+                                width: parent.availableWidth
+                                height: Math.max(parent.availableHeight, implicitHeight)
+                                readOnly: true
+                                text: sw.logText
+                                // Длинные endpoint/промпт переносим, иначе они
+                                // уходят за край (в логе встречаются строки >200 символов).
+                                wrapMode: TextArea.Wrap
+                                color: th.text
+                                placeholderText: qsTr("Лог пуст: включите запись и сделайте запрос")
+                                placeholderTextColor: th.faint
+                                font.family: "monospace"
+                                font.pixelSize: 12
+                                topPadding: 14
+                                leftPadding: 16
+                                rightPadding: 16
+                                background: Rectangle {
+                                    radius: 8
+                                    color: th.panel2
+                                    border.width: 1
+                                    border.color: th.line
+                                }
                             }
                         }
                     }

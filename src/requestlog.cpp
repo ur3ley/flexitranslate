@@ -175,8 +175,14 @@ QString RequestLog::recent(int maxLevel, int maxEntries) const
             if (value.isString()) {
                 display = value.toString();
                 display.replace(QLatin1Char('\n'), QLatin1Char(' '));
-                if (display.size() > 160)
-                    display = display.left(160) + QStringLiteral("…");
+                // Промпт и ответ в просмотре нужны целиком для диагноза,
+                // метрики — коротко.
+                const int limit = (name == QLatin1String("prompt")
+                                   || name == QLatin1String("response"))
+                                      ? 800
+                                      : 160;
+                if (display.size() > limit)
+                    display = display.left(limit) + QStringLiteral("…");
             } else if (value.isBool()) {
                 display = value.toBool() ? QStringLiteral("да") : QStringLiteral("нет");
             } else if (value.isDouble()) {
