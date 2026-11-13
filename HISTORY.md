@@ -2,6 +2,20 @@
 
 ## Change Log
 
+### 2026-11-13 — Ollama: перевод и vision через нативный /api/chat
+- Тип `ollama` больше не использует OpenAI-совместимый слой: запросы идут на `/api/chat`
+  (`model`, `messages`, `options.temperature`, `think`), ответ разбирается из `message.content`
+  (`aiResponseText` понимает и нативную схему, и `message.thinking` для диагностики «только
+  рассуждения»). Картинки в vision передаются массивом `images` (base64 без `data:`-префикса).
+- Причина: `think: false` — единственный универсальный ключ Ollama — работает только на нативном
+  API, compat его молча игнорирует. JSON-поле `think` теперь уходит в каждом запросе при выключенном
+  reasoning; при включённом — не отправляется (остаётся настройка модели).
+- Проверка сквозь приложение (`--translate-test`, профиль Ollama + qwen3.8): 6.0 с с выключенным
+  reasoning против 24.0 с с включённым; оба ответа — валидный перевод.
+- `ollamaRoot()` в `src/aimodel.h` отбрасывает хвосты URL (`/v1`, `/api`, `/chat/completions`), так
+  что старые профили с `…/v1` продолжают работать; общий хелпер `strippedUrlTails()` делит логику
+  с `geminiRoot()`. Документация — `docs/PROVIDERS-REASONING.md`.
+
 ### 2026-11-13 — B-08/P-08: выключение reasoning по провайдерам + замер
 - Замер на Ollama 0.40.16 (`qwen3.8:latest`, 27B Q4): `reasoning_effort: "none"` на
   OpenAI-совместимом слое работает — 276 → 21 токен, 15.2 → 6.0 с. Нативный `think: false`

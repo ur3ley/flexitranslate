@@ -40,11 +40,11 @@
 - **Проверка:** время ответа и число токенов подтверждают, что thinking выключен.
 - **Приоритет:** P2. Связано: `P-08`, `B-02`.
 - **Что сделано:** общий `aiReasoningFields(type, disable)` — ключи по типу провайдера:
-  Ollama/Gemini/OpenAI-совместимые — `reasoning_effort: "none"`; FastFlowLM — `think: false`
-  плюс `reasoning_effort` (FLM запоминает настройку, поэтому шлём в каждом запросе). Для LM Studio
-  и «своего URL» документированного ключа нет — параметр не отправляется, а переключатель
-  «Включить reasoning» в форме неактивен с пояснением. Замер на Ollama 0.40.16 + Qwen3.8:
-  276 → 21 токен, 15.2 → 6.0 с. Матрица и источники — `docs/PROVIDERS-REASONING.md`.
+  Ollama (нативный `/api/chat`) и FastFlowLM — `think`; Gemini/OpenAI-совместимые —
+  `reasoning_effort: "none"`. Для LM Studio и «своего URL» документированного ключа нет — параметр
+  не отправляется, а переключатель «Включить reasoning» в форме неактивен с пояснением. Замер на
+  Ollama 0.40.16 + Qwen3.8: 276 → 21 токен, 15.2 → 6.0 с; сквозь приложение 6.0 с против 24.0 с.
+  Матрица и источники — `docs/PROVIDERS-REASONING.md`.
   Ограничения, которые кодом не решить: Gemini 2.5 Pro и 3.x thinking не отключают,
   модели `qwen3-tk`/`lfm2.5-tk`/`deepseek-r1` в FastFlowLM — тоже.
 

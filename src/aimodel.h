@@ -7,6 +7,8 @@
 #include <QJsonValue>
 #include <QString>
 
+#include <iterator>
+
 // Каталог моделей Google (generativelanguage.googleapis.com) отдаёт имена
 // в виде ресурса — «models/gemini-2.5-flash», а OpenAI-совместимый
 // chat/completions ждёт короткий id «gemini-2.5-flash»; иначе ответ 404.
@@ -78,9 +80,19 @@ inline AiResponseText aiResponseText(const QJsonDocument &doc)
         }
     }
 
+    // Нативный Ollama /api/chat: {"message":{"role":"assistant","content":"…"}}.
+    if (result.text.trimmed().isEmpty()) {
+        const QJsonObject nativeMessage = root.value(QLatin1String("message")).toObject();
+        result.text = nativeMessage.value(QLatin1String("content")).toString();
+        result.reasoningOnly =
+            result.text.trimmed().isEmpty()
+            && !nativeMessage.value(QLatin1String("thinking")).toString().trimmed().isEmpty();
+    }
+
     if (result.text.trimmed().isEmpty())
         result.reasoningOnly =
-            !message.value(QLatin1String("reasoning_content")).toString().trimmed().isEmpty();
+            result.reasoningOnly
+            || !message.value(QLatin1String("reasoning_content")).toString().trimmed().isEmpty();
     return result;
 }
 
@@ -148,10 +160,10 @@ inline QString aiCleanReply(const QString &raw)
 
 // Ключи отключения «размышлений» по типу провайдера (B-08). Матрица и ссылки
 // на документацию — docs/PROVIDERS-REASONING.md:
-//  * ollama     — OpenAI-слой принимает reasoning_effort: "none" (проверено на
-//                 0.40.16: 276 → 21 токен); think: false этот слой игнорирует.
-//  * fastflowlm — FLM-расширение think: false (настройка «липнет» к модели,
-//                 поэтому шлём в каждом запросе) плюс reasoning_effort.
+//  * ollama     — работаем с нативным /api/chat: там работает think (проверено
+//                 на 0.40.16: 276 → 21 токен), а compat-слой его игнорирует.
+//  * fastflowlm — FLM-расширение think + reasoning_effort; настройка «липнет»
+//                 к модели, поэтому шлём её в каждом запросе, в обе стороны.
 //  * gemini     — reasoning_effort: "none" отключает thinking только у 2.5;
 //                 у 2.5 Pro и 3.x выключить нельзя.
 //  * openai     — reasoning_effort: "none" (где модель поддерживает значение).
@@ -159,42 +171,39 @@ inline QString aiCleanReply(const QString &raw)
 //                 в форме настроек переключатель недоступен.
 inline QJsonObject aiReasoningFields(const QString &type, bool disable)
 {
+    // Нативный Ollama: think по умолчанию null (= настройка модели), поэтому
+    // при включённом reasoning ничего не шлём.
+    if (type == QLatin1String("ollama"))
+        return disable ? QJsonObject{{QStringLiteral("think"), false}} : QJsonObject{};
+    if (type == QLatin1String("fastflowlm")) {
+        // FLM запоминает значение у загруженной модели — шлём явно в обе стороны.
+        return disable
+                   ? QJsonObject{{QStringLiteral("think"), false},
+                                 {QStringLiteral("reasoning_effort"), QStringLiteral("none")}}
+                   : QJsonObject{{QStringLiteral("think"), true}};
+    }
     if (!disable)
         return {};
-    if (type == QLatin1String("fastflowlm")) {
-        return QJsonObject{
-            {QStringLiteral("reasoning_effort"), QStringLiteral("none")},
-            {QStringLiteral("think"), false},
-        };
-    }
-    if (type == QLatin1String("ollama") || type == QLatin1String("openai")
-        || type == QLatin1String("gemini")) {
+    if (type == QLatin1String("openai") || type == QLatin1String("gemini"))
         return QJsonObject{{QStringLiteral("reasoning_effort"), QStringLiteral("none")}};
-    }
     return {};
 }
 
-// Корень Gemini API. Пользователи копируют из консоли Google разные варианты
-// (…/v1beta/openai/, …/v1beta, полный …/chat/completions), а пути у нативного
-// каталога и у совместимого слоя строятся от одного корня.
-inline QString geminiRoot(const QString &url)
+// Отбрасывает хвосты URL, которые пользователи копируют вместе с endpoint'ом
+// (…/v1, …/api, …/chat/completions), пока не останется корень сервиса.
+inline QString strippedUrlTails(const QString &url, const QLatin1String *tails, int count)
 {
     QString root = url.trimmed();
     while (root.endsWith(QLatin1Char('/')))
         root.chop(1);
 
-    static const QLatin1String tails[] = {
-        QLatin1String("/chat/completions"), QLatin1String("/v1beta/openai"),
-        QLatin1String("/v1beta"),           QLatin1String("/openai"),
-        QLatin1String("/v1"),
-    };
     bool changed = true;
     while (changed) {
         changed = false;
-        for (const QLatin1String &tail : tails) {
-            if (!root.endsWith(tail, Qt::CaseInsensitive))
+        for (int i = 0; i < count; ++i) {
+            if (!root.endsWith(tails[i], Qt::CaseInsensitive))
                 continue;
-            root.chop(tail.size());
+            root.chop(tails[i].size());
             while (root.endsWith(QLatin1Char('/')))
                 root.chop(1);
             changed = true;
@@ -204,12 +213,39 @@ inline QString geminiRoot(const QString &url)
     return root;
 }
 
-// Путь к chat/completions. Gemini подключается через свой OpenAI-совместимый
-// слой (/v1beta/openai/…), остальные — по обычным правилам версии в URL.
+// Корень Gemini API. Пользователи копируют из консоли Google разные варианты
+// (…/v1beta/openai/, …/v1beta, полный …/chat/completions), а пути у нативного
+// каталога и у совместимого слоя строятся от одного корня.
+inline QString geminiRoot(const QString &url)
+{
+    static const QLatin1String tails[] = {
+        QLatin1String("/chat/completions"), QLatin1String("/v1beta/openai"),
+        QLatin1String("/v1beta"),           QLatin1String("/openai"),
+        QLatin1String("/v1"),
+    };
+    return strippedUrlTails(url, tails, int(std::size(tails)));
+}
+
+// Корень Ollama: нативный чат живёт по /api/chat, поэтому …/v1 и …/api из URL
+// пользователя не нужны.
+inline QString ollamaRoot(const QString &url)
+{
+    static const QLatin1String tails[] = {
+        QLatin1String("/v1/chat/completions"), QLatin1String("/api/chat"),
+        QLatin1String("/chat/completions"),    QLatin1String("/api"),
+        QLatin1String("/v1"),
+    };
+    return strippedUrlTails(url, tails, int(std::size(tails)));
+}
+
+// Путь к chat: у Gemini — свой OpenAI-совместимый слой, у Ollama — нативный
+// /api/chat (только там работает think), остальные — по правилам версии в URL.
 inline QString aiChatEndpoint(const QString &type, const QString &base)
 {
     if (type == QLatin1String("gemini"))
         return geminiRoot(base) + QStringLiteral("/v1beta/openai/chat/completions");
+    if (type == QLatin1String("ollama"))
+        return ollamaRoot(base) + QStringLiteral("/api/chat");
     if (base.endsWith(QLatin1String("/chat/completions"), Qt::CaseInsensitive))
         return base;
     if (base.endsWith(QLatin1String("/v1"), Qt::CaseInsensitive))

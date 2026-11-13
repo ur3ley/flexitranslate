@@ -242,8 +242,15 @@ void Translator::sendRequest(const QString &id)
         QJsonObject body;
         body.insert(QStringLiteral("model"), request.model);
         body.insert(QStringLiteral("messages"), messages);
-        body.insert(QStringLiteral("temperature"), request.temperature);
         body.insert(QStringLiteral("stream"), false);
+        // Нативный Ollama: температура живёт в options, а не в корне тела.
+        if (request.type == QLatin1String("ollama")) {
+            QJsonObject options;
+            options.insert(QStringLiteral("temperature"), request.temperature);
+            body.insert(QStringLiteral("options"), options);
+        } else {
+            body.insert(QStringLiteral("temperature"), request.temperature);
+        }
         // Ключи отключения thinking: у каждого провайдера свои (B-08).
         const QJsonObject reasoning = aiReasoningFields(request.type, request.disableReasoning);
         for (auto it = reasoning.begin(); it != reasoning.end(); ++it)

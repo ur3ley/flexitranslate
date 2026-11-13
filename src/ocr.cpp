@@ -345,29 +345,42 @@ void Ocr::sendVision(const QString &id)
 
     const QString key = m_secrets ? m_secrets->cached(request.providerId).trimmed() : QString();
 
-    QJsonObject imageUrl;
-    imageUrl.insert(QStringLiteral("url"),
-                    QStringLiteral("data:%1;base64,%2")
-                        .arg(request.mime, QString::fromLatin1(request.imageData.toBase64())));
-    QJsonObject imagePart;
-    imagePart.insert(QStringLiteral("type"), QStringLiteral("image_url"));
-    imagePart.insert(QStringLiteral("image_url"), imageUrl);
-    QJsonObject textPart;
-    textPart.insert(QStringLiteral("type"), QStringLiteral("text"));
-    textPart.insert(QStringLiteral("text"), request.prompt);
-    QJsonArray content;
-    content.append(textPart);
-    content.append(imagePart);
     QJsonObject message;
     message.insert(QStringLiteral("role"), QStringLiteral("user"));
-    message.insert(QStringLiteral("content"), content);
-    QJsonArray messages;
-    messages.append(message);
 
     QJsonObject body;
     body.insert(QStringLiteral("model"), request.model);
+    if (request.type == QLatin1String("ollama")) {
+        // Нативный Ollama: картинка — массивом base64 (без data:-префикса),
+        // температура — в options (B-08: только там работает think).
+        message.insert(QStringLiteral("content"), request.prompt);
+        QJsonArray images;
+        images.append(QString::fromLatin1(request.imageData.toBase64()));
+        message.insert(QStringLiteral("images"), images);
+        QJsonObject options;
+        options.insert(QStringLiteral("temperature"), request.temperature);
+        body.insert(QStringLiteral("options"), options);
+    } else {
+        QJsonObject imageUrl;
+        imageUrl.insert(QStringLiteral("url"),
+                        QStringLiteral("data:%1;base64,%2")
+                            .arg(request.mime, QString::fromLatin1(request.imageData.toBase64())));
+        QJsonObject imagePart;
+        imagePart.insert(QStringLiteral("type"), QStringLiteral("image_url"));
+        imagePart.insert(QStringLiteral("image_url"), imageUrl);
+        QJsonObject textPart;
+        textPart.insert(QStringLiteral("type"), QStringLiteral("text"));
+        textPart.insert(QStringLiteral("text"), request.prompt);
+        QJsonArray content;
+        content.append(textPart);
+        content.append(imagePart);
+        message.insert(QStringLiteral("content"), content);
+        body.insert(QStringLiteral("temperature"), request.temperature);
+    }
+
+    QJsonArray messages;
+    messages.append(message);
     body.insert(QStringLiteral("messages"), messages);
-    body.insert(QStringLiteral("temperature"), request.temperature);
     body.insert(QStringLiteral("stream"), false);
     // Ключи отключения thinking: у каждого провайдера свои (B-08).
     const QJsonObject reasoning = aiReasoningFields(request.type, request.disableReasoning);
@@ -667,8 +680,15 @@ void Ocr::sendPostProcess(const QString &id)
     QJsonObject body;
     body.insert(QStringLiteral("model"), request.model);
     body.insert(QStringLiteral("messages"), messages);
-    body.insert(QStringLiteral("temperature"), request.temperature);
     body.insert(QStringLiteral("stream"), false);
+    // Нативный Ollama: температура живёт в options, а не в корне тела.
+    if (request.type == QLatin1String("ollama")) {
+        QJsonObject options;
+        options.insert(QStringLiteral("temperature"), request.temperature);
+        body.insert(QStringLiteral("options"), options);
+    } else {
+        body.insert(QStringLiteral("temperature"), request.temperature);
+    }
     // Ключи отключения thinking: у каждого провайдера свои (B-08).
     const QJsonObject reasoning = aiReasoningFields(request.type, request.disableReasoning);
     for (auto it = reasoning.begin(); it != reasoning.end(); ++it)
