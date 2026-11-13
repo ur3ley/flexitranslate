@@ -2,6 +2,22 @@
 
 ## Change Log
 
+### 2026-11-13 — B-02/P-11: vision переводит, а не транскрибирует; P-04/B-07: temperature в профилях
+- **B-02 (P1):** дефолтный vision-промпт переписан с «Read all text in the image and translate…»
+  на перевод-первым («Translate all text… Write the translation only, not the original text… If the
+  text is already in {target_lang}, return it unchanged»). Прежний текст сохранён как
+  `legacyImageTranslatePrompt()` и вычищается из `image.defaultPrompt` и из поля `prompt` профилей,
+  чтобы работали новые дефолты. Копии в `SettingsWindow.qml`/`Main.qml` синхронизированы.
+- **P-04/B-07:** поле `temperature` (0..2) в схемах профилей текста и изображений + миграция
+  (`qBound`), поле «Температура» в форме настроек (DoubleValidator, подсказка), передача в
+  `Translator.translate()` (новый параметр с дефолтом 0) и `Ocr.process()` (дефолт 1.0). Три
+  хардкода `temperature: 0` убраны. У vision дефолт 1.0 — часть моделей (Gemma) при 0 залипает в
+  транскрипции/повторах; у текста дефолт 0 (прежнее поведение).
+- Проверка миграции: чистая БД и БД со «старыми» профилями (legacy-промпт, без `temperature`) —
+  после запуска промпт сброшен на новый дефолт, `temperature` = 1 (изображения) и 0 (текст).
+  Сборка, `qmllint`, `ctest` проходят. B-02/B-07 в `BUGS.md` → «Исправлено» (B-02 требует
+  подтверждения на наборе моделей).
+
 ### 2026-11-13 — мелкая пачка багов: B-04, B-05, B-09
 - **B-04:** проба Lingva больше не зашита на en→ru — `Providers.probe()` принимает `targetCode`,
   QML передаёт целевой язык активного профиля на этом провайдере (иначе первого профиля, иначе

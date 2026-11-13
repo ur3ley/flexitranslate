@@ -1041,6 +1041,7 @@ ApplicationWindow {
                 to: win.textOf(p.to, "ru").toLowerCase(),
                 prompt: win.textOf(p.prompt, ""),
                 timeout: win.clampTimeout(p.timeout),
+                temperature: win.clampTemperature(p.temperature, 0),
                 disableReasoning: p.disableReasoning === undefined
                                   || p.disableReasoning === null
                                   ? true : !!p.disableReasoning,
@@ -1056,6 +1057,15 @@ ApplicationWindow {
         if (isNaN(n))
             return 120
         return Math.min(3600, Math.max(1, n))
+    }
+
+    // Температура профиля: 0..2, по умолчанию 0 у текста и 1.0 у изображений
+    // (см. ConfigStore: vision при 0 у части моделей транскрибирует — B-02).
+    function clampTemperature(value, fallback) {
+        const n = parseFloat(value)
+        if (isNaN(n))
+            return fallback
+        return Math.min(2, Math.max(0, n))
     }
 
     // Размер части перевода в символах: 0 — не разбивать, иначе 1..1000000,
@@ -1131,7 +1141,8 @@ ApplicationWindow {
                 fallbackMode: win.fallbackModeOf(p),
                 disableReasoning: p.disableReasoning === undefined || p.disableReasoning === null
                                   ? true : !!p.disableReasoning,
-                timeout: win.clampImageTimeout(p.timeout)
+                timeout: win.clampImageTimeout(p.timeout),
+                temperature: win.clampTemperature(p.temperature, 1)
             })
         }
         return out
@@ -1501,7 +1512,8 @@ ApplicationWindow {
         win.pendingRequestId = Translator.translate(
                     provider.id, provider.type, provider.url, model,
                     prompt, text, String(win.textOf(profile.to, "ru")).toLowerCase(),
-                    profile.disableReasoning !== false, profile.timeout)
+                    profile.disableReasoning !== false, profile.timeout,
+                    win.clampTemperature(profile.temperature, 0))
         return win.pendingRequestId.length > 0
     }
 
@@ -2048,7 +2060,7 @@ ApplicationWindow {
 
     // ---------- распознавание картинки (Ocr) ----------
     // Дефолтный OCR-промпт — ключ image.defaultPrompt (запасная строка как в C++).
-    readonly property string defaultImagePromptFallback: "Read all text in the image and translate it into {target_lang} ({target_code}). Preserve paragraphs, line breaks, lists and reading order. Return only the translation, without comments or markdown fences."
+    readonly property string defaultImagePromptFallback: "Translate all text in the image into {target_lang} ({target_code}). Write the translation only, not the original text: no transcription, no comments, no markdown fences. If the text is already in {target_lang}, return it unchanged. Preserve paragraphs, line breaks, lists and reading order."
     // Промпт пост-обработки после tesseract: модель получает текст, а не картинку.
     readonly property string defaultImageFallbackPromptFallback: "Below is text recognized from the image by OCR. Fix recognition artifacts, broken words, punctuation and typos, then produce the result only in {target_lang} ({target_code}). Preserve paragraphs, line breaks, lists and reading order. Return only one result, without comments or markdown fences, do not repeat the text."
 
@@ -2168,7 +2180,8 @@ ApplicationWindow {
                 disableReasoning: profile.disableReasoning !== false,
                 postProcessOcr: mt ? false : postProcess,
                 forceTesseract: mt ? true : forceOcr,
-                timeoutSec: profile.timeout
+                timeoutSec: profile.timeout,
+                temperature: win.clampTemperature(profile.temperature, 1)
             }
 
             win.ocrFileIndex = index
@@ -2224,7 +2237,7 @@ ApplicationWindow {
         const id = Translator.translate(
                     provider.id, provider.type, provider.url, "", "",
                     String(text), String(win.imageTargetCode()).toLowerCase(), true,
-                    profile.timeout)
+                    profile.timeout, 0)
         if (id.length === 0)
             return false
         win.pendingImageTranslationId = id

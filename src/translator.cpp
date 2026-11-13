@@ -116,7 +116,7 @@ QString Translator::translate(const QString &providerId, const QString &type,
                               const QString &url, const QString &model,
                               const QString &prompt, const QString &text,
                               const QString &targetCode, bool disableReasoning,
-                              int timeoutSec)
+                              int timeoutSec, double temperature)
 {
     const QString id = QStringLiteral("t%1").arg(++m_counter);
 
@@ -152,6 +152,7 @@ QString Translator::translate(const QString &providerId, const QString &type,
     if (type == QLatin1String("libretranslate") || type == QLatin1String("lingva"))
         request.targetCode = mtTargetCode(type, request.targetCode);
     request.disableReasoning = disableReasoning;
+    request.temperature = qBound(0.0, temperature, 2.0);
     // Как у crow-translate и в форме профиля: 1..3600 секунд.
     request.timeoutSec = qBound(1, timeoutSec, 3600);
 
@@ -241,7 +242,7 @@ void Translator::sendRequest(const QString &id)
         QJsonObject body;
         body.insert(QStringLiteral("model"), request.model);
         body.insert(QStringLiteral("messages"), messages);
-        body.insert(QStringLiteral("temperature"), 0);
+        body.insert(QStringLiteral("temperature"), request.temperature);
         body.insert(QStringLiteral("stream"), false);
         if (request.disableReasoning)
             body.insert(QStringLiteral("reasoning_effort"), QStringLiteral("none"));

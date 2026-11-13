@@ -35,7 +35,7 @@ public:
                                   const QString &url, const QString &model,
                                   const QString &prompt, const QString &text,
                                   const QString &targetCode, bool disableReasoning,
-                                  int timeoutSec);
+                                  int timeoutSec, double temperature = 0.0);
     Q_INVOKABLE void abort(const QString &requestId);
 
 signals:
@@ -51,6 +51,8 @@ private:
         QString text;
         QString targetCode;
         bool disableReasoning = false;
+        // 0..2; дефолт 0 — как было зашито до появления поля в профиле.
+        double temperature = 0.0;
         int timeoutSec = 120;
         QNetworkReply *reply = nullptr;
         QMetaObject::Connection keyConnection;

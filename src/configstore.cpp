@@ -130,6 +130,20 @@ QString legacyImageOcrPrompt()
 
 QString defaultImageTranslatePrompt()
 {
+    // Перевод, а не транскрипция: старый «Read all text in the image and
+    // translate…» на части моделей залипал в режиме распознавания и отдавал
+    // текст с картинки без перевода (B-02).
+    return QStringLiteral(
+        "Translate all text in the image into {target_lang} ({target_code}). "
+        "Write the translation only, not the original text: no transcription, no "
+        "comments, no markdown fences. If the text is already in {target_lang}, "
+        "return it unchanged. Preserve paragraphs, line breaks, lists and reading order.");
+}
+
+// Прежний дефолт vision-промпта: нужен, чтобы заменить его у профилей, где он
+// сохранился как значение поля.
+QString legacyImageTranslatePrompt()
+{
     return QStringLiteral(
         "Read all text in the image and translate it into {target_lang} ({target_code}). "
         "Preserve paragraphs, line breaks, lists and reading order. Return only the "
@@ -175,7 +189,7 @@ QString legacyImageFallbackPromptWithOnce()
 
 // Схема профиля изображений (v5):
 // {id,name,providerId,model,prompt,fallbackMode,fallbackPrompt,disableReasoning,
-//  timeout}
+//  temperature,timeout}
 // providerId — ИИ-провайдер (в т.ч. custom); задачу определяет промпт; язык
 // результата — глобальный image.to; tesseract — профиль провайдера категории
 // OCR. fallbackMode: "none" (ошибка ИИ как есть), "ocr" (сырой текст) или
@@ -193,6 +207,9 @@ QVariantMap defaultImageProfile(const QString &providerId)
         // Пусто — image.defaultFallbackPrompt (пост-обработка OCR-текста).
         {QStringLiteral("fallbackPrompt"), QString()},
         {QStringLiteral("disableReasoning"), true},
+        // Vision: 1.0 по умолчанию — при 0 часть моделей (Gemma) уходит
+        // в повторы/транскрипцию вместо перевода (B-02, B-07).
+        {QStringLiteral("temperature"), 1.0},
         {QStringLiteral("timeout"), 120},
     };
 }
@@ -553,6 +570,9 @@ void ConfigStore::migrateTextProfiles()
                                             : legacyText("translate.to", QStringLiteral("ru"))},
             {QStringLiteral("prompt"), defaultPrompt},
             {QStringLiteral("timeout"), 120},
+            // Текст: 0 по умолчанию — переводу нужна детерминированность;
+            // в форме можно поднять до 2 (B-07).
+            {QStringLiteral("temperature"), 0.0},
             {QStringLiteral("disableReasoning"), true},
             {QStringLiteral("chunkChars"), 6000},
         };
@@ -590,6 +610,10 @@ void ConfigStore::migrateTextProfiles()
             if (chunk < 0 || chunk > 1000000)
                 map.insert(QStringLiteral("chunkChars"), qBound(0, chunk, 1000000));
         }
+        // Температура: 0..2, у текста дефолт 0 (как было зашито раньше).
+        const double temperature = map.value(QStringLiteral("temperature"), 0.0).toDouble();
+        map.insert(QStringLiteral("temperature"), qBound(0.0, temperature, 2.0));
+
         if (!migrated && map.value(QStringLiteral("prompt")).toString().isEmpty())
             map.insert(QStringLiteral("prompt"), defaultPrompt);
         if (map.value(QStringLiteral("prompt")).toString() == legacyTextPrompt())
@@ -735,10 +759,13 @@ void ConfigStore::normalizeImageProfiles()
             setValue(QStringLiteral("tesseract.languages"), legacyLang);
     }
 
-    // image.defaultPrompt: старый OCR-дефолт заменяется дефолтом-переводом.
+    // image.defaultPrompt: старые дефолты (OCR и «Read all text…») заменяются
+    // дефолтом-переводом: формулировка «прочитай текст» провоцировала
+    // транскрипцию вместо перевода (B-02).
     const QString defaultPrompt =
         value(QStringLiteral("image.defaultPrompt"), QString()).toString();
-    if (needsV4 && (defaultPrompt.isEmpty() || defaultPrompt == legacyImageOcrPrompt()))
+    if (needsV4 || defaultPrompt.isEmpty() || defaultPrompt == legacyImageOcrPrompt()
+        || defaultPrompt == legacyImageTranslatePrompt())
         setValue(QStringLiteral("image.defaultPrompt"), defaultImageTranslatePrompt());
 
     // image.defaultFallbackPrompt: обновляем прежние дефолты (без «ровно один
@@ -817,6 +844,9 @@ void ConfigStore::normalizeImageProfiles()
         if (fallbackProfilePrompt == legacyImageFallbackPrompt()
             || fallbackProfilePrompt == legacyImageFallbackPromptWithOnce())
             map.insert(QStringLiteral("fallbackPrompt"), QString());
+        // То же для vision-промпта: старый «Read all text…» → новый дефолт.
+        if (map.value(QStringLiteral("prompt")).toString() == legacyImageTranslatePrompt())
+            map.insert(QStringLiteral("prompt"), QString());
 
         // fallbackMode (v5): старый bool fallbackTesseract → "translate"/"none".
         const QString fallbackMode = map.value(QStringLiteral("fallbackMode")).toString();
@@ -842,6 +872,10 @@ void ConfigStore::normalizeImageProfiles()
             if (timeout < 1 || timeout > 3600)
                 map.insert(QStringLiteral("timeout"), qBound(1, timeout, 3600));
         }
+
+        // temperature — 0..2, дефолт 1.0 (vision; раньше был зашит 0).
+        const double temperature = map.value(QStringLiteral("temperature"), 1.0).toDouble();
+        map.insert(QStringLiteral("temperature"), qBound(0.0, temperature, 2.0));
 
         // Поля v3 и раньше больше не нужны — и вообще всё, чего нет в схеме v5
         // (в т.ч. поля удалённой v6).

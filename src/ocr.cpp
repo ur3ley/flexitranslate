@@ -240,6 +240,9 @@ QString Ocr::process(const QVariantMap &params)
     request.fallbackUrl = params.value(QStringLiteral("fallbackUrl")).toString().trimmed();
     request.fallbackPath = params.value(QStringLiteral("fallbackPath")).toString().trimmed();
     request.disableReasoning = params.value(QStringLiteral("disableReasoning"), true).toBool();
+    // Температура из профиля изображений: 0..2, дефолт 1.0.
+    request.temperature =
+        qBound(0.0, params.value(QStringLiteral("temperature"), 1.0).toDouble(), 2.0);
     request.postProcessOcr = params.value(QStringLiteral("postProcessOcr"), false).toBool();
     request.forceTesseract = params.value(QStringLiteral("forceTesseract"), false).toBool();
     request.postPrompt = params.value(QStringLiteral("postPrompt")).toString().trimmed();
@@ -364,7 +367,7 @@ void Ocr::sendVision(const QString &id)
     QJsonObject body;
     body.insert(QStringLiteral("model"), request.model);
     body.insert(QStringLiteral("messages"), messages);
-    body.insert(QStringLiteral("temperature"), 0);
+    body.insert(QStringLiteral("temperature"), request.temperature);
     body.insert(QStringLiteral("stream"), false);
     if (request.disableReasoning)
         body.insert(QStringLiteral("reasoning_effort"), QStringLiteral("none"));
@@ -662,7 +665,7 @@ void Ocr::sendPostProcess(const QString &id)
     QJsonObject body;
     body.insert(QStringLiteral("model"), request.model);
     body.insert(QStringLiteral("messages"), messages);
-    body.insert(QStringLiteral("temperature"), 0);
+    body.insert(QStringLiteral("temperature"), request.temperature);
     body.insert(QStringLiteral("stream"), false);
     if (request.disableReasoning)
         body.insert(QStringLiteral("reasoning_effort"), QStringLiteral("none"));

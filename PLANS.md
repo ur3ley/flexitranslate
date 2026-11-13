@@ -29,13 +29,14 @@
 ## К шагу (≤3)
 
 ### P-04. `temperature` в оба профиля (текст + изображения)
-- Поле в профиле, замена трёх хардкодов `0` (`translator.cpp:246`, `ocr.cpp:395,697`), UI рядом с «Включить reasoning», пресет-подсказка по модели.
-- Уже прописано в `NEXT-STEPS.md` (шаги 2–3). Цена: низкая. Блокеров нет, кроме C-1.
+- **Сделано 2026-11-13:** поле `temperature` (0..2) в схемах текста и изображений, миграция,
+  поле в форме настроек, передача в `Translator.translate()` и `Ocr.process()`; дефолты 0 / 1.0.
+  Закрывает B-07. Конфликт C-1 (ключ кэша) станет актуален с появлением кэша.
 
 ### P-11. Переформулировать vision-промпт
-- Сейчас: «Read all text in the image and translate it…» — модель выполняет буквально первый императив и транскрибирует.
-- Предложение: «Translate the text in the image into X. Output only the translation, do not transcribe.» + `Keep numbers, codes and proper names untranslated.`
-- Цена: почти нулевая (правка одной строки). Кандидат на немедленный тест — может закрыть `B-02`.
+- **Сделано 2026-11-13:** дефолт — «Translate all text in the image into … Write the translation only,
+  not the original text… If the text is already in {target_lang}, return it unchanged»; прежний текст
+  вычищается миграцией. Проверка на наборе моделей — за владельцем (B-02).
 
 ### P-14. Единый источник дефолтных промптов
 - Сейчас копий три: `configstore.cpp:29-50`, `qml/Main.qml:2392`, `src/main.cpp:82` (+ расходится `SettingsWindow.qml:405`).

@@ -73,6 +73,9 @@ private:
         QString fallbackUrl;
         QString fallbackPath;
         bool disableReasoning = true;
+        // 0..2; дефолт 1.0: vision был зашит на 0, что у части моделей даёт
+        // повторы/транскрипцию вместо перевода (B-02, B-07).
+        double temperature = 1.0;
         bool postProcessOcr = false;
         // Принудительно Tesseract: не отправлять картинку в vision-модель.
         bool forceTesseract = false;

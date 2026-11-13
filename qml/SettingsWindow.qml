@@ -299,6 +299,14 @@ Window {
         return Math.min(top, Math.max(bottom, n))
     }
 
+    // Температура: 0..2, дробная.
+    function textRealOf(value, fallback, bottom, top) {
+        const n = parseFloat(value)
+        if (isNaN(n))
+            return fallback
+        return Math.min(top, Math.max(bottom, n))
+    }
+
     // Пустая строка = отсутствующее значение (textOf возвращает строку как есть).
     function textOr(value, fallback) {
         const text = value === undefined || value === null ? "" : String(value)
@@ -326,7 +334,9 @@ Window {
                 disableReasoning: p.disableReasoning === undefined
                                   || p.disableReasoning === null
                                   ? true : !!p.disableReasoning,
-                chunkChars: sw.textIntOf(p.chunkChars, 6000, 0, 1000000)
+                chunkChars: sw.textIntOf(p.chunkChars, 6000, 0, 1000000),
+                // 0..2, дефолт 0 (как в ConfigStore: переводу нужна стабильность).
+                temperature: sw.textRealOf(p.temperature, 0, 0, 2)
             })
         }
         return out
@@ -443,6 +453,10 @@ Window {
         const chunk = sw.textIntOf(textFormChunk.text, 6000, 0, 1000000)
         if (chunk !== p.chunkChars)
             sw.updateTextField(p.id, "chunkChars", chunk)
+
+        const temperature = sw.textRealOf(textFormTemperature.text, 0, 0, 2)
+        if (temperature !== p.temperature)
+            sw.updateTextField(p.id, "temperature", temperature)
 
         const prompt = textFormPrompt.text
         if (prompt !== sw.textPromptOf(p))
@@ -694,6 +708,7 @@ Window {
         textFormName.text = p !== null ? String(p.name) : ""
         textFormTimeout.text = p !== null ? String(p.timeout) : "120"
         textFormChunk.text = p !== null ? String(p.chunkChars) : "6000"
+        textFormTemperature.text = p !== null ? String(p.temperature) : "0"
         textFormReasoning.checked = p !== null ? !p.disableReasoning : false
         textFormPrompt.text = sw.textPromptOf(p)
         sw.textFormSyncing = false
@@ -804,7 +819,9 @@ Window {
                 disableReasoning: p.disableReasoning === undefined
                                   || p.disableReasoning === null
                                   ? true : !!p.disableReasoning,
-                timeout: sw.imageTimeout(p.timeout)
+                timeout: sw.imageTimeout(p.timeout),
+                // 0..2, дефолт 1.0 (vision: при 0 часть моделей транскрибирует).
+                temperature: sw.textRealOf(p.temperature, 1, 0, 2)
             })
         }
         return out
@@ -1074,7 +1091,7 @@ Window {
 
     // Дефолтный промпт картинки — ключ ConfigStore (запасная строка совпадает
     // с C++). Задачу определяет промпт, подстановки — {target_lang}/{target_code}.
-    readonly property string imageDefaultPromptFallback: "Read all text in the image and translate it into {target_lang} ({target_code}). Preserve paragraphs, line breaks, lists and reading order. Return only the translation, without comments or markdown fences."
+    readonly property string imageDefaultPromptFallback: "Translate all text in the image into {target_lang} ({target_code}). Write the translation only, not the original text: no transcription, no comments, no markdown fences. If the text is already in {target_lang}, return it unchanged. Preserve paragraphs, line breaks, lists and reading order."
 
     function imageDefaultPrompt() {
         return sw.textOr(Config.value("image.defaultPrompt", ""), sw.imageDefaultPromptFallback)
@@ -1132,6 +1149,7 @@ Window {
         sw.imageFormProfileId = p !== null ? String(p.id) : ""
         imageFormName.text = p !== null ? String(p.name) : ""
         imageFormTimeout.text = p !== null ? String(p.timeout) : "120"
+        imageFormTemperature.text = p !== null ? String(p.temperature) : "1"
         imageFormReasoning.checked = p !== null ? !p.disableReasoning : false
         imageFormPrompt.text = sw.imagePromptOf(p)
         imageFormFallbackPrompt.text = sw.imageFallbackPromptOf(p)
@@ -1154,6 +1172,10 @@ Window {
         const timeout = sw.imageTimeout(imageFormTimeout.text)
         if (timeout !== p.timeout)
             sw.updateImageField(p.id, "timeout", timeout)
+
+        const temperature = sw.textRealOf(imageFormTemperature.text, 1, 0, 2)
+        if (temperature !== p.temperature)
+            sw.updateImageField(p.id, "temperature", temperature)
 
         const prompt = imageFormPrompt.text
         if (prompt !== sw.imagePromptOf(p))
@@ -3712,6 +3734,36 @@ Window {
                                     }
                                 }
 
+                                // температура: раньше была зашита 0 (B-07)
+                                FormRow {
+                                    label: qsTr("Температура")
+                                    TextField {
+                                        id: textFormTemperature
+                                        Layout.preferredWidth: 90
+                                        Layout.maximumWidth: 90
+                                        placeholderText: "0"
+                                        validator: DoubleValidator {
+                                            bottom: 0
+                                            top: 2
+                                            decimals: 2
+                                            notation: DoubleValidator.StandardNotation
+                                        }
+                                        onEditingFinished: {
+                                            const p = sw.textCurrent
+                                            if (p === null)
+                                                return
+                                            const value = sw.textRealOf(text, 0, 0, 2)
+                                            text = String(value)
+                                            sw.updateTextField(p.id, "temperature", value)
+                                        }
+                                    }
+                                    HoverHandler { id: textTemperatureHover }
+                                    HintTip {
+                                        hoverSource: textTemperatureHover
+                                        text: qsTr("0 — стабильный перевод; 0.7–1.0 — для Gemma и моделей, которые при 0 зацикливаются или повторяют текст")
+                                    }
+                                }
+
                                 // reasoning-модели: галочка «Включить reasoning»;
                                 // пояснение — в тултип, строка остаётся в один ряд
                                 FormRow {
@@ -4035,6 +4087,35 @@ Window {
                                             text = String(value)
                                             sw.updateImageField(p.id, "timeout", value)
                                         }
+                                    }
+                                }
+
+                                // температура: у vision раньше была зашита 0 (B-02, B-07)
+                                FormRow {
+                                    label: qsTr("Температура")
+                                    TextField {
+                                        id: imageFormTemperature
+                                        Layout.preferredWidth: 90
+                                        placeholderText: "1"
+                                        validator: DoubleValidator {
+                                            bottom: 0
+                                            top: 2
+                                            decimals: 2
+                                            notation: DoubleValidator.StandardNotation
+                                        }
+                                        onEditingFinished: {
+                                            const p = sw.imageCurrent
+                                            if (p === null)
+                                                return
+                                            const value = sw.textRealOf(text, 1, 0, 2)
+                                            text = String(value)
+                                            sw.updateImageField(p.id, "temperature", value)
+                                        }
+                                    }
+                                    HoverHandler { id: imageTemperatureHover }
+                                    HintTip {
+                                        hoverSource: imageTemperatureHover
+                                        text: qsTr("1.0 — перевод вместо транскрипции на Gemma и подобных; 0 — если модель стабильна (детерминированный результат)")
                                     }
                                 }
 
