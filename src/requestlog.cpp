@@ -13,9 +13,10 @@
 
 namespace {
 
-// Одна запись — не больше 8000 символов промпта/ответа: лог диагностический,
-// а не архив переводов.
-constexpr int kMaxPayloadChars = 8000;
+// Одна запись — не больше 4000 символов промпта/ответа: лог диагностический,
+// а не архив переводов. Плюс держим строку файла короче 10 000 символов —
+// иначе редакторы (например Kate) открывают файл только для чтения.
+constexpr int kMaxPayloadChars = 4000;
 // Ротация: файл больше 2 МБ переименовывается в *.1 (старый *.1 затирается).
 constexpr qint64 kMaxFileBytes = 2 * 1024 * 1024;
 
@@ -45,6 +46,49 @@ const char *displayKeys[] = {"status", "ms", "endpoint", "model", "type",
                              "temperature", "reasoning", "image_bytes", "max_side",
                              "engine", "executable", "languages", "mode", "exit", "chars",
                              "error", "note", "prompt", "response"};
+
+// Достаёт JSON-объекты из файла: записи пишутся «красиво» (по строке на поле),
+// поэтому читать построчно нельзя. Старый компактный формат (объект = строка)
+// разбирается тем же кодом — это просто поток объектов подряд.
+QList<QJsonObject> parseEntries(const QByteArray &data)
+{
+    QList<QJsonObject> entries;
+    int depth = 0;
+    bool inString = false;
+    bool escaped = false;
+    int start = -1;
+    for (int i = 0; i < data.size(); ++i) {
+        const char ch = data.at(i);
+        if (inString) {
+            if (escaped) {
+                escaped = false;
+            } else if (ch == '\\') {
+                escaped = true;
+            } else if (ch == '"') {
+                inString = false;
+            }
+            continue;
+        }
+        if (ch == '"') {
+            inString = true;
+        } else if (ch == '{') {
+            if (depth == 0)
+                start = i;
+            ++depth;
+        } else if (ch == '}') {
+            if (depth > 0)
+                --depth;
+            if (depth == 0 && start >= 0) {
+                const QJsonDocument doc =
+                    QJsonDocument::fromJson(data.mid(start, i - start + 1));
+                if (doc.isObject())
+                    entries.append(doc.object());
+                start = -1;
+            }
+        }
+    }
+    return entries;
+}
 
 } // namespace
 
@@ -134,7 +178,7 @@ void RequestLog::add(int level, const QString &kind, const QJsonObject &fields,
     QFile file(path());
     if (!file.open(QIODevice::WriteOnly | QIODevice::Append))
         return;
-    file.write(QJsonDocument(entry).toJson(QJsonDocument::Compact));
+    file.write(QJsonDocument(entry).toJson(QJsonDocument::Indented));
     file.write("\n");
 }
 
@@ -145,14 +189,7 @@ QString RequestLog::recent(int maxLevel, int maxEntries) const
         return QString();
 
     QStringList entries;
-    while (!file.atEnd()) {
-        const QByteArray line = file.readLine().trimmed();
-        if (line.isEmpty())
-            continue;
-        const QJsonDocument doc = QJsonDocument::fromJson(line);
-        if (!doc.isObject())
-            continue;
-        const QJsonObject entry = doc.object();
+    for (const QJsonObject &entry : parseEntries(file.readAll())) {
         const int levelNum = entry.value(QStringLiteral("levelNum")).toInt();
         if (levelNum > maxLevel)
             continue;
@@ -171,6 +208,12 @@ QString RequestLog::recent(int maxLevel, int maxEntries) const
             const QString name = QString::fromLatin1(key);
             if (name == QLatin1String("model") || !entry.contains(name))
                 continue;
+            // Промпт и ответ — только в режиме просмотра «Всё (с отладкой)»:
+            // фильтр «Без отладки» и строже показывает метрики, без текстов.
+            if ((name == QLatin1String("prompt") || name == QLatin1String("response"))
+                && maxLevel < Debug) {
+                continue;
+            }
             const QJsonValue value = entry.value(name);
             QString display;
             if (value.isString()) {
