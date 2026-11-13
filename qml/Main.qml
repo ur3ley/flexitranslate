@@ -730,9 +730,15 @@ ApplicationWindow {
     // Нативное меню TextArea умеет вставлять только текст и теряет картинку,
     // поэтому «Вставить» всегда идёт через pasteFromClipboard().
     function openPasteMenu(x, y) {
-        pasteMenu.hasSelection = srcText.selectedText.length > 0
-        pasteMenu.canPasteHere = srcText.canPaste || Files.clipboardHasImage()
         pasteMenu.popup(srcText, x, y)
+    }
+
+    function openResultMenu(x, y) {
+        resultMenu.popup(dstText, x, y)
+    }
+
+    function openViewMenu(x, y) {
+        viewMenu.popup(viewText, x, y)
     }
 
     // Левая очистка: только исходник. Результаты справа не трогаем.
@@ -3838,6 +3844,19 @@ ApplicationWindow {
                             leftPadding: 16
                             rightPadding: 16
                             background: Rectangle { color: "transparent" }
+
+                            // ПКМ в просмотре результата — то же меню (B-10).
+                            MouseArea {
+                                anchors.fill: parent
+                                z: 1000
+                                acceptedButtons: Qt.RightButton
+                                preventStealing: true
+                                onPressed: (mouse) => {
+                                    viewText.forceActiveFocus()
+                                    win.openViewMenu(mouse.x, mouse.y)
+                                    mouse.accepted = true
+                                }
+                            }
                         }
                     }
 
@@ -3869,6 +3888,20 @@ ApplicationWindow {
                             leftPadding: 16
                             rightPadding: 16
                             background: Rectangle { color: "transparent" }
+
+                            // ПКМ: то же меню, что у «Оригинала» (B-10). Поле
+                            // readOnly, поэтому правка/вставка неактивны.
+                            MouseArea {
+                                anchors.fill: parent
+                                z: 1000
+                                acceptedButtons: Qt.RightButton
+                                preventStealing: true
+                                onPressed: (mouse) => {
+                                    dstText.forceActiveFocus()
+                                    win.openResultMenu(mouse.x, mouse.y)
+                                    mouse.accepted = true
+                                }
+                            }
                         }
                     }
                 }
@@ -3921,50 +3954,27 @@ ApplicationWindow {
         }
     }
 
-    // Контекстное меню поля ввода. Вставлять картинку умеет только
-    // pasteFromClipboard(): нативное меню TextArea теряет image/png.
-    Menu {
+    // Контекстные меню полей: одно на «Оригинал», «Перевод» и просмотр
+    // результата (общий компонент ContextTextMenu — иконки темы и язык
+    // интерфейса одинаковы, B-10). Вставка картинкой — только в «Оригинале»:
+    // pasteFromClipboard() умеет image/png, нативное меню — нет.
+    ContextTextMenu {
         id: pasteMenu
+        editor: srcText
+        canPaste: srcText.canPaste || Files.clipboardHasImage()
+        onPasteRequested: win.pasteFromClipboard()
+    }
 
-        property bool hasSelection: false
-        property bool canPasteHere: false
+    ContextTextMenu {
+        id: resultMenu
+        editor: dstText
+        readOnly: true
+    }
 
-        MenuItem {
-            text: qsTr("Отменить ввод")
-            enabled: srcText.canUndo
-            onTriggered: srcText.undo()
-        }
-        MenuItem {
-            text: qsTr("Повторить ввод")
-            enabled: srcText.canRedo
-            onTriggered: srcText.redo()
-        }
-        MenuSeparator {}
-        MenuItem {
-            text: qsTr("Вырезать")
-            enabled: pasteMenu.hasSelection
-            onTriggered: srcText.cut()
-        }
-        MenuItem {
-            text: qsTr("Копировать")
-            enabled: pasteMenu.hasSelection
-            onTriggered: srcText.copy()
-        }
-        MenuItem {
-            text: qsTr("Вставить")
-            enabled: pasteMenu.canPasteHere
-            onTriggered: win.pasteFromClipboard()
-        }
-        MenuItem {
-            text: qsTr("Удалить")
-            enabled: pasteMenu.hasSelection
-            onTriggered: srcText.remove(srcText.selectionStart, srcText.selectionEnd)
-        }
-        MenuSeparator {}
-        MenuItem {
-            text: qsTr("Выделить всё")
-            onTriggered: srcText.selectAll()
-        }
+    ContextTextMenu {
+        id: viewMenu
+        editor: viewText
+        readOnly: true
     }
 
 }

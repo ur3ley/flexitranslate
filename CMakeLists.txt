@@ -36,6 +36,7 @@ qt_add_resources(flexitranslate "qml"
     BASE "${CMAKE_CURRENT_SOURCE_DIR}/qml"
     FILES
         qml/Main.qml
+        qml/ContextTextMenu.qml
         qml/SettingsWindow.qml
         qml/ThemedCombo.qml
         qml/ProfileBar.qml
@@ -83,6 +84,7 @@ target_link_libraries(flexitranslate PRIVATE
 # QML-файлы нужны lupdate для сканирования строк
 target_sources(flexitranslate PRIVATE
     qml/Main.qml
+    qml/ContextTextMenu.qml
     qml/SettingsWindow.qml
     qml/ThemedCombo.qml
     qml/ProfileBar.qml
