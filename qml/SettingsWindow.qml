@@ -29,17 +29,36 @@ Window {
     // подробность записей в просмотре (0 — только ошибки, 3 — с отладкой).
     property int logViewLevel: 3
     property int logRevision: 0
-    readonly property string logText: {
+    readonly property var logEntries: {
         sw.logRevision
-        return RequestLog.recent(sw.logViewLevel, 200)
+        return RequestLog.recentEntries(sw.logViewLevel, 200)
     }
     function refreshLog() {
         sw.logRevision++
     }
     function copyLog() {
-        logTextArea.selectAll()
-        logTextArea.copy()
-        logTextArea.deselect()
+        RequestLog.copyRecent(sw.logViewLevel, 200)
+    }
+
+    // Подсветка: уровень записи и «тон» поля — из C++ (error/warn/detail/normal).
+    function logLevelColor(levelNum) {
+        if (levelNum <= 0)
+            return th.danger
+        if (levelNum === 1)
+            return th.warn
+        if (levelNum === 2)
+            return th.accent
+        return th.faint
+    }
+
+    function logToneColor(tone) {
+        if (tone === "error")
+            return th.danger
+        if (tone === "warn")
+            return th.warn
+        if (tone === "detail")
+            return th.dim
+        return th.text
     }
 
     // Подсказка раздела «Диагностика» под текущий выбор, а не список всех
@@ -4600,35 +4619,94 @@ Window {
                             }
                         }
 
-                        ScrollView {
+                        // Просмотр с подсветкой: цвет зависит от уровня записи
+                        // (ERROR — красный, WARN — жёлтый, INFO — акцент, DEBUG —
+                        // приглушённый) и от поля (ошибка/оговорка/промпт).
+                        Rectangle {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 300
+                            radius: 8
+                            color: th.panel2
+                            border.width: 1
+                            border.color: th.line
                             clip: true
-                            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
-                            TextArea {
-                                id: logTextArea
-                                width: parent.availableWidth
-                                height: Math.max(parent.availableHeight, implicitHeight)
-                                readOnly: true
-                                text: sw.logText
-                                // Длинные endpoint/промпт переносим, иначе они
-                                // уходят за край (в логе встречаются строки >200 символов).
-                                wrapMode: TextArea.Wrap
-                                color: th.text
-                                placeholderText: qsTr("Лог пуст: включите запись и сделайте запрос")
-                                placeholderTextColor: th.faint
-                                font.family: "monospace"
-                                font.pixelSize: 12
-                                topPadding: 14
-                                leftPadding: 16
-                                rightPadding: 16
-                                background: Rectangle {
-                                    radius: 8
-                                    color: th.panel2
-                                    border.width: 1
-                                    border.color: th.line
+                            ListView {
+                                id: logList
+                                anchors.fill: parent
+                                anchors.margins: 12
+                                clip: true
+                                spacing: 12
+                                model: sw.logEntries
+                                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                                delegate: Column {
+                                    id: logEntry
+                                    required property var modelData
+                                    width: logList.width - 12
+                                    spacing: 4
+
+                                    Row {
+                                        spacing: 10
+                                        Text {
+                                            text: logEntry.modelData.time
+                                            color: th.faint
+                                            font.pixelSize: 12
+                                            font.family: "monospace"
+                                        }
+                                        Text {
+                                            text: logEntry.modelData.level
+                                            color: sw.logLevelColor(logEntry.modelData.levelNum)
+                                            font.pixelSize: 12
+                                            font.bold: true
+                                            font.family: "monospace"
+                                        }
+                                        Text {
+                                            text: logEntry.modelData.kind
+                                            color: th.dim
+                                            font.pixelSize: 12
+                                            font.family: "monospace"
+                                        }
+                                        Text {
+                                            text: logEntry.modelData.model
+                                            color: th.text
+                                            font.pixelSize: 12
+                                            font.family: "monospace"
+                                        }
+                                    }
+
+                                    Repeater {
+                                        model: logEntry.modelData.fields
+                                        delegate: Row {
+                                            required property var modelData
+                                            width: logEntry.width
+                                            spacing: 4
+
+                                            Text {
+                                                text: modelData.key + ":"
+                                                color: th.faint
+                                                font.pixelSize: 12
+                                                font.family: "monospace"
+                                            }
+                                            Text {
+                                                width: logEntry.width - 150
+                                                text: modelData.value
+                                                color: sw.logToneColor(modelData.tone)
+                                                font.pixelSize: 12
+                                                font.family: "monospace"
+                                                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                                            }
+                                        }
+                                    }
                                 }
+                            }
+
+                            Text {
+                                anchors.centerIn: parent
+                                visible: sw.logEntries.length === 0
+                                text: qsTr("Лог пуст: включите запись и сделайте запрос")
+                                color: th.faint
+                                font.pixelSize: 12
                             }
                         }
                     }

@@ -3,13 +3,17 @@
 
 #include "configstore.h"
 
+#include <QClipboard>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QJsonDocument>
 #include <QStandardPaths>
 #include <QStringList>
+#include <QVariantList>
+#include <QVariantMap>
 
 namespace {
 
@@ -182,38 +186,34 @@ void RequestLog::add(int level, const QString &kind, const QJsonObject &fields,
     file.write("\n");
 }
 
-QString RequestLog::recent(int maxLevel, int maxEntries) const
+QVariantList RequestLog::recentEntries(int maxLevel, int maxEntries) const
 {
     QFile file(path());
     if (!file.open(QIODevice::ReadOnly))
-        return QString();
+        return {};
 
-    QStringList entries;
-    for (const QJsonObject &entry : parseEntries(file.readAll())) {
+    const QList<QJsonObject> all = parseEntries(file.readAll());
+    const int first = qMax(0, all.size() - qMax(1, maxEntries));
+
+    QVariantList entries;
+    for (int i = first; i < all.size(); ++i) {
+        const QJsonObject entry = all.at(i);
         const int levelNum = entry.value(QStringLiteral("levelNum")).toInt();
         if (levelNum > maxLevel)
             continue;
 
-        const QDateTime stamp =
-            QDateTime::fromString(entry.value(QStringLiteral("ts")).toString(), Qt::ISODate);
-        QString head = stamp.isValid() ? stamp.toString(QStringLiteral("dd.MM HH:mm:ss"))
-                                       : QStringLiteral("--:--:--");
-        head += QStringLiteral("  ") + entry.value(QStringLiteral("level")).toString();
-        head += QStringLiteral("  ") + entry.value(QStringLiteral("kind")).toString();
-        if (entry.contains(QStringLiteral("model")))
-            head += QStringLiteral("  ") + entry.value(QStringLiteral("model")).toString();
-
-        QStringList block{head};
+        QVariantList fields;
         for (const char *key : displayKeys) {
             const QString name = QString::fromLatin1(key);
             if (name == QLatin1String("model") || !entry.contains(name))
                 continue;
             // Промпт и ответ — только в режиме просмотра «Всё (с отладкой)»:
             // фильтр «Без отладки» и строже показывает метрики, без текстов.
-            if ((name == QLatin1String("prompt") || name == QLatin1String("response"))
-                && maxLevel < Debug) {
+            const bool payload = name == QLatin1String("prompt")
+                              || name == QLatin1String("response");
+            if (payload && maxLevel < Debug)
                 continue;
-            }
+
             const QJsonValue value = entry.value(name);
             QString display;
             if (value.isString()) {
@@ -221,10 +221,7 @@ QString RequestLog::recent(int maxLevel, int maxEntries) const
                 display.replace(QLatin1Char('\n'), QLatin1Char(' '));
                 // Промпт и ответ в просмотре нужны целиком для диагноза,
                 // метрики — коротко.
-                const int limit = (name == QLatin1String("prompt")
-                                   || name == QLatin1String("response"))
-                                      ? 800
-                                      : 160;
+                const int limit = payload ? 800 : 160;
                 if (display.size() > limit)
                     display = display.left(limit) + QStringLiteral("…");
             } else if (value.isBool()) {
@@ -234,11 +231,64 @@ QString RequestLog::recent(int maxLevel, int maxEntries) const
             } else {
                 continue;
             }
-            block << QStringLiteral("    %1: %2").arg(name, display);
-        }
-        entries << block.join(QLatin1Char('\n'));
-    }
 
-    const int first = qMax(0, entries.size() - qMax(1, maxEntries));
-    return entries.mid(first).join(QStringLiteral("\n\n"));
+            // Тон для подсветки: ошибка — красным, оговорка — жёлтым,
+            // промпт/ответ — приглушённо, метрики — обычным.
+            QString tone = QStringLiteral("normal");
+            if (name == QLatin1String("error"))
+                tone = QStringLiteral("error");
+            else if (name == QLatin1String("note"))
+                tone = QStringLiteral("warn");
+            else if (payload)
+                tone = QStringLiteral("detail");
+
+            fields.append(QVariantMap{{QStringLiteral("key"), name},
+                                      {QStringLiteral("value"), display},
+                                      {QStringLiteral("tone"), tone}});
+        }
+
+        const QDateTime stamp =
+            QDateTime::fromString(entry.value(QStringLiteral("ts")).toString(), Qt::ISODate);
+        entries.append(QVariantMap{
+            {QStringLiteral("time"),
+             stamp.isValid() ? stamp.toString(QStringLiteral("dd.MM HH:mm:ss"))
+                             : QStringLiteral("--:--:--")},
+            {QStringLiteral("level"), entry.value(QStringLiteral("level")).toString()},
+            {QStringLiteral("levelNum"), levelNum},
+            {QStringLiteral("kind"), entry.value(QStringLiteral("kind")).toString()},
+            {QStringLiteral("model"), entry.value(QStringLiteral("model")).toString()},
+            {QStringLiteral("fields"), fields},
+        });
+    }
+    return entries;
+}
+
+QString RequestLog::recent(int maxLevel, int maxEntries) const
+{
+    QStringList blocks;
+    for (const QVariant &value : recentEntries(maxLevel, maxEntries)) {
+        const QVariantMap entry = value.toMap();
+        QString head = entry.value(QStringLiteral("time")).toString()
+                       + QStringLiteral("  ") + entry.value(QStringLiteral("level")).toString()
+                       + QStringLiteral("  ") + entry.value(QStringLiteral("kind")).toString();
+        const QString model = entry.value(QStringLiteral("model")).toString();
+        if (!model.isEmpty())
+            head += QStringLiteral("  ") + model;
+
+        QStringList lines{head};
+        for (const QVariant &fieldValue : entry.value(QStringLiteral("fields")).toList()) {
+            const QVariantMap field = fieldValue.toMap();
+            lines << QStringLiteral("    %1: %2")
+                         .arg(field.value(QStringLiteral("key")).toString(),
+                              field.value(QStringLiteral("value")).toString());
+        }
+        blocks << lines.join(QLatin1Char('\n'));
+    }
+    return blocks.join(QStringLiteral("\n\n"));
+}
+
+void RequestLog::copyRecent(int maxLevel, int maxEntries) const
+{
+    if (QClipboard *clipboard = QGuiApplication::clipboard())
+        clipboard->setText(recent(maxLevel, maxEntries));
 }

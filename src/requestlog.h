@@ -4,6 +4,7 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QString>
+#include <QVariantList>
 
 class ConfigStore;
 
@@ -36,6 +37,10 @@ public:
     // Последние записи с уровнем не подробнее maxLevel (Error=0 … Debug=3),
     // в виде человекочитаемого текста для окна настроек.
     Q_INVOKABLE QString recent(int maxLevel = 3, int maxEntries = 200) const;
+    // То же для UI: список записей с полями и «тоном» для подсветки
+    // (error — красный, warn — жёлтый, detail — приглушённый, normal).
+    Q_INVOKABLE QVariantList recentEntries(int maxLevel = 3, int maxEntries = 200) const;
+    Q_INVOKABLE void copyRecent(int maxLevel = 3, int maxEntries = 200) const;
     Q_INVOKABLE void clear();
 
     // Одна запись. prompt/response сохраняются только при уровне Debug:
