@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ocr.h"
 
+#include "aimodel.h"
 #include "providerprobe.h"
 #include "secrets.h"
 
@@ -153,16 +154,6 @@ QString normalizeUrl(const QString &url)
     return u;
 }
 
-// chat/completions без второго /v1, если версия уже вставлена в URL.
-QString aiEndpoint(const QString &base)
-{
-    if (base.endsWith(QLatin1String("/chat/completions"), Qt::CaseInsensitive))
-        return base;
-    if (base.endsWith(QLatin1String("/v1"), Qt::CaseInsensitive))
-        return base + QStringLiteral("/chat/completions");
-    return base + QStringLiteral("/v1/chat/completions");
-}
-
 // Текст ошибки из тела: {"error":{"message":…}}, {"error":"…"}, {"message":…}.
 QString errorFromJson(const QJsonDocument &doc)
 {
@@ -181,25 +172,6 @@ QString errorFromJson(const QJsonDocument &doc)
             return message;
     }
     return object.value(QLatin1String("message")).toString().trimmed();
-}
-
-// content может быть строкой или массивом частей [{type:"text",text:…}].
-QString textFromMessage(const QJsonObject &message)
-{
-    const QJsonValue content = message.value(QLatin1String("content"));
-    if (content.isString())
-        return content.toString();
-    if (content.isArray()) {
-        QString text;
-        const QJsonArray parts = content.toArray();
-        for (const QJsonValue &value : parts) {
-            const QJsonObject part = value.toObject();
-            if (part.value(QLatin1String("type")).toString() == QLatin1String("text"))
-                text += part.value(QLatin1String("text")).toString();
-        }
-        return text;
-    }
-    return {};
 }
 
 // MIME по суффиксу: QMimeDatabase не всегда знает heic/avif.
@@ -259,7 +231,7 @@ QString Ocr::process(const QVariantMap &params)
     request.type = params.value(QStringLiteral("type")).toString();
     request.url = params.value(QStringLiteral("url")).toString().trimmed();
     request.path = params.value(QStringLiteral("path")).toString().trimmed();
-    request.model = params.value(QStringLiteral("model")).toString().trimmed();
+    request.model = aiModelName(params.value(QStringLiteral("model")).toString());
     request.prompt = params.value(QStringLiteral("prompt")).toString();
     request.imagePath = params.value(QStringLiteral("imagePath")).toString();
     request.lang = params.value(QStringLiteral("lang")).toString().trimmed();
@@ -397,7 +369,7 @@ void Ocr::sendVision(const QString &id)
     if (request.disableReasoning)
         body.insert(QStringLiteral("reasoning_effort"), QStringLiteral("none"));
 
-    QNetworkRequest networkRequest{QUrl(aiEndpoint(normalizeUrl(request.url)))};
+    QNetworkRequest networkRequest{QUrl(aiChatEndpoint(request.type, normalizeUrl(request.url)))};
     networkRequest.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("FlexiTranslate/0.1"));
     networkRequest.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     networkRequest.setTransferTimeout(request.timeoutSec * 1000);
@@ -446,11 +418,7 @@ void Ocr::handleVisionReply(const QString &id, QNetworkReply *reply)
             error = QCoreApplication::translate("Ocr", "некорректный ответ: %1")
                         .arg(parseError.errorString());
         } else {
-            const QJsonObject choice =
-                doc.object().value(QLatin1String("choices")).toArray().at(0).toObject();
-            text = textFromMessage(choice.value(QLatin1String("message")).toObject());
-            if (text.trimmed().isEmpty())
-                text = choice.value(QLatin1String("text")).toString();
+            text = aiResponseText(doc).text;
             if (text.trimmed().isEmpty()) {
                 text.clear();
                 error = QCoreApplication::translate("Ocr", "модель не вернула текст");
@@ -699,7 +667,7 @@ void Ocr::sendPostProcess(const QString &id)
     if (request.disableReasoning)
         body.insert(QStringLiteral("reasoning_effort"), QStringLiteral("none"));
 
-    QNetworkRequest networkRequest{QUrl(aiEndpoint(normalizeUrl(request.url)))};
+    QNetworkRequest networkRequest{QUrl(aiChatEndpoint(request.type, normalizeUrl(request.url)))};
     networkRequest.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("FlexiTranslate/0.1"));
     networkRequest.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     networkRequest.setTransferTimeout(request.timeoutSec * 1000);
@@ -735,13 +703,8 @@ void Ocr::handlePostReply(const QString &id, QNetworkReply *reply)
     if (networkError == QNetworkReply::NoError && status >= 200 && status < 300) {
         QJsonParseError parseError{};
         const QJsonDocument doc = QJsonDocument::fromJson(payload, &parseError);
-        if (parseError.error == QJsonParseError::NoError) {
-            const QJsonObject choice =
-                doc.object().value(QLatin1String("choices")).toArray().at(0).toObject();
-            text = textFromMessage(choice.value(QLatin1String("message")).toObject());
-            if (text.trimmed().isEmpty())
-                text = choice.value(QLatin1String("text")).toString();
-        }
+        if (parseError.error == QJsonParseError::NoError)
+            text = aiResponseText(doc).text;
     }
 
     // Пост-обработка — необязательный шаг: при ошибке отдаём сырой OCR-текст.

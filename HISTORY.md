@@ -2,6 +2,76 @@
 
 ## Change Log
 
+### 2026-11-13 — мелкая пачка багов: B-04, B-05, B-09
+- **B-04:** проба Lingva больше не зашита на en→ru — `Providers.probe()` принимает `targetCode`,
+  QML передаёт целевой язык активного профиля на этом провайдере (иначе первого профиля, иначе
+  «en»), URL пробы — `/api/v1/auto/<target>/hello`. Зелёная точка больше не врёт при нерабочем
+  направлении.
+- **B-05:** пустой целевой язык у MT-провайдеров (`libretranslate`, `lingva`) — явная ошибка
+  «не выбран язык перевода» вместо тихой подмены на `en`. Для ИИ-типов `targetCode` не
+  используется (язык в промпте), подмена убрана.
+- **B-09:** общий `aiResponseText()` в `src/aimodel.h` разбирает `choices[].message.content`
+  (строка и массив частей), `choices[].text`, `output_text`, `output[].content[]`,
+  `candidates[].content.parts[]`; если текст был только в `reasoning_content` — ошибка
+  «модель вернула только рассуждения». Локальная копия `textFromMessage()` в `ocr.cpp` удалена.
+- Проверка разбора — прогон на 9 формах JSON (content/части/legacy/output_text/output/gemini/
+  reasoning-only/пусто/ошибка). Сборка, `qmllint`, `ctest` проходят; `BUGS.md` обновлён
+  (три пункта в «Исправлено»), i18n — две новые строки.
+
+### 2026-11-13 — отдельный тип провайдера «ИИ · Gemini»
+- Новый тип `gemini` (пресет, транспорт остался OpenAI-совместимым): дефолтный URL
+  `https://generativelanguage.googleapis.com`, подпись в списке типов, категория `ai`
+  (`SettingsWindow.qml`), `isAiType` в `configstore.cpp` — профили Gemini годятся и для текста,
+  и для vision.
+- Каталог моделей — нативный `GET /v1beta/models?pageSize=1000` с ключом в заголовке
+  `x-goog-api-key`; `parseItems` оставляет только записи с `supportedGenerationMethods`
+  ∋ `generateContent` (было 64 модели, из них половина tts/embedding/image/live) и снимает
+  префикс `models/`.
+- Пути строятся из одного корня `geminiRoot()` (`src/aimodel.h`): принимает и
+  `…/v1beta/openai/`, и `…/v1beta`, и полный `…/chat/completions` — смена типа у готового
+  профиля не требует правки URL. Транспорт — `/v1beta/openai/chat/completions`.
+- Общий `aiChatEndpoint(type, base)` заменил три локальные копии `aiEndpoint` в
+  `translator.cpp` и `ocr.cpp`.
+- i18n: `ИИ · Gemini` (en: `AI · Gemini`), `lupdate` без obsolete-строк. Сборка, `qmllint`
+  и `ctest` (tray-settings) проходят. Нативный `:generateContent` — отдельным пунктом `P-19`.
+
+### 2026-11-13 — Gemini: короткие имена моделей (фикс HTTP 404)
+- Причина 404: `GET /v1beta/openai/models` у `generativelanguage.googleapis.com` отдаёт id в виде
+  ресурса (`models/gemini-2.5-flash`), а `chat/completions` ждёт короткое имя — префикс уходил и
+  в чипы «Модели (N)», и в поле `model` запроса.
+- Новый хедер `src/aimodel.h`: `aiModelName()` срезает ведущие `models/` (регистронезависимо).
+- `providerprobe.cpp` (`parseItems`, openai-совместимые): имена нормализуются в списке моделей;
+  `translator.cpp` (`translate`) и `ocr.cpp` (`process`) — перед подстановкой в тело запроса.
+- `configstore.cpp`: `migrateTextProfiles` / `normalizeImageProfiles` чистят уже сохранённое
+  поле `model` — старые профили с `models/…` работают без ручной правки.
+- Сборка и `ctest` (tray-settings) проходят.
+
+### 2026-11-11 — реестры планов и багов, разбор подачи промпта (только документы, код не менялся)
+- Исследованы реальные `chat_template` моделей: Gemma 2 — `raise_exception('System role not
+  supported')`, Gemma 3 — system молча склеивается с первым user-тёрном, Gemma 4 — есть
+  `<|turn>system`; Qwen 2.5/3.5 и Llama 3.1+ — штатная system-роль; DeepSeek V3.1/V4 —
+  отдельного токена нет, system конкатенируется в префикс перед `<｜User｜>`; Mistral —
+  system в первом `[INST]`; TranslateGemma — user-контент обязан быть
+  `{source_lang_code, target_lang_code, text}`, плоская строка даёт `raise_exception`.
+- Создан `PROMPT-DELIVERY.md`: механика разреза промпта по `{text}` (до — system, `{text}` и
+  после — user), крайние случаи (нет `{text}`, только `{text}`, несколько тегов, чанкинг),
+  vision-путь (всегда user), UI «бейдж возможностей + селектор Авто/Система/User», детект
+  шаблона по HTTP (Ollama `POST /api/show`, llama.cpp `GET /props`, vLLM `GET /tokenizer_info`),
+  параметры генерации (`temperature` хардкод `0` в `translator.cpp:246`, `ocr.cpp:395,697`).
+- Создан `PLANS.md` — реестр предложений `P-01…P-18` со статусами и разделом конфликтов
+  `C-1…C-6` (в частности: температура обязана входить в ключ кэша; `/no_think` и разрез
+  промпта конфликтуют; `caps` в реестре типов ≠ фактическая возможность модели).
+- Создан `BUGS.md` — реестр дефектов `B-01…B-10`: устаревший дефолтный промпт в форме
+  настроек (`SettingsWindow.qml:405`), vision-модели возвращают текст без перевода (фолбэк
+  исключён владельцем), нет пост-фильтра ответа, проба Lingva жёстко en→ru, пустой target →
+  `en`, сырое изображение без resize, `temperature:0`, thinking не выключается
+  (`reasoning_effort` игнорируется), контекстное меню полей разное (своё `ru` без иконок
+  слева против штатного Qt `en` с иконками справа — `qtbase_*.qm` не грузятся).
+- `NEXT-STEPS.md`: шаги 2–3 уточнены (`temperature` в профили текста **и** изображений, поле в
+  UI рядом с «Включить reasoning», пресет по модели), неверная гипотеза про OCR-фолбэк
+  заменена на проверяемые; в шапке — ссылки на реестры и правило «≤3 пункта в очереди».
+- Сборка не запускалась: изменения только в Markdown.
+
 ### 2026-11-10 — геометрия окна: разворот не затирает размер
 - `ui.windowWidth`/`ui.windowHeight` сохраняются только когда окно в состоянии
   `Window.Windowed` (`readonly property windowedGeometry`), плюс эвристика для платформ,

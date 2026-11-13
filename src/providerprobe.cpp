@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "providerprobe.h"
 
+#include "aimodel.h"
 #include "secrets.h"
 
 #include <QCoreApplication>
@@ -142,8 +143,34 @@ bool parseItems(const QString &type, const QJsonDocument &doc, QStringList *item
         const QJsonArray data = doc.object().value(QLatin1String("data")).toArray();
         for (const auto &value : data) {
             const QString id = value.toObject().value(QLatin1String("id")).toString();
-            if (!id.isEmpty())
-                items->append(id);
+            // Gemini отдаёт «models/gemini-2.5-flash» — в UI и в запросе нужен
+            // короткий id, иначе chat/completions отвечает 404.
+            const QString name = aiModelName(id);
+            if (!name.isEmpty())
+                items->append(name);
+        }
+        return true;
+    }
+
+    if (type == QLatin1String("gemini")) {
+        // Нативный каталог: {"models":[{"name":"models/gemini-2.5-flash",
+        // "supportedGenerationMethods":["generateContent",…]}]}.
+        const QJsonArray models = doc.object().value(QLatin1String("models")).toArray();
+        for (const auto &value : models) {
+            const QJsonObject object = value.toObject();
+            bool generates = false;
+            for (const auto &method :
+                 object.value(QLatin1String("supportedGenerationMethods")).toArray()) {
+                if (method.toString() == QLatin1String("generateContent")) {
+                    generates = true;
+                    break;
+                }
+            }
+            if (!generates)
+                continue;
+            const QString name = aiModelName(object.value(QLatin1String("name")).toString());
+            if (!name.isEmpty())
+                items->append(name);
         }
         return true;
     }
@@ -350,7 +377,7 @@ QString ProviderProbe::resolveExecutable(const QString &name) const
 }
 
 void ProviderProbe::probe(const QString &id, const QString &type, const QString &url,
-                          const QString &path, int timeoutSec)
+                          const QString &path, int timeoutSec, const QString &targetCode)
 {
     if (id.isEmpty())
         return;
@@ -418,6 +445,10 @@ void ProviderProbe::probe(const QString &id, const QString &type, const QString 
         endpoint = base.endsWith(QLatin1String("/v1"), Qt::CaseInsensitive)
                        ? base + QStringLiteral("/models")
                        : base + QStringLiteral("/v1/models");
+    } else if (type == QLatin1String("gemini")) {
+        // Нативный каталог: только он отдаёт supportedGenerationMethods, по
+        // которому отсеиваются tts/embedding/image-модели (их большинство).
+        endpoint = geminiRoot(base) + QStringLiteral("/v1beta/models?pageSize=1000");
     } else if (type == QLatin1String("libretranslate")) {
         QString root = base;
         if (root.endsWith(QLatin1String("/translate"), Qt::CaseInsensitive))
@@ -427,7 +458,14 @@ void ProviderProbe::probe(const QString &id, const QString &type, const QString 
         QString root = base;
         if (root.endsWith(QLatin1String("/api"), Qt::CaseInsensitive))
             root.chop(4);
-        endpoint = root + QStringLiteral("/api/v1/en/ru/hello");
+        // Направление берём из профиля: Lingva отвечает 400 на неизвестную
+        // пару, а зашитая en→ru давала зелёную точку при нерабочем языке.
+        QString target = targetCode.trimmed().toLower();
+        if (target.isEmpty())
+            target = QStringLiteral("en");
+        endpoint = root + QStringLiteral("/api/v1/auto/")
+                   + QString::fromLatin1(QUrl::toPercentEncoding(target))
+                   + QStringLiteral("/hello");
     }
 
     // Ключ живёт в keyring: из кэша сразу, иначе — асинхронная загрузка с
@@ -474,6 +512,9 @@ void ProviderProbe::sendRequest(const QString &id, const QString &type, const QS
             query.addQueryItem(QStringLiteral("api_key"), key);
             withKey.setQuery(query);
             request.setUrl(withKey);
+        } else if (type == QLatin1String("gemini")) {
+            // Нативный REST Gemini: ключ отдельным заголовком, не Bearer.
+            request.setRawHeader("x-goog-api-key", key.toUtf8());
         } else if (type != QLatin1String("lingva")) {
             request.setRawHeader("Authorization", "Bearer " + key.toUtf8());
         }

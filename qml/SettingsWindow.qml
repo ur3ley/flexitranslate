@@ -153,11 +153,12 @@ Window {
     }
 
     // Типы по категориям: от категории зависит набор полей формы.
-    readonly property var providerTypeKeys: ["ollama", "fastflowlm", "lmstudio", "openai",
+    readonly property var providerTypeKeys: ["ollama", "fastflowlm", "lmstudio", "openai", "gemini",
                                              "piper", "edge-tts", "qt-tts", "whispercpp",
                                              "libretranslate", "lingva", "tesseract", "custom"]
     readonly property var providerTypeLabels: [qsTr("ИИ · Ollama"), qsTr("ИИ · FastFlowLM"),
                                                qsTr("ИИ · LM Studio"), qsTr("ИИ · OpenAI-совместимый"),
+                                               qsTr("ИИ · Gemini"),
                                                qsTr("TTS · Piper"), qsTr("TTS · edge-tts"),
                                                qsTr("TTS · Qt (системный)"),
                                                qsTr("STT · whisper.cpp"),
@@ -194,6 +195,7 @@ Window {
         case "fastflowlm":
         case "lmstudio":
         case "openai":
+        case "gemini":
             return "ai"
         case "piper":
         case "edge-tts":
@@ -1879,7 +1881,26 @@ Window {
             return
         sw.setProviderStatus(id, "checking", [], "")
         // C++ зажимает таймаут проверки в 2..10 с; API-ключ проверка берёт из keyring
-        Providers.probe(String(p.id), p.type, p.url, p.path, p.timeout)
+        Providers.probe(String(p.id), p.type, p.url, p.path, p.timeout,
+                        sw.probeTargetFor(String(p.id)))
+    }
+
+    // Целевой язык для проверки провайдера (B-04): у Lingva проверяется
+    // реальное направление — из активного профиля, иначе из первого профиля
+    // на этом провайдере.
+    function probeTargetFor(providerId) {
+        const list = sw.textProfiles
+        const activeId = sw.textActiveId
+        for (let i = 0; i < list.length; ++i) {
+            if (String(list[i].providerId) === String(providerId)
+                    && String(list[i].id) === String(activeId))
+                return String(list[i].to || "")
+        }
+        for (let i = 0; i < list.length; ++i) {
+            if (String(list[i].providerId) === String(providerId))
+                return String(list[i].to || "")
+        }
+        return ""
     }
 
     function probeAllProviders() {
@@ -1907,6 +1928,7 @@ Window {
         case "fastflowlm": return "FastFlowLM"
         case "lmstudio": return "LM Studio"
         case "openai": return qsTr("OpenAI-совместимый")
+        case "gemini": return "Gemini"
         case "piper": return "Piper"
         case "edge-tts": return "edge-tts"
         case "qt-tts": return qsTr("Qt (системный)")
@@ -1923,6 +1945,7 @@ Window {
         case "ollama": return "http://127.0.0.1:11434"
         case "fastflowlm": return "http://127.0.0.1:8082"
         case "lmstudio": return "http://127.0.0.1:1234"
+        case "gemini": return "https://generativelanguage.googleapis.com"
         case "libretranslate": return "http://127.0.0.1:5000"
         case "lingva": return "http://127.0.0.1:3000"
         default: return ""

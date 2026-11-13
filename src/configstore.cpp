@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "configstore.h"
 
+#include "aimodel.h"
 #include "providerprobe.h"
 
 #include <QDateTime>
@@ -593,6 +594,12 @@ void ConfigStore::migrateTextProfiles()
             map.insert(QStringLiteral("prompt"), defaultPrompt);
         if (map.value(QStringLiteral("prompt")).toString() == legacyTextPrompt())
             map.insert(QStringLiteral("prompt"), defaultPrompt);
+        // Gemini отдаёт имена вида «models/gemini-2.5-flash»: профиль мог
+        // сохранить такой id, а chat/completions ждёт короткое имя.
+        const QString savedModel = map.value(QStringLiteral("model")).toString();
+        const QString cleanModel = aiModelName(savedModel);
+        if (cleanModel != savedModel)
+            map.insert(QStringLiteral("model"), cleanModel);
 
         if (map != original) {
             entry = map;
@@ -620,7 +627,7 @@ void ConfigStore::migrateImageProfiles()
     const auto isAiType = [](const QString &type) {
         return type == QLatin1String("ollama") || type == QLatin1String("fastflowlm")
             || type == QLatin1String("lmstudio") || type == QLatin1String("openai")
-            || type == QLatin1String("custom");
+            || type == QLatin1String("gemini") || type == QLatin1String("custom");
     };
     const QVariantList providers =
         value(QStringLiteral("providers.profiles"), QVariantList{}).toList();
@@ -668,7 +675,7 @@ void ConfigStore::normalizeImageProfiles()
     const auto isAiType = [](const QString &type) {
         return type == QLatin1String("ollama") || type == QLatin1String("fastflowlm")
             || type == QLatin1String("lmstudio") || type == QLatin1String("openai")
-            || type == QLatin1String("custom");
+            || type == QLatin1String("gemini") || type == QLatin1String("custom");
     };
     // Профиль изображений допустим и на MT-провайдере (LibreTranslate/Lingva):
     // тогда vision не используется — Tesseract читает текст, Translator переводит.
@@ -795,6 +802,11 @@ void ConfigStore::normalizeImageProfiles()
 
         if (!map.contains(QStringLiteral("model")))
             map.insert(QStringLiteral("model"), QString());
+        // Тот же срез «models/…» у vision-профиля (Gemini).
+        const QString savedModel = map.value(QStringLiteral("model")).toString();
+        const QString cleanModel = aiModelName(savedModel);
+        if (cleanModel != savedModel)
+            map.insert(QStringLiteral("model"), cleanModel);
         if (!map.contains(QStringLiteral("prompt")))
             map.insert(QStringLiteral("prompt"), QString());
         if (!map.contains(QStringLiteral("fallbackPrompt")))

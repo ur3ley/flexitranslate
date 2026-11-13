@@ -11,6 +11,7 @@ qt_standard_project_setup(REQUIRES 6.6)
 
 qt_add_executable(flexitranslate
     src/main.cpp
+    src/aimodel.h
     src/configstore.cpp
     src/configstore.h
     src/fileservice.cpp

@@ -56,10 +56,13 @@ public:
     ~ProviderProbe() override;
 
     // id — ключ профиля в QML-мапе статусов; timeoutSec зажимается в 2..10 с.
+    // targetCode — целевой язык профиля: Lingva проверяется на реальной паре
+    // языков, иначе проверка врёт (B-04). Пусто — «en».
     // Ключ для Authorization: Bearer (?api_key= у LibreTranslate) берётся из
     // Secrets по id профиля.
     Q_INVOKABLE void probe(const QString &id, const QString &type, const QString &url,
-                           const QString &path, int timeoutSec = 5);
+                           const QString &path, int timeoutSec = 5,
+                           const QString &targetCode = QString());
     Q_INVOKABLE void abort(const QString &id);
     Q_INVOKABLE void clear();
 

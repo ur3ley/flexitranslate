@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "translator.h"
 
+#include "aimodel.h"
 #include "secrets.h"
 
 #include <QCoreApplication>
@@ -73,16 +74,6 @@ QString mtTargetCode(const QString &type, const QString &lowerCode)
     return lowerCode;
 }
 
-// Путь к chat/completions без второго /v1, если версия уже вставлена в URL.
-QString aiEndpoint(const QString &base)
-{
-    if (base.endsWith(QLatin1String("/chat/completions"), Qt::CaseInsensitive))
-        return base;
-    if (base.endsWith(QLatin1String("/v1"), Qt::CaseInsensitive))
-        return base + QStringLiteral("/chat/completions");
-    return base + QStringLiteral("/v1/chat/completions");
-}
-
 // Текст ошибки из тела ответа: {"error":{"message":…}}, {"error":"…"},
 // {"message":…}. Пусто — если структура не та.
 QString errorFromJson(const QJsonDocument &doc)
@@ -143,12 +134,19 @@ QString Translator::translate(const QString &providerId, const QString &type,
     Request request;
     request.providerId = providerId;
     request.type = type;
-    request.model = model;
+    // Профиль мог быть сохранён с именем ресурса «models/…» (Gemini).
+    request.model = aiModelName(model);
     request.prompt = prompt;
     request.text = text;
     request.targetCode = targetCode.trimmed().toLower();
-    if (request.targetCode.isEmpty())
-        request.targetCode = QStringLiteral("en");
+    // MT-провайдер без целевого языка работать не может: раньше молча
+    // подставлялся «en» и пользователь получал не тот язык (B-05).
+    // Для ИИ целевой язык приходит в тексте промпта, поэтому пусто — норма.
+    if (request.targetCode.isEmpty()
+        && (type == QLatin1String("libretranslate") || type == QLatin1String("lingva"))) {
+        failLater(id, QCoreApplication::translate("Translator", "не выбран язык перевода"));
+        return id;
+    }
     // MT-провайдеры: свои коды языков (см. mtTargetCode) — канонизируются
     // до формирования endpoint'а, чтобы регистр варианта попал и в URL.
     if (type == QLatin1String("libretranslate") || type == QLatin1String("lingva"))
@@ -172,7 +170,7 @@ QString Translator::translate(const QString &providerId, const QString &type,
                            + QLatin1Char('/')
                            + QString::fromLatin1(QUrl::toPercentEncoding(text));
     } else {
-        request.endpoint = aiEndpoint(base);
+        request.endpoint = aiChatEndpoint(type, base);
     }
 
     m_requests.insert(id, request);
@@ -302,16 +300,13 @@ void Translator::handleReply(const QString &id, QNetworkReply *reply)
         } else if (request.type == QLatin1String("lingva")) {
             text = doc.object().value(QLatin1String("translation")).toString();
         } else {
-            const QJsonObject choice =
-                doc.object().value(QLatin1String("choices")).toArray().at(0).toObject();
-            text = choice.value(QLatin1String("message"))
-                       .toObject()
-                       .value(QLatin1String("content"))
-                       .toString();
-            if (text.isEmpty())
-                text = choice.value(QLatin1String("text")).toString();
+            const AiResponseText answer = aiResponseText(doc);
+            text = answer.text;
+            if (text.trimmed().isEmpty() && answer.reasoningOnly)
+                error = QCoreApplication::translate("Translator",
+                                                    "модель вернула только рассуждения");
         }
-        if (text.isEmpty())
+        if (text.isEmpty() && error.isEmpty())
             error = QCoreApplication::translate("Translator", "пустой ответ");
     }
 

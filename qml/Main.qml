@@ -1436,8 +1436,27 @@ ApplicationWindow {
             const p = list[i]
             win.setProviderStatus(String(p.id), "checking", [], "")
             Providers.probe(String(p.id), String(p.type), String(p.url),
-                            String(p.path), parseInt(p.timeout) || 5)
+                            String(p.path), parseInt(p.timeout) || 5,
+                            win.probeTargetFor(String(p.id)))
         }
+    }
+
+    // Целевой язык для проверки провайдера (B-04): у Lingva проверяется
+    // реальное направление — из активного профиля, иначе из первого профиля
+    // на этом провайдере.
+    function probeTargetFor(providerId) {
+        const list = win.textProfiles
+        const activeId = win.textOf(Config.value("text.activeId", ""), "")
+        for (let i = 0; i < list.length; ++i) {
+            if (String(list[i].providerId) === String(providerId)
+                    && String(list[i].id) === String(activeId))
+                return String(list[i].to || "")
+        }
+        for (let i = 0; i < list.length; ++i) {
+            if (String(list[i].providerId) === String(providerId))
+                return String(list[i].to || "")
+        }
+        return ""
     }
 
     function scheduleProbeProviders() {
