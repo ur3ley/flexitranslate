@@ -37,7 +37,8 @@ public:
                                   const QString &url, const QString &model,
                                   const QString &prompt, const QString &text,
                                   const QString &targetCode, bool disableReasoning,
-                                  int timeoutSec, double temperature = 0.0);
+                                  int timeoutSec, double temperature = 0.0,
+                                  const QString &systemPrompt = QString());
     Q_INVOKABLE void abort(const QString &requestId);
 
 signals:
@@ -51,6 +52,9 @@ private:
         QString model;
         QString prompt;
         QString text;
+        // P-01: часть шаблона до {text} уходит system-сообщением, если модель
+        // это поддерживает (иначе пусто — всё в user, как раньше).
+        QString systemPrompt;
         QString targetCode;
         bool disableReasoning = false;
         // 0..2; дефолт 0 — как было зашито до появления поля в профиле.

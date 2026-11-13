@@ -140,7 +140,7 @@ QString languageNameForCode(const QString &code)
 }
 
 QString renderTestPrompt(const QString &sourceText, const QVariantMap &profile,
-                         ConfigStore &config)
+                         ConfigStore &config, QString *systemPrompt = nullptr)
 {
     QString prompt = profile.value(QStringLiteral("prompt")).toString();
     if (prompt.isEmpty())
@@ -151,10 +151,28 @@ QString renderTestPrompt(const QString &sourceText, const QVariantMap &profile,
     const QString code = profile.value(QStringLiteral("to"), QStringLiteral("ru"))
                              .toString()
                              .toLower();
-    QString rendered = prompt;
-    rendered.replace(QStringLiteral("{target_lang}"), languageNameForCode(code));
-    rendered.replace(QStringLiteral("{target_code}"), code);
-    rendered.replace(QStringLiteral("{text}"), sourceText);
+    const QString mode = profile.value(QStringLiteral("promptMode")).toString();
+    const auto render = [&](const QString &part) {
+        QString out = part;
+        out.replace(QStringLiteral("{target_lang}"), languageNameForCode(code));
+        out.replace(QStringLiteral("{target_code}"), code);
+        out.replace(QStringLiteral("{text}"), sourceText);
+        return out;
+    };
+
+    // P-01: в CLI повторяем только явный режим «system» (авто требует детекта
+    // шаблона, который делает QML): часть шаблона до {text} → system.
+    if (systemPrompt != nullptr && mode == QLatin1String("system")) {
+        const int marker = prompt.indexOf(QStringLiteral("{text}"));
+        if (marker >= 0) {
+            *systemPrompt = render(prompt.left(marker)).trimmed();
+            return render(prompt.mid(marker));
+        }
+        *systemPrompt = render(prompt).trimmed();
+        return sourceText;
+    }
+
+    QString rendered = render(prompt);
     if (!prompt.contains(QStringLiteral("{text}")))
         rendered += QStringLiteral("\n\n\n") + sourceText;
     return rendered;
@@ -214,14 +232,18 @@ int runTranslateTest(ConfigStore &config, Translator &translator, const QString 
     if (url.trimmed().isEmpty())
         return fail(QStringLiteral("URL провайдера не задан"));
 
-    const QString prompt = renderTestPrompt(sourceText, profile, config);
+    QString systemPrompt;
+    const QString prompt = renderTestPrompt(sourceText, profile, config, &systemPrompt);
 
     int code = 4;
     QString requestId;
     QEventLoop loop;
 
+    const double temperature =
+        qBound(0.0, profile.value(QStringLiteral("temperature"), 0.0).toDouble(), 2.0);
     requestId = translator.translate(providerId, type, url, model, prompt, sourceText,
-                                     target, disableReasoning, timeout);
+                                     target, disableReasoning, timeout, temperature,
+                                     systemPrompt);
 
     QObject::connect(
         &translator, &Translator::finished, &loop,

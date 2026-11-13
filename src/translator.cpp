@@ -119,7 +119,8 @@ QString Translator::translate(const QString &providerId, const QString &type,
                               const QString &url, const QString &model,
                               const QString &prompt, const QString &text,
                               const QString &targetCode, bool disableReasoning,
-                              int timeoutSec, double temperature)
+                              int timeoutSec, double temperature,
+                              const QString &systemPrompt)
 {
     const QString id = QStringLiteral("t%1").arg(++m_counter);
 
@@ -141,6 +142,7 @@ QString Translator::translate(const QString &providerId, const QString &type,
     request.model = aiModelName(model);
     request.prompt = prompt;
     request.text = text;
+    request.systemPrompt = systemPrompt.trimmed();
     request.targetCode = targetCode.trimmed().toLower();
     // MT-провайдер без целевого языка работать не может: раньше молча
     // подставлялся «en» и пользователь получал не тот язык (B-05).
@@ -241,6 +243,14 @@ void Translator::sendRequest(const QString &id)
         message.insert(QStringLiteral("content"), request.prompt);
 
         QJsonArray messages;
+        // P-01: system-часть шаблона отдельным сообщением — только если её
+        // подготовил QML (модель это поддерживает или режим «system»).
+        if (!request.systemPrompt.isEmpty()) {
+            QJsonObject systemMessage;
+            systemMessage.insert(QStringLiteral("role"), QStringLiteral("system"));
+            systemMessage.insert(QStringLiteral("content"), request.systemPrompt);
+            messages.append(systemMessage);
+        }
         messages.append(message);
 
         QJsonObject body;
@@ -341,6 +351,7 @@ void Translator::handleReply(const QString &id, QNetworkReply *reply)
                           QDateTime::currentMSecsSinceEpoch() - request.startedMs);
         fields.insert(QStringLiteral("temperature"), request.temperature);
         fields.insert(QStringLiteral("reasoning"), !request.disableReasoning);
+        fields.insert(QStringLiteral("system"), !request.systemPrompt.isEmpty());
         if (!error.isEmpty())
             fields.insert(QStringLiteral("error"), error);
         else if (cleaned)
@@ -349,7 +360,11 @@ void Translator::handleReply(const QString &id, QNetworkReply *reply)
         const int level = !error.isEmpty() ? int(RequestLog::Error)
                         : cleaned       ? int(RequestLog::Warn)
                                         : int(RequestLog::Info);
-        m_log->add(level, QStringLiteral("translate"), fields, request.prompt, text);
+        const QString loggedPrompt =
+            request.systemPrompt.isEmpty()
+                ? request.prompt
+                : request.systemPrompt + QStringLiteral("\n\n--- user ---\n\n") + request.prompt;
+        m_log->add(level, QStringLiteral("translate"), fields, loggedPrompt, text);
     }
 
     if (error.isEmpty()) {

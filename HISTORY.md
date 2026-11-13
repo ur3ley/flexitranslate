@@ -2,6 +2,18 @@
 
 ## Change Log
 
+### 2026-11-13 — P-01: разрез промпта на system/user
+- Шаблон делится по `{text}`: до — `system`, `{text}` и остаток — `user`. Режим профиля
+  `promptMode`: `auto` (system, только если `Templates.info().supportsSystem`), `system` (всегда),
+  `user` (прежнее поведение). Поле в схеме текстового профиля + миграция (по умолчанию `auto`).
+- `Translator::translate()` получил параметр `systemPrompt`; при непустом значении в `messages`
+  уходит `role:"system"` перед user. `Main.qml` режет шаблон (`renderPromptSplit`) и передаёт обе
+  части; CLI `--translate-test` повторяет явный режим «system», температура берётся из профиля.
+- UI: в форме текста селектор «Подача промпта» (Авто (по модели) / System + User / Только User).
+  В лог добавлено поле `system`, в отладке промпт пишется с разделителем `--- user ---`.
+- Проверено через локальный прокси на Ollama: `user` → `roles: ["user"]`, `system` →
+  `roles: ["system","user"]`, оба варианта переводят (qwen3.8, gemma4:e4b).
+
 ### 2026-11-13 — P-02: детект chat template по HTTP
 - Новый `src/chattemplate.h/.cpp` (синглтон `Templates`): Ollama `POST /api/show` (берём `template`,
   а в новых версиях — `renderer`/`parser`), llama.cpp `GET /props`, vLLM `GET /tokenizer_info`

@@ -1050,6 +1050,8 @@ ApplicationWindow {
                 prompt: win.textOf(p.prompt, ""),
                 timeout: win.clampTimeout(p.timeout),
                 temperature: win.clampTemperature(p.temperature, 0),
+                // P-01: auto | system | user — режим подачи промпта.
+                promptMode: win.textOf(p.promptMode, "auto"),
                 disableReasoning: p.disableReasoning === undefined
                                   || p.disableReasoning === null
                                   ? true : !!p.disableReasoning,
@@ -1547,14 +1549,15 @@ ApplicationWindow {
 
     // ---------- перевод ----------
     // Один запрос через Translator; модель — из профиля, иначе из провайдера.
-    function startTranslationRequest(profile, provider, prompt, text) {
+    function startTranslationRequest(profile, provider, prompt, text, systemPrompt) {
         const model = String(win.textOf(profile.model, "")).trim().length > 0
                     ? String(profile.model).trim() : String(win.textOf(provider.model, "")).trim()
         win.pendingRequestId = Translator.translate(
                     provider.id, provider.type, provider.url, model,
                     prompt, text, String(win.textOf(profile.to, "ru")).toLowerCase(),
                     profile.disableReasoning !== false, profile.timeout,
-                    win.clampTemperature(profile.temperature, 0))
+                    win.clampTemperature(profile.temperature, 0),
+                    systemPrompt === undefined ? "" : String(systemPrompt))
         return win.pendingRequestId.length > 0
     }
 
@@ -2093,8 +2096,8 @@ ApplicationWindow {
             win.textChunkCount = item.chunkCount
         }
 
-        if (!win.startTranslationRequest(profile, provider,
-                                         win.renderPrompt(item.text, profile), item.text)) {
+        const split = win.renderPromptSplit(item.text, profile)
+        if (!win.startTranslationRequest(profile, provider, split.user, item.text, split.system)) {
             win.failChunk(item, qsTr("не удалось создать запрос"))
         }
     }
@@ -2276,7 +2279,7 @@ ApplicationWindow {
         const id = Translator.translate(
                     provider.id, provider.type, provider.url, "", "",
                     String(text), String(win.imageTargetCode()).toLowerCase(), true,
-                    profile.timeout, 0)
+                    profile.timeout, 0, "")
         if (id.length === 0)
             return false
         win.pendingImageTranslationId = id
@@ -2511,6 +2514,47 @@ ApplicationWindow {
         })
         // Как в crow-translate: если в шаблоне нет {text}, текст дописывается в конец.
         return template.indexOf("{text}") >= 0 ? rendered : rendered + "\n\n\n" + String(text)
+    }
+
+    // P-01: разрез промпта по {text} на system и user. Режим профиля:
+    // "auto" — system только если детект шаблона (Templates) подтвердил
+    // поддержку, "system" — всегда, "user" — как раньше, одним сообщением.
+    function renderPromptSplit(text, profile) {
+        const p = profile !== undefined ? profile : win.activeProfile
+        const hasProfile = p !== null && p !== undefined
+        const template = hasProfile ? win.textOf(p.prompt, win.defaultPrompt) : win.defaultPrompt
+        const mode = hasProfile ? win.textOf(p.promptMode, "auto") : "user"
+        const full = win.renderPrompt(text, profile)
+
+        let useSystem = mode === "system"
+        if (mode === "auto" && hasProfile) {
+            const info = Templates.info(String(p.providerId), win.textOf(p.model, ""))
+            useSystem = info.supportsSystem === true
+        }
+        if (!useSystem)
+            return { system: "", user: full }
+
+        const code = hasProfile ? win.textOf(p.to, "ru").toLowerCase() : "ru"
+        const values = {
+            target_lang: win.languageNameEn(code),
+            target_code: code
+        }
+        const renderVars = function (value) {
+            return value.replace(/\{([a-zA-Z_][a-zA-Z0-9_]*)\}/g, function (match, name) {
+                return Object.prototype.hasOwnProperty.call(values, name) ? values[name] : match
+            })
+        }
+
+        const marker = template.indexOf("{text}")
+        if (marker < 0) {
+            // Нет {text}: инструкция целиком в system, исходный текст — в user.
+            return { system: renderVars(template), user: String(text) }
+        }
+        const system = renderVars(template.substring(0, marker)).trim()
+        const user = renderVars(template.substring(marker).replace("{text}", String(text)))
+        if (system.length === 0)
+            return { system: "", user: full }
+        return { system: system, user: user }
     }
 
     // код языка — всегда нижним регистром (как в text.profiles)

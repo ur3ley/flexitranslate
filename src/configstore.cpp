@@ -615,6 +615,8 @@ void ConfigStore::migrateTextProfiles()
             // Текст: 0 по умолчанию — переводу нужна детерминированность;
             // в форме можно поднять до 2 (B-07).
             {QStringLiteral("temperature"), 0.0},
+            // P-01: system-часть шаблона уходит отдельно, если модель умеет.
+            {QStringLiteral("promptMode"), QStringLiteral("auto")},
             {QStringLiteral("disableReasoning"), true},
             {QStringLiteral("chunkChars"), 6000},
         };
@@ -655,6 +657,17 @@ void ConfigStore::migrateTextProfiles()
         // Температура: 0..2, у текста дефолт 0 (как было зашито раньше).
         const double temperature = map.value(QStringLiteral("temperature"), 0.0).toDouble();
         map.insert(QStringLiteral("temperature"), qBound(0.0, temperature, 2.0));
+
+        // Режим промпта (P-01): auto — system только если модель поддерживает,
+        // system — всегда отдельным system-сообщением, user — одним сообщением.
+        const QString promptMode =
+            map.value(QStringLiteral("promptMode"), QStringLiteral("auto")).toString();
+        if (promptMode != QLatin1String("auto") && promptMode != QLatin1String("system")
+            && promptMode != QLatin1String("user")) {
+            map.insert(QStringLiteral("promptMode"), QStringLiteral("auto"));
+        } else if (!map.contains(QStringLiteral("promptMode"))) {
+            map.insert(QStringLiteral("promptMode"), QStringLiteral("auto"));
+        }
 
         if (!migrated && map.value(QStringLiteral("prompt")).toString().isEmpty())
             map.insert(QStringLiteral("prompt"), defaultPrompt);

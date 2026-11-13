@@ -380,7 +380,9 @@ Window {
                                   ? true : !!p.disableReasoning,
                 chunkChars: sw.textIntOf(p.chunkChars, 6000, 0, 1000000),
                 // 0..2, дефолт 0 (как в ConfigStore: переводу нужна стабильность).
-                temperature: sw.textRealOf(p.temperature, 0, 0, 2)
+                temperature: sw.textRealOf(p.temperature, 0, 0, 2),
+                // P-01: auto | system | user — как отправлять промпт модели.
+                promptMode: sw.textOr(p.promptMode, "auto")
             })
         }
         return out
@@ -468,6 +470,17 @@ Window {
         return profile !== null ? sw.textOr(profile.prompt, sw.textDefaultPrompt()) : ""
     }
 
+    // P-01: как подавать промпт модели — авто (по детекту шаблона), всегда
+    // system+user, только user (поведение до P-01).
+    readonly property var promptModes: ["auto", "system", "user"]
+    readonly property var promptModeLabels: [qsTr("Авто (по модели)"),
+                                             qsTr("System + User"),
+                                             qsTr("Только User")]
+    function promptModeIndex(mode) {
+        const i = sw.promptModes.indexOf(String(mode))
+        return i >= 0 ? i : 0
+    }
+
     // У TextArea нет editingFinished; сохраняем по паузе ввода и перед сменой
     // профиля/раздела/закрытием окна, иначе правка терялась при клике по чипу.
     function flushTextPrompt() {
@@ -503,6 +516,11 @@ Window {
         const prompt = textFormPrompt.text
         if (prompt !== sw.textPromptOf(p))
             sw.updateTextField(p.id, "prompt", prompt)
+
+        // P-01: режим подачи промпта (auto/system/user).
+        const promptMode = sw.promptModes[textFormPromptMode.currentIndex]
+        if (promptMode !== undefined && promptMode !== String(p.promptMode))
+            sw.updateTextField(p.id, "promptMode", promptMode)
     }
 
     // «Сбросить промпт»: записывает дефолтный шаблон в профиль.
@@ -753,6 +771,7 @@ Window {
         textFormTemperature.text = p !== null ? String(p.temperature) : "0"
         textFormReasoning.checked = p !== null ? !p.disableReasoning : false
         textFormPrompt.text = sw.textPromptOf(p)
+        textFormPromptMode.currentIndex = sw.promptModeIndex(p !== null ? p.promptMode : "auto")
         sw.textFormSyncing = false
     }
 
@@ -3844,6 +3863,31 @@ Window {
                                         text: sw.textReasoningSupported()
                                               ? qsTr("Для reasoning-моделей: модель сначала обдумывает ответ — точнее на сложных языках, но медленнее и дороже")
                                               : qsTr("Этот провайдер не принимает параметр отключения reasoning (LM Studio, «свой URL») — переключатель недоступен")
+                                    }
+                                }
+
+                                // P-01: как подавать промпт — system-часть отдельно
+                                // (если модель умеет), одним сообщением или всегда system.
+                                FormRow {
+                                    label: qsTr("Подача промпта")
+                                    visible: !sw.textIsTranslator()
+                                    ThemedCombo {
+                                        id: textFormPromptMode
+                                        theme: th
+                                        Layout.preferredWidth: 260
+                                        model: sw.promptModes
+                                        labels: sw.promptModeLabels
+                                        onActivated: (index) => {
+                                            const p = sw.textCurrent
+                                            if (p === null || index < 0 || index >= sw.promptModes.length)
+                                                return
+                                            sw.updateTextField(p.id, "promptMode", sw.promptModes[index])
+                                        }
+                                    }
+                                    HoverHandler { id: textPromptModeHover }
+                                    HintTip {
+                                        hoverSource: textPromptModeHover
+                                        text: qsTr("Авто: system-часть уходит отдельно, если chat template модели её поддерживает (определяется по /api/show, /props). Gemma — только User. Текст после {text} остаётся в user-сообщении")
                                     }
                                 }
 
