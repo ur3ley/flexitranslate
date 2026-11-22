@@ -24,6 +24,9 @@
     --radius:14px;
     --radius-sm:9px;
     --shadow:0 18px 48px rgba(0,0,0,.45);
+    --scrim:rgba(5,8,13,.64);
+    --chip-solid:#05080d;
+    --chip-solid-fg:#eef3ff;
     --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,monospace;
   }
   html[data-theme="light"]{
@@ -39,6 +42,9 @@
     --accent:#2f6bef;
     --accent-soft:rgba(47,107,239,.10);
     --shadow:0 18px 40px rgba(23,38,70,.14);
+    --scrim:rgba(206,214,229,.70);
+    --chip-solid:#242c3a;
+    --chip-solid-fg:#ffffff;
   }
 
   *{box-sizing:border-box}
@@ -124,6 +130,8 @@
   /* ===== Views ===== */
   .view{display:none;flex:1;min-height:0;padding:14px 18px 16px}
   .view.active{display:flex;flex-direction:column;gap:12px}
+  .view#view-models{padding:0}
+  .view#view-models.active{display:block}
 
   /* ===== Language bar ===== */
   .langbar{
@@ -321,6 +329,7 @@
   .set-nav-item:hover{background:var(--panel-2);color:var(--text)}
   .set-nav-item.active{background:var(--accent-soft);color:var(--accent);font-weight:600}
   .set-body{display:flex;flex-direction:column;gap:12px;min-height:0;overflow:auto;padding-right:2px}
+  .set-body[hidden]{display:none}
   .set-head{display:flex;align-items:flex-end;justify-content:space-between;gap:10px}
   .set-head h2{margin:0;font-size:15px;font-weight:650;letter-spacing:-.2px}
   .set-sub{font-size:12px;color:var(--text-faint);margin-top:2px}
@@ -381,6 +390,391 @@
   .btn.danger:hover{background:rgba(255,107,107,.12);border-color:var(--danger);color:var(--danger)}
   .set-row .grow{flex:1}
 
+  /* ===== Диалог «Модели распознавания речи» ===== */
+  .modal-scrim{
+    position:fixed;inset:0;z-index:60;display:grid;place-items:center;padding:24px;
+    background:var(--scrim);backdrop-filter:blur(2px);
+  }
+  .stt-dialog{
+    width:900px;max-width:100%;height:640px;max-height:calc(100vh - 48px);
+    display:flex;flex-direction:column;min-height:0;
+    background:var(--panel);border:1px solid var(--line);border-radius:16px;
+    box-shadow:var(--shadow);overflow:hidden;
+  }
+  .stt-head{padding:12px 18px 10px;border-bottom:1px solid var(--line-soft);display:flex;flex-direction:column;gap:7px}
+  .stt-title-row{display:flex;align-items:flex-start;gap:12px}
+  .stt-title{margin:0;font-size:16px;font-weight:650;letter-spacing:-.2px}
+  .stt-sub{font-size:11.5px;color:var(--text-faint);margin-top:2px}
+  .stt-search{
+    display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;
+    background:var(--panel-2);border:1px solid var(--line);border-radius:9px;color:var(--text-faint);
+  }
+  .stt-search:focus-within{border-color:var(--accent)}
+  .stt-search .icon{width:15px;height:15px}
+  .stt-search input{
+    flex:1;min-width:0;background:none;border:0;outline:none;
+    color:var(--text);font:inherit;font-size:13px;
+  }
+  .stt-search input::placeholder{color:var(--text-faint)}
+  .stt-search kbd{
+    font-family:var(--mono);font-size:10px;padding:1px 5px;border-radius:5px;
+    border:1px solid var(--line);color:var(--text-faint);background:var(--bg);
+  }
+  .stt-filters{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .fchip{
+    display:inline-flex;align-items:center;gap:6px;height:25px;padding:0 10px;border-radius:999px;
+    border:1px solid var(--line);background:var(--panel-2);color:var(--text-dim);font-size:12px;
+    transition:.15s;white-space:nowrap;
+  }
+  .fchip:hover{color:var(--text);border-color:#33405c}
+  .fchip.active{background:var(--accent-soft);border-color:rgba(91,140,255,.55);color:var(--accent);font-weight:600}
+  .fchip .n{font-size:10.5px;color:var(--text-faint);font-variant-numeric:tabular-nums}
+  .fchip.active .n{color:var(--accent);opacity:.75}
+
+  .stt-list{flex:1;min-height:0;overflow-y:auto;padding:2px 8px 8px}
+  .stt-sect{display:flex;align-items:center;gap:8px;padding:6px 10px 2px}
+  .stt-sect .label{font-size:10px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--text-faint)}
+  .stt-sect .n{font-size:10px;font-family:var(--mono);color:var(--text-faint)}
+  .stt-sect .rule{flex:1;height:1px;background:var(--line-soft)}
+
+  .mrow{
+    display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:center;gap:10px;
+    position:relative;padding:4px 10px;border-radius:11px;border:1px solid transparent;
+  }
+  .mrow:hover{background:var(--panel-2);border-color:var(--line-soft)}
+  .mrow.active{background:var(--accent-soft);border-color:rgba(91,140,255,.32)}
+  .mrow-main{min-width:0;display:flex;flex-direction:column;gap:1px}
+  .mrow-name{display:flex;align-items:center;gap:7px;min-width:0}
+  .mrow-name b{
+    font-size:13px;font-weight:600;letter-spacing:-.1px;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  }
+  .tagbadge{
+    display:inline-flex;align-items:center;height:17px;padding:0 6px;border-radius:5px;
+    font-size:10px;font-weight:600;white-space:nowrap;flex:none;
+    background:var(--accent-soft);color:var(--accent);border:1px solid rgba(91,140,255,.3);
+  }
+  .tagbadge.warm{background:rgba(255,180,84,.12);border-color:rgba(255,180,84,.34);color:var(--warn)}
+  .langs{display:flex;gap:3px;flex:none;margin-left:1px}
+  .lc{
+    display:inline-flex;align-items:center;height:16px;padding:0 4px;border-radius:4px;
+    font-family:var(--mono);font-size:9.5px;color:var(--text-faint);
+    background:var(--panel-2);border:1px solid var(--line);
+  }
+  .mrow.active .lc{background:rgba(91,140,255,.09);border-color:rgba(91,140,255,.22)}
+  .mrow-desc{
+    font-size:11px;line-height:1.3;color:var(--text-faint);
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  }
+  .mrow-meta{
+    display:flex;align-items:center;gap:6px;min-width:0;
+    font-size:10.5px;line-height:1.4;color:var(--text-faint);white-space:nowrap;
+  }
+  .mrow-meta .sep{opacity:.45}
+  /* грейды (Handy-style): точность — серый чип, скорость — контрастный чип */
+  .metrics{position:relative;display:inline-flex;align-items:center;gap:5px;flex:none;width:80px}
+  .grade{
+    display:inline-flex;align-items:center;justify-content:center;
+    width:27px;height:19px;padding:0;border-radius:5px;
+    font-size:11px;font-weight:700;letter-spacing:.02em;font-variant-numeric:tabular-nums;
+  }
+  .grade.acc{background:var(--panel-2);border:1px solid var(--line);color:var(--text-dim)}
+  .mrow.active .grade.acc{background:rgba(255,255,255,.04);border-color:rgba(91,140,255,.28);color:var(--text)}
+  .grade.spd{background:var(--chip-solid);color:var(--chip-solid-fg)}
+  .bars{display:inline-flex;align-items:flex-end;gap:2px;height:11px;margin-left:1px;flex:none}
+  .bars i{display:block;width:2.5px;border-radius:1px;background:var(--line)}
+  .bars i:nth-child(1){height:4px}
+  .bars i:nth-child(2){height:6px}
+  .bars i:nth-child(3){height:8px}
+  .bars i:nth-child(4){height:10px}
+  .bars i.on{background:var(--accent)}
+  .bars i.half{background:linear-gradient(180deg,var(--accent) 50%,var(--line) 50%)}
+  .sz{width:88px;flex:none;color:var(--text-dim);font-variant-numeric:tabular-nums}
+  .meta-val{color:var(--text-dim);font-variant-numeric:tabular-nums}
+  .lic{font-family:var(--mono);font-size:9.5px;color:var(--text-faint);letter-spacing:.01em}
+
+  /* ===== Тултипы (метрики, подсказки, шкала грейдов) ===== */
+  .has-tip{position:relative}
+  .tipbox{
+    position:absolute;left:0;top:calc(100% + 6px);z-index:45;
+    display:flex;flex-direction:column;gap:3px;
+    padding:8px 10px;border-radius:9px;width:max-content;max-width:400px;
+    background:var(--panel-2);border:1px solid var(--line);box-shadow:var(--shadow);
+    color:var(--text-dim);font-size:11px;line-height:1.5;white-space:normal;text-align:left;
+    opacity:0;visibility:hidden;transform:translateY(-3px);
+    transition:opacity .12s ease-out,transform .12s ease-out;pointer-events:none;
+  }
+  .tipbox.up{top:auto;bottom:calc(100% + 6px)}
+  .tipbox:not(.up)::before{
+    content:"";position:absolute;left:14px;top:-5px;width:8px;height:8px;
+    background:var(--panel-2);border-left:1px solid var(--line);border-top:1px solid var(--line);
+    transform:rotate(45deg);
+  }
+  .tipbox b{color:var(--text);font-weight:600}
+  .tip-title{font-size:10px;letter-spacing:.07em;text-transform:uppercase;color:var(--text-faint);margin-bottom:1px}
+  .tip-line{white-space:normal}
+  .tip-dim{color:var(--text-faint)}
+  .has-tip:hover>.tipbox,.has-tip:focus-within>.tipbox,.tipbox.show{
+    opacity:1;visibility:visible;transform:none;
+  }
+  .mrow:hover{z-index:20}
+  .tipbox.row-tip{
+    left:auto;right:58px;top:50%;transform:translateY(-50%);max-width:330px;
+  }
+  .tipbox.row-tip::before{display:none}
+  .info-dot{
+    width:14px;height:14px;border-radius:50%;border:1px solid var(--line);
+    display:inline-grid;place-items:center;flex:none;cursor:help;
+    font-family:Georgia,serif;font-size:9px;font-style:italic;color:var(--text-faint);
+  }
+  .info-dot:hover{border-color:var(--accent);color:var(--accent)}
+
+  .radio{
+    width:16px;height:16px;border-radius:50%;border:1.5px solid var(--line);
+    display:grid;place-items:center;flex:none;justify-self:center;
+  }
+  .radio.on{border-color:var(--accent);background:var(--accent-soft)}
+  .radio.on::after{content:"";width:7px;height:7px;border-radius:50%;background:var(--accent)}
+  .dl-glyph{color:var(--text-faint);width:16px;height:16px;justify-self:center}
+  .ring{
+    width:16px;height:16px;border-radius:50%;flex:none;position:relative;justify-self:center;
+    background:conic-gradient(var(--accent) calc(var(--p,0) * 1%), var(--line) 0);
+  }
+  .ring::after{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--panel)}
+  .mrow:hover .ring::after{background:var(--panel-2)}
+  .prog{width:132px;height:4px;border-radius:2px;background:var(--line);overflow:hidden;flex:none;position:relative;top:-1px}
+  .prog i{display:block;height:100%;border-radius:2px;background:var(--accent)}
+
+  .row-actions{display:flex;align-items:center;gap:4px;flex:none}
+  .trash{
+    width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:var(--text-faint);
+    transition:.15s;
+  }
+  .trash:hover{background:rgba(255,107,107,.12);color:var(--danger)}
+  .trash .icon{width:15px;height:15px}
+  .btn.dl{height:28px;padding:0 10px;font-size:12px;gap:5px;border-radius:8px}
+  .btn.dl .icon{width:13px;height:13px}
+  .btn.cancel{height:28px;padding:0 10px;font-size:12px;border-radius:8px;color:var(--text-faint)}
+
+  .stt-foot{
+    display:flex;align-items:center;gap:12px;padding:10px 16px;
+    border-top:1px solid var(--line-soft);background:rgba(255,255,255,.015);
+  }
+  .stt-disk{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--text-faint)}
+  .stt-disk b{color:var(--text-dim);font-weight:600;font-variant-numeric:tabular-nums}
+  .stt-disk .icon{width:15px;height:15px;color:var(--text-faint)}
+  .disk-bar{width:92px;height:4px;border-radius:2px;background:var(--line);overflow:hidden;display:block}
+  .disk-bar i{display:block;height:100%;border-radius:2px;background:var(--text-faint);opacity:.8}
+  .stt-foot .grow{flex:1}
+
+  /* ===== Шкала грейдов в футере диалога ===== */
+  .scale-help{
+    width:20px;height:20px;border-radius:50%;flex:none;
+    display:grid;place-items:center;font-size:11px;font-weight:700;
+    background:var(--panel-2);border:1px solid var(--line);color:var(--text-faint);
+  }
+  .scale-help:hover{color:var(--accent);border-color:var(--accent)}
+  .scale-help .tipbox{left:auto;right:0;width:430px}
+
+  /* ===== Форма провайдера: модель из менеджера вместо поля ===== */
+  .set-block{display:flex;flex-direction:column;gap:6px;min-width:0}
+  .block-label{
+    font-size:10px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--text-faint);
+  }
+  .set-box{
+    display:flex;flex-direction:column;gap:8px;padding:10px 12px;
+    background:var(--bg-soft);border:1px solid var(--line-soft);border-radius:var(--radius-sm);
+  }
+  .set-box .set-row>.set-label{flex:0 0 130px;width:130px}
+  .model-pick{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;padding-top:1px}
+  .model-pick-name{font-size:13px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .model-pick-size{color:var(--text-faint);font-variant-numeric:tabular-nums}
+  .model-pick-sub{font-size:11px;color:var(--text-faint)}
+  .status-note{font-size:11px;color:var(--text-faint)}
+  .sq-btn{
+    width:32px;height:32px;border-radius:8px;flex:none;
+    background:var(--panel-2);border:1px solid var(--line);color:var(--text-dim);
+    display:grid;place-items:center;transition:.15s;
+  }
+  .sq-btn:hover{color:var(--accent);border-color:var(--accent)}
+
+  /* ===== Выбор языков (общий виджет: провайдер, диктовка, настройки) ===== */
+  .lang-box{
+    display:flex;align-items:center;gap:10px;min-height:40px;padding:7px 9px;
+    background:var(--panel-2);border:1px solid var(--line);border-radius:var(--radius-sm);
+  }
+  .lang-hint{
+    flex:1;min-width:0;display:flex;align-items:center;gap:6px;
+    font-size:11.5px;color:var(--text-dim);
+  }
+  .lang-chips{display:flex;align-items:center;gap:5px;flex-wrap:wrap;justify-content:flex-end}
+  .lang-chip{
+    display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 7px;border-radius:6px;
+    background:var(--panel);border:1px solid var(--line);color:var(--text);font-size:11.5px;
+    white-space:nowrap;
+  }
+  .lang-chip .x{color:var(--text-faint);font-size:13px;line-height:1;cursor:pointer}
+  .lang-chip .x:hover{color:var(--danger)}
+  .lang-empty{font-size:11.5px;color:var(--text-faint)}
+  .lang-add{
+    width:24px;height:24px;border-radius:6px;flex:none;
+    background:var(--panel);border:1px solid var(--line);color:var(--text-dim);
+    display:grid;place-items:center;font-size:15px;line-height:1;
+  }
+  .lang-add:hover{color:var(--accent);border-color:var(--accent)}
+
+  .lang-pop{
+    z-index:50;display:flex;flex-direction:column;gap:6px;width:300px;padding:8px;
+    background:var(--panel-2);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);
+  }
+  .lang-pop.floating{position:absolute;left:0;top:calc(100% + 6px)}
+  .lang-pop.static{margin-top:6px}
+  .lang-search{
+    display:flex;align-items:center;gap:7px;height:30px;padding:0 9px;
+    background:var(--panel);border:1px solid var(--line);border-radius:8px;color:var(--text-faint);
+  }
+  .lang-search:focus-within{border-color:var(--accent)}
+  .lang-search .icon{width:14px;height:14px}
+  .lang-search input{
+    flex:1;min-width:0;background:none;border:0;outline:none;
+    color:var(--text);font:inherit;font-size:12px;
+  }
+  .lang-list{display:flex;flex-direction:column;max-height:196px;overflow:auto}
+  .lang-item{
+    display:flex;flex:none;align-items:center;gap:8px;height:29px;padding:0 8px;border-radius:7px;
+    font-size:12.5px;color:var(--text-dim);white-space:nowrap;
+  }
+  .lang-item:hover{background:var(--panel);color:var(--text)}
+  .lang-item.on{color:var(--text)}
+  .lang-item .tick{width:14px;height:14px;flex:none;color:var(--accent);opacity:0}
+  .lang-item.on .tick{opacity:1}
+  .lang-item .code{margin-left:auto;font-family:var(--mono);font-size:10px;color:var(--text-faint)}
+
+  /* ===== Диктовка: движок/модель и блок «Звук» ===== */
+  .dict-pick{
+    width:100%;max-width:262px;display:flex;flex-direction:column;gap:8px;
+    padding-top:12px;border-top:1px solid var(--line-soft);
+  }
+  .dict-pick-row{display:flex;align-items:center;gap:10px;font-size:12px}
+  .dict-pick-row .k{color:var(--text-faint);flex:none}
+  .dict-pick-row .v{
+    color:var(--text);text-align:right;flex:1;min-width:0;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  }
+  .sound-card{flex:none}
+  .sound-grid{
+    display:grid;grid-template-columns:1fr 1fr;gap:8px 24px;padding:10px 14px 12px;
+  }
+  .snd-row{display:flex;align-items:center;gap:8px;min-width:0}
+  .snd-row>.set-label{
+    flex:1;min-width:0;font-size:12px;color:var(--text-dim);
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  }
+  .snd-row .field{flex:0 0 auto;width:190px}
+  .snd-row .switch{flex:none}
+
+  .dict-note{font-size:10.5px;line-height:1.35;color:var(--text-faint);text-align:center}
+
+  /* ===== Раздел «Аудио» (бывшая «Диктовка») ===== */
+  .audio-stack{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:12px;padding-right:2px}
+  .audio-stack .card{flex:none}
+  .audio-stack .chips{flex:none}
+  .audio-stack .card>.set-form>.set-row>.set-label{
+    flex:0 0 215px;width:215px;display:flex;align-items:center;gap:5px;white-space:nowrap;
+  }
+  .picked{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text);min-width:0}
+  .picked .dot{
+    width:6px;height:6px;border-radius:50%;background:var(--ok);
+    box-shadow:0 0 0 3px rgba(61,220,151,.12);flex:none;
+  }
+  .tts-line{font-size:12px;color:var(--text-dim);font-variant-numeric:tabular-nums}
+  .mic-states.inline{
+    display:flex;gap:22px;align-items:center;justify-content:flex-start;
+    padding-top:10px;border-top:1px solid var(--line-soft);
+  }
+  #view-stt-settings .stt-dialog{width:760px;height:560px}
+
+  /* состояния кнопки микрофона */
+  .mic-states{
+    display:flex;gap:16px;width:100%;justify-content:center;
+    padding-top:12px;border-top:1px solid var(--line-soft);
+  }
+  .ms{display:flex;align-items:center;gap:7px}
+  .ms .cap{font-size:10px;color:var(--text-faint);white-space:nowrap}
+  .mic-mini{
+    width:34px;height:34px;border-radius:50%;display:grid;place-items:center;
+    background:var(--panel-2);border:1px solid var(--line);color:var(--text-dim);
+  }
+  .mic-mini .icon{width:16px;height:16px}
+  .mic-mini.rec{
+    background:var(--accent);border-color:var(--accent);color:#fff;
+    box-shadow:0 0 0 4px var(--accent-soft);
+  }
+  .mic-mini.busy{background:var(--accent-soft);border-color:rgba(91,140,255,.55);color:var(--accent)}
+  .spinner{
+    width:14px;height:14px;border-radius:50%;display:block;
+    border:2px solid currentColor;border-top-color:transparent;
+    animation:spin .9s linear infinite;
+  }
+  @keyframes spin{to{transform:rotate(360deg)}}
+  @media (prefers-reduced-motion: reduce){
+    .mic::after,.spinner{animation:none}
+  }
+
+  /* ===== Диалог «Настройки распознавания» ===== */
+  .stts-body{
+    flex:1;min-height:0;overflow-y:auto;
+    display:flex;flex-direction:column;gap:12px;padding:12px 18px 14px;
+  }
+  .stts-block{display:flex;flex-direction:column;gap:6px;min-width:0;position:relative}
+  .stts-block .set-box{padding:8px 12px}
+  .stts-block .set-label{
+    flex:0 0 200px;width:200px;display:flex;align-items:center;gap:5px;
+    white-space:nowrap;overflow:visible;
+  }
+  .snd-grid{
+    display:grid;grid-template-columns:1fr 1fr;grid-template-rows:repeat(3,auto);
+    grid-auto-flow:column;gap:8px 22px;
+  }
+  .snd-row{display:flex;align-items:center;gap:8px;min-width:0}
+  .snd-row>.set-label{
+    flex:0 0 168px;width:168px;font-size:12px;color:var(--text-dim);
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:5px;
+  }
+  .snd-row .field{flex:1;min-width:0;height:30px}
+  .snd-row .sq-btn{width:30px;height:30px;border-radius:7px}
+  .snd-row.toggle>.set-label{flex:1 1 auto;width:auto;overflow:visible}
+  .snd-row.toggle>.grow{flex:1}
+  .snd-row .switch{flex:none}
+
+  /* слайдер громкости */
+  .vol{
+    -webkit-appearance:none;appearance:none;flex:1;min-width:70px;height:4px;border-radius:2px;
+    background:linear-gradient(90deg,var(--accent) var(--v,100%),var(--line) var(--v,100%));
+    outline:none;border:0;cursor:pointer;
+  }
+  .vol::-webkit-slider-thumb{
+    -webkit-appearance:none;width:12px;height:12px;border-radius:50%;
+    background:var(--accent);border:2px solid var(--panel-2);box-shadow:0 0 0 1px var(--accent);
+  }
+  .vol::-moz-range-thumb{
+    width:12px;height:12px;border-radius:50%;background:var(--accent);
+    border:2px solid var(--panel-2);box-shadow:0 0 0 1px var(--accent);
+  }
+  .vol-val{font-size:11px;color:var(--text-dim);font-variant-numeric:tabular-nums;flex:none;width:36px;text-align:right}
+  .stts-note{font-size:11px;color:var(--text-faint)}
+  .lang-pop.floating{display:none}
+  .lang-pop.floating.open{display:flex}
+  .lang-spec{
+    display:flex;align-items:center;gap:10px;margin-top:6px;padding-top:8px;
+    border-top:1px dashed var(--line);
+  }
+  .spec-cap{
+    font-size:9.5px;letter-spacing:.07em;text-transform:uppercase;
+    color:var(--text-faint);flex:none;
+  }
+  .lang-spec .lang-box{flex:1;min-width:0;min-height:34px;padding:4px 8px}
+
   /* ===== Placeholder views ===== */
   .placeholder{
     flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;
@@ -410,7 +804,7 @@
       <svg class="icon" viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M8 12h8M8 9h5"/></svg>
       <span class="badge">3</span>
     </button>
-    <button class="rail-btn" data-view="dictation" title="Диктовка (Ctrl+3)">
+    <button class="rail-btn" data-view="audio" title="Аудио (Ctrl+3)">
       <svg class="icon" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/></svg>
     </button>
     <button class="rail-btn" data-view="history" title="История (Ctrl+H)">
@@ -642,56 +1036,162 @@
       </div>
     </section>
 
-    <!-- ---------- VIEW: DICTATION ---------- -->
-    <section class="view" id="view-dictation">
-      <div class="dict-grid">
-        <div class="mic-panel">
-          <button class="mic" title="Стоп / Старт (Ctrl+Shift+D)">
-            <svg class="icon" viewBox="0 0 24 24" style="width:38px;height:38px"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/></svg>
-          </button>
-          <div class="timer">00:12.4</div>
-          <div class="levels">
-            <i style="height:12px"></i><i style="height:26px"></i><i style="height:38px"></i><i style="height:20px"></i>
-            <i style="height:44px"></i><i style="height:30px"></i><i style="height:16px"></i><i style="height:34px"></i>
-            <i style="height:22px"></i><i style="height:40px"></i><i style="height:14px"></i><i style="height:28px"></i>
-            <i style="height:18px"></i><i style="height:36px"></i><i style="height:24px"></i><i style="height:10px"></i>
+    <!-- ---------- VIEW: AUDIO — раздел «Аудио» (бывшая «Диктовка») ---------- -->
+    <section class="view" id="view-audio">
+      <div class="audio-stack">
+
+        <!-- распознавание речи -->
+        <div class="card">
+          <div class="card-head">
+            <span class="label">Распознавание речи</span>
+            <span style="flex:1"></span>
+            <button class="btn" id="open-stt-settings-audio" style="height:28px;font-size:12px">
+              <svg class="icon" viewBox="0 0 24 24" style="width:13px;height:13px"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2 2 2 0 1 1-4 0 1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3 15a2 2 0 1 1 0-4 1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 10 4.6a2 2 0 1 1 4 0 1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9 2 2 0 1 1 0 4 1.7 1.7 0 0 0-1.5 1z"/></svg>
+              Настройки…
+            </button>
           </div>
-          <div class="mic-meta">
-            <span class="model-chip">RU · авто-пунктуация</span>
-            <span class="model-chip"><b>whisper-large-v3</b></span>
+          <div class="set-form" style="padding-top:6px">
+            <div class="set-row">
+              <span class="set-label">Профиль STT</span>
+              <span class="picked"><span class="dot"></span>Handy · Parakeet Ultra</span>
+            </div>
+            <div class="set-row">
+              <span class="set-label"></span>
+              <span class="status-note">Модель и языки — в настройках провайдера.</span>
+            </div>
           </div>
         </div>
 
+        <!-- озвучка -->
         <div class="card">
           <div class="card-head">
-            <span class="label">Расшифровка</span>
-            <span class="grow" style="flex:1"></span>
-            <button class="ghost">Модель…</button>
-            <button class="ghost">Язык…</button>
+            <span class="label">Озвучка (TTS)</span>
           </div>
-          <div class="transcript">
-            <span class="final">Сегодня разбираем главное окно переводчика.</span>
-            <span class="final"> Нужно, чтобы человек без инструкции понял, где вставить текст, где выбрать язык и как озвучить результат.</span>
-            <span class="stamp">00:08 · 96%</span><br>
-            <span class="final">Дальше — распознавание текста с экрана и диктовка</span>
-            <span class="partial"> голосом, с вставкой сразу в активное приложение…</span>
-          </div>
-          <div class="dict-actions">
-            <button class="btn primary">
-              <svg class="icon" viewBox="0 0 24 24" style="width:15px;height:15px"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg>
-              Вставить в активное окно
-            </button>
-            <button class="btn">Копировать</button>
-            <button class="btn">Очистить</button>
-            <span style="flex:1"></span>
-            <button class="btn">Перевести текст</button>
-          </div>
-          <div class="recent">
-            <div class="label">Недавние диктовки</div>
-            <div class="recent-item"><time>18:12</time> «Проверить сборку numpy и обновить пакеты» <span style="flex:1"></span><span style="color:var(--text-faint)">4.2 с</span></div>
-            <div class="recent-item"><time>17:58</time> «Записать в журнал, что ярлык переведён на системный бинарь» <span style="flex:1"></span><span style="color:var(--text-faint)">7.9 с</span></div>
+          <div class="set-form" style="padding-top:6px">
+            <div class="chips" style="gap:6px">
+              <button class="prov active"><span class="dot ok"></span>Piper</button>
+              <button class="prov"><span class="dot ok"></span>Qt (системный)</button>
+            </div>
+            <div class="set-row">
+              <span class="set-label">Голос</span>
+              <span class="tts-line">ru_RU-irina-medium · Язык: Русский</span>
+              <span class="grow"></span>
+              <button class="btn" style="height:28px;font-size:12px">Проверить</button>
+            </div>
+            <div class="set-row">
+              <span class="set-label"></span>
+              <span class="status-note">Для «Qt (системный)» голос берётся из системы, поле недоступно.</span>
+            </div>
           </div>
         </div>
+
+        <!-- звук -->
+        <div class="card">
+          <div class="card-head">
+            <span class="label">Звук</span>
+            <span style="flex:1"></span>
+            <span class="status-note">общие настройки приложения</span>
+          </div>
+          <div class="set-form" style="padding-top:6px">
+            <div class="snd-grid">
+              <div class="snd-row">
+                <span class="set-label">Микрофон</span>
+                <select class="field">
+                  <option selected>Системный по умолчанию</option>
+                  <option>Built-in Audio Analog Stereo</option>
+                  <option>USB-гарнитура</option>
+                </select>
+                <button class="sq-btn has-tip" aria-label="Обновить список устройств">
+                  <svg class="icon" viewBox="0 0 24 24" style="width:15px;height:15px"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/></svg>
+                  <span class="tipbox">Обновить список устройств</span>
+                </button>
+              </div>
+              <div class="snd-row">
+                <span class="set-label">Входной канал</span>
+                <select class="field">
+                  <option selected>Усреднять все каналы</option>
+                  <option>Моно</option>
+                  <option>Левый</option>
+                  <option>Правый</option>
+                </select>
+              </div>
+              <div class="snd-row toggle">
+                <span class="set-label">Отключить звук во время записи</span>
+                <span class="grow"></span>
+                <span class="switch" role="switch" aria-checked="false"></span>
+              </div>
+              <div class="snd-row toggle">
+                <span class="set-label">Обратная звуковая связь</span>
+                <span class="grow"></span>
+                <span class="switch on" role="switch" aria-checked="true"></span>
+              </div>
+              <div class="snd-row">
+                <span class="set-label">Устройство вывода</span>
+                <select class="field">
+                  <option selected>Системное по умолчанию</option>
+                  <option>Built-in Audio Analog Stereo</option>
+                  <option>USB-гарнитура</option>
+                </select>
+                <button class="sq-btn has-tip" aria-label="Обновить список устройств">
+                  <svg class="icon" viewBox="0 0 24 24" style="width:15px;height:15px"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/></svg>
+                  <span class="tipbox">Обновить список устройств вывода</span>
+                </button>
+              </div>
+              <div class="snd-row">
+                <span class="set-label">Громкость</span>
+                <input class="vol" type="range" min="0" max="100" value="100" style="--v:100%" aria-label="Громкость сигналов">
+                <span class="vol-val">100 %</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- кнопка записи -->
+        <div class="card">
+          <div class="card-head">
+            <span class="label">Кнопка записи</span>
+          </div>
+          <div class="set-form" style="padding-top:6px">
+            <div class="set-row">
+              <span class="set-label has-tip">Поведение кнопки микрофона
+                <span class="info-dot">i<span class="tipbox">Переключение — клик запускает запись, повторный клик останавливает. Удержание — запись идёт, пока кнопка нажата. Один клик — до тишины — запись останавливается сама после паузы.</span></span>
+              </span>
+              <select class="field" style="flex:0 0 220px;width:220px">
+                <option selected>Переключение</option>
+                <option>Удержание</option>
+                <option>Один клик — до тишины</option>
+              </select>
+              <span class="grow"></span>
+            </div>
+            <div class="set-row">
+              <span class="set-label has-tip">Отмена по Esc
+                <span class="info-dot">i<span class="tipbox">Прервать запись без расшифровки.</span></span>
+              </span>
+              <span class="grow"></span>
+              <span class="switch on" role="switch" aria-checked="true"></span>
+            </div>
+            <div class="mic-states inline">
+              <div class="ms">
+                <span class="mic-mini" aria-hidden="true">
+                  <svg class="icon" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/></svg>
+                </span>
+                <span class="cap">Обычное</span>
+              </div>
+              <div class="ms">
+                <span class="mic-mini rec" aria-hidden="true">
+                  <svg class="icon" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
+                </span>
+                <span class="cap">Запись · 0:12</span>
+              </div>
+              <div class="ms">
+                <span class="mic-mini busy" aria-hidden="true"><span class="spinner"></span></span>
+                <span class="cap">Расшифровка…</span>
+              </div>
+            </div>
+            <div class="status-note">Глобальные сочетания клавиш не нужны: запись запускается кнопкой микрофона в главном окне.</div>
+          </div>
+        </div>
+
       </div>
     </section>
 
@@ -703,6 +1203,363 @@
         <div>Переводы, OCR и диктовки — один журнал с поиском, тегами и экспортом.</div>
       </div>
     </section>
+    <!-- ---------- VIEW: STT MODELS — модальный диалог менеджера моделей ---------- -->
+    <!-- открывается кнопкой «Управление моделями…» в форме провайдера STT · Handy (Parakeet) -->
+    <section class="view" id="view-models">
+      <div class="modal-scrim" id="stt-scrim">
+        <div class="stt-dialog" role="dialog" aria-modal="true" aria-labelledby="stt-dialog-title">
+
+          <div class="stt-head">
+            <div class="stt-title-row">
+              <div style="flex:1;min-width:0">
+                <h2 class="stt-title" id="stt-dialog-title">Модели распознавания речи</h2>
+                <div class="stt-sub">Скачиваются с Hugging Face, проверяются по SHA-256. Работают локально.</div>
+              </div>
+              <button class="icon-btn" id="stt-close-x" title="Закрыть (Esc)">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+              </button>
+            </div>
+
+            <label class="stt-search">
+              <svg class="icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M15.5 15.5L20 20"/></svg>
+              <input placeholder="Поиск моделей…" aria-label="Поиск моделей">
+              <kbd>Ctrl+F</kbd>
+            </label>
+
+            <div class="stt-filters">
+              <button class="fchip active">Все</button>
+              <button class="fchip">Для русского</button>
+              <button class="fchip">Только быстрые</button>
+              <button class="fchip">Уже установлены</button>
+            </div>
+          </div>
+
+          <div class="stt-list">
+
+            <div class="stt-sect">
+              <span class="label">На этом компьютере</span>
+              <span class="n">1</span>
+              <span class="rule"></span>
+            </div>
+
+            <!-- состояние: установлена, активная -->
+            <div class="mrow active">
+              <span class="radio on" title="Активная модель"></span>
+              <div class="mrow-main">
+                <div class="mrow-name">
+                  <b>Parakeet Ultra</b>
+                  <span class="tagbadge">Рекомендуемая</span>
+                  <span class="langs"><span class="lc">RU</span><span class="lc">EN</span><span class="lc">+23</span></span>
+                </div>
+                <div class="mrow-desc">25 европейских языков, быстрая и на CPU, и на GPU</div>
+                <div class="mrow-meta">
+                  <div class="metrics has-tip" tabindex="0">
+                    <span class="grade acc">A−</span>
+                    <span class="grade spd">A−</span>
+                    <span class="bars"><i class="on"></i><i class="on"></i><i class="on"></i><i class="half"></i></span>
+                  </div>
+                  <span class="sep">·</span>
+                  <span class="sz">740 МБ</span>
+                  <span class="sep">·</span>
+                  <span class="lic">CC-BY-4.0</span>
+                </div>
+              </div>
+              <div class="row-actions">
+                <button class="trash" title="Удалить модель">
+                  <svg class="icon" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+                </button>
+              </div>
+              <!-- раскрытый тултип: справа от строки, поверх пустого места -->
+              <div class="tipbox row-tip show">
+                <div class="tip-line"><b>Точность:</b> 5,63 % ошибок · <span class="tip-dim">FLEURS, RU</span></div>
+                <div class="tip-line"><b>Скорость:</b> ×23 на GPU, ×13 на CPU</div>
+              </div>
+            </div>
+
+            <div class="stt-sect">
+              <span class="label">Доступные</span>
+              <span class="n">5</span>
+              <span class="rule"></span>
+            </div>
+
+            <!-- состояние: не установлена -->
+            <div class="mrow">
+              <svg class="icon dl-glyph" viewBox="0 0 24 24"><path d="M12 4v10M8 10l4 4 4-4M5 19h14"/></svg>
+              <div class="mrow-main">
+                <div class="mrow-name">
+                  <b>GigaAM v3 E2E-CTC</b>
+                  <span class="tagbadge warm">Для русского</span>
+                  <span class="langs"><span class="lc">RU</span></span>
+                </div>
+                <div class="mrow-desc">Только русский: самая высокая скорость на CPU среди точных моделей</div>
+                <div class="mrow-meta">
+                  <div class="metrics has-tip" tabindex="0">
+                    <span class="grade acc">A−</span>
+                    <span class="grade spd">A</span>
+                    <span class="bars"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span>
+                    <div class="tipbox">
+                      <div class="tip-line"><b>Точность:</b> 5,53 % ошибок · <span class="tip-dim">FLEURS, RU</span></div>
+                      <div class="tip-line"><b>Скорость:</b> ×35 на GPU, ×11,5 на CPU</div>
+                    </div>
+                  </div>
+                  <span class="sep">·</span>
+                  <span class="sz">272 МБ</span>
+                  <span class="sep">·</span>
+                  <span class="lic">MIT</span>
+                </div>
+              </div>
+              <div class="row-actions">
+                <button class="btn dl">
+                  <svg class="icon" viewBox="0 0 24 24"><path d="M12 4v10M8 10l4 4 4-4M5 19h14"/></svg>
+                  Скачать
+                </button>
+              </div>
+            </div>
+
+            <div class="mrow">
+              <svg class="icon dl-glyph" viewBox="0 0 24 24"><path d="M12 4v10M8 10l4 4 4-4M5 19h14"/></svg>
+              <div class="mrow-main">
+                <div class="mrow-name">
+                  <b>Whisper Large v3</b>
+                  <span class="langs"><span class="lc">RU</span><span class="lc">EN</span><span class="lc">+98</span></span>
+                </div>
+                <div class="mrow-desc">Самая низкая ошибка на 100 языках, но заметно медленнее остальных</div>
+                <div class="mrow-meta">
+                  <div class="metrics has-tip" tabindex="0">
+                    <span class="grade acc">A</span>
+                    <span class="grade spd">C+</span>
+                    <span class="bars"><i class="on"></i><i class="half"></i></span>
+                    <div class="tipbox">
+                      <div class="tip-line"><b>Точность:</b> 4,96 % ошибок · <span class="tip-dim">FLEURS, RU</span></div>
+                      <div class="tip-line"><b>Скорость:</b> ×2,0 на GPU, ×1,0 на CPU</div>
+                    </div>
+                  </div>
+                  <span class="sep">·</span>
+                  <span class="sz">1 669 МБ</span>
+                  <span class="sep">·</span>
+                  <span class="lic">Apache-2.0</span>
+                </div>
+              </div>
+              <div class="row-actions">
+                <button class="btn dl">
+                  <svg class="icon" viewBox="0 0 24 24"><path d="M12 4v10M8 10l4 4 4-4M5 19h14"/></svg>
+                  Скачать
+                </button>
+              </div>
+            </div>
+
+            <div class="mrow">
+              <svg class="icon dl-glyph" viewBox="0 0 24 24"><path d="M12 4v10M8 10l4 4 4-4M5 19h14"/></svg>
+              <div class="mrow-main">
+                <div class="mrow-name">
+                  <b>Whisper Large v3 Turbo</b>
+                  <span class="langs"><span class="lc">RU</span><span class="lc">EN</span><span class="lc">+98</span></span>
+                </div>
+                <div class="mrow-desc">Почти точность Large v3, но втрое быстрее и вдвое легче</div>
+                <div class="mrow-meta">
+                  <div class="metrics has-tip" tabindex="0">
+                    <span class="grade acc">A−</span>
+                    <span class="grade spd">B</span>
+                    <span class="bars"><i class="on"></i><i class="on"></i></span>
+                    <div class="tipbox">
+                      <div class="tip-line"><b>Точность:</b> 5,93 % ошибок · <span class="tip-dim">FLEURS, RU</span></div>
+                      <div class="tip-line"><b>Скорость:</b> ×3,1 на GPU, ×1,4 на CPU</div>
+                    </div>
+                  </div>
+                  <span class="sep">·</span>
+                  <span class="sz">886 МБ</span>
+                  <span class="sep">·</span>
+                  <span class="lic">Apache-2.0</span>
+                </div>
+              </div>
+              <div class="row-actions">
+                <button class="btn dl">
+                  <svg class="icon" viewBox="0 0 24 24"><path d="M12 4v10M8 10l4 4 4-4M5 19h14"/></svg>
+                  Скачать
+                </button>
+              </div>
+            </div>
+
+            <div class="mrow">
+              <svg class="icon dl-glyph" viewBox="0 0 24 24"><path d="M12 4v10M8 10l4 4 4-4M5 19h14"/></svg>
+              <div class="mrow-main">
+                <div class="mrow-name">
+                  <b>Canary 1B v2</b>
+                  <span class="langs"><span class="lc">RU</span><span class="lc">EN</span><span class="lc">+23</span></span>
+                </div>
+                <div class="mrow-desc">25 языков NVIDIA: крепка на шумных записях, но тяжёлая</div>
+                <div class="mrow-meta">
+                  <div class="metrics has-tip" tabindex="0">
+                    <span class="grade acc">B</span>
+                    <span class="grade spd">B+</span>
+                    <span class="bars"><i class="on"></i><i class="on"></i><i class="on"></i></span>
+                    <div class="tipbox">
+                      <div class="tip-line"><b>Точность:</b> 7,83 % ошибок · <span class="tip-dim">FLEURS, RU</span></div>
+                      <div class="tip-line"><b>Скорость:</b> ×14,1 на GPU, ×8,3 на CPU</div>
+                    </div>
+                  </div>
+                  <span class="sep">·</span>
+                  <span class="sz">1 144 МБ</span>
+                  <span class="sep">·</span>
+                  <span class="lic">CC-BY-4.0</span>
+                </div>
+              </div>
+              <div class="row-actions">
+                <button class="btn dl">
+                  <svg class="icon" viewBox="0 0 24 24"><path d="M12 4v10M8 10l4 4 4-4M5 19h14"/></svg>
+                  Скачать
+                </button>
+              </div>
+            </div>
+
+            <!-- состояние: идёт загрузка -->
+            <div class="mrow">
+              <span class="ring" style="--p:48" title="Загрузка 48 %"></span>
+              <div class="mrow-main">
+                <div class="mrow-name">
+                  <b>Qwen3-ASR 0.6B</b>
+                  <span class="tagbadge">Точнее</span>
+                  <span class="langs"><span class="lc">RU</span><span class="lc">EN</span><span class="lc">+28</span></span>
+                </div>
+                <div class="mrow-desc">30 языков, компактная и устойчива к фоновому шуму</div>
+                <div class="mrow-meta">
+                  <span class="prog"><i style="width:48%"></i></span>
+                  <span class="meta-val">412 / 850 МБ</span>
+                  <span class="sep">·</span>
+                  <span>48 % · осталось ~2 мин</span>
+                </div>
+              </div>
+              <div class="row-actions">
+                <button class="btn cancel">Отмена</button>
+              </div>
+            </div>
+
+          </div>
+
+          <div class="stt-foot">
+            <div class="stt-disk">
+              <svg class="icon" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7" ry="2.5"/><path d="M5 6v12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V6"/></svg>
+              <span>Занято: <b>1,0 ГБ</b> из <b>8,5 ГБ</b> доступно</span>
+              <span class="disk-bar"><i style="width:12%"></i></span>
+              <button class="scale-help has-tip" aria-label="Как считаются грейды">?<span class="tipbox up">
+                <span class="tip-title">Грейды моделей</span>
+                <span class="tip-line"><b>Точность</b> — WER на FLEURS (RU): A &lt; 5 %; A− 5,0–5,9; B+ 6,0–7,4; B 7,5–9,9; B− 10–14,9; C+ 15–24,9; C ≥ 25</span>
+                <span class="tip-line"><b>Скорость</b> — ×RTF на GPU: A ≥ 25; A− 15–24,9; B+ 8–14,9; B 3–7,9; C+ 1,5–2,9; C &lt; 1,5</span>
+              </span></button>
+            </div>
+            <div class="grow"></div>
+            <button class="btn primary" id="stt-close">Закрыть</button>
+          </div>
+
+        </div>
+      </div>
+    </section>
+
+    <!-- ---------- VIEW: STT SETTINGS — диалог «Настройки распознавания» ---------- -->
+    <!-- открывается кнопкой «Настройки…» в форме провайдера STT · Handy и из «Диктовки» -->
+    <section class="view" id="view-stt-settings">
+      <div class="modal-scrim" id="stts-scrim">
+        <div class="stt-dialog" role="dialog" aria-modal="true" aria-labelledby="stts-title">
+
+          <div class="stt-head">
+            <div class="stt-title-row">
+              <div style="flex:1;min-width:0">
+                <h2 class="stt-title" id="stts-title">Настройки распознавания</h2>
+                <div class="stt-sub">Провайдер: Handy · модель Parakeet Ultra</div>
+              </div>
+              <button class="icon-btn" id="stts-close-x" title="Закрыть (Esc)">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="stts-body">
+
+            <!-- Языки -->
+            <div class="stts-block">
+              <div class="block-label">Языки</div>
+              <div style="position:relative">
+                <div class="lang-box">
+                  <div class="lang-hint has-tip">
+                    Предпочитаемые языки
+                    <span class="info-dot" tabindex="0">i<span class="tipbox">Подсказка для распознавания. Модель определяет язык сама, но эти языки в приоритете.</span></span>
+                  </div>
+                  <div class="lang-chips">
+                    <span class="lang-chip">Русский <span class="x" title="Убрать">×</span></span>
+                    <span class="lang-chip">English <span class="x" title="Убрать">×</span></span>
+                    <button class="lang-add" id="lang-add-btn" title="Добавить язык">+</button>
+                  </div>
+                </div>
+
+                <div class="lang-pop floating" id="lang-pop">
+                  <div class="lang-search">
+                    <svg class="icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M15.5 15.5L20 20"/></svg>
+                    <input placeholder="Найти язык…" aria-label="Найти язык">
+                  </div>
+                  <div class="lang-list">
+                    <button class="lang-item on"><svg class="icon tick" viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5"/></svg>Русский<span class="code">RU</span></button>
+                    <button class="lang-item on"><svg class="icon tick" viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5"/></svg>English<span class="code">EN</span></button>
+                    <button class="lang-item"><svg class="icon tick" viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5"/></svg>Українська<span class="code">UK</span></button>
+                    <button class="lang-item"><svg class="icon tick" viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5"/></svg>Deutsch<span class="code">DE</span></button>
+                    <button class="lang-item"><svg class="icon tick" viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5"/></svg>Español<span class="code">ES</span></button>
+                    <button class="lang-item"><svg class="icon tick" viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5"/></svg>Français<span class="code">FR</span></button>
+                    <button class="lang-item"><svg class="icon tick" viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5"/></svg>Polski<span class="code">PL</span></button>
+                    <button class="lang-item"><svg class="icon tick" viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5"/></svg>Čeština<span class="code">CS</span></button>
+                    <button class="lang-item"><svg class="icon tick" viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5"/></svg>Türkçe<span class="code">TR</span></button>
+                    <button class="lang-item"><svg class="icon tick" viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5"/></svg>日本語<span class="code">JA</span></button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- состояние «ничего не выбрано» -->
+              <div class="lang-spec">
+                <span class="spec-cap">пусто</span>
+                <div class="lang-box">
+                  <div class="lang-hint">Предпочитаемые языки</div>
+                  <div class="lang-chips">
+                    <span class="lang-empty">Все языки</span>
+                    <button class="lang-add" tabindex="-1" aria-hidden="true">+</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Настройки модели -->
+            <div class="stts-block">
+              <div class="block-label">Настройки Parakeet Ultra</div>
+              <div class="set-box">
+                <div class="set-row" style="gap:10px">
+                  <span class="set-label has-tip">Язык распознавания
+                    <span class="info-dot">i<span class="tipbox">Язык распознавания. «Авто» — модель определяет сама; выбор конкретного языка ускоряет и повышает точность на коротких фразах.</span></span>
+                  </span>
+                  <span class="grow" style="flex:1"></span>
+                  <select class="field" style="flex:0 0 170px;width:170px">
+                    <option selected>Авто</option>
+                    <option>Русский</option>
+                    <option>English</option>
+                    <option>Українська</option>
+                    <option>Deutsch</option>
+                  </select>
+                  <button class="sq-btn has-tip" aria-label="Вернуть значение модели по умолчанию">
+                    <svg class="icon" viewBox="0 0 24 24" style="width:15px;height:15px"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/></svg>
+                    <span class="tipbox">Вернуть значение модели по умолчанию</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+          </div>
+
+          <div class="stt-foot">
+            <span class="stts-note">Изменения применяются сразу</span>
+            <div class="grow"></div>
+            <button class="btn primary" id="stts-close">Готово</button>
+          </div>
+
+        </div>
+      </div>
+    </section>
+
     <section class="view" id="view-settings">
       <div class="set-layout">
 
@@ -712,9 +1569,10 @@
           <button class="set-nav-item">Общие</button>
           <button class="set-nav-item" data-sec="providers">Провайдеры</button>
           <button class="set-nav-item active" data-sec="text">Текст</button>
-          <button class="set-nav-item">Распознавание</button>
-          <button class="set-nav-item">Диктовка</button>
+          <button class="set-nav-item">Изображения</button>
+          <button class="set-nav-item">Аудио</button>
           <button class="set-nav-item">Горячие клавиши</button>
+          <button class="set-nav-item">Диагностика</button>
         </nav>
 
         <!-- раздел «Текст»: профиль с провайдером, моделью, таймаутом, reasoning и промптом;
@@ -853,6 +1711,7 @@ Produce only the {target_lang} translation, without any explanations or commenta
                   <option>ИИ · OpenAI-совместимый</option>
                   <option>TTS · Piper</option>
                   <option>TTS · edge-tts</option>
+                  <option>STT · Handy (Parakeet)</option>
                   <option>STT · whisper.cpp</option>
                   <option>OCR · Tesseract</option>
                   <option>Перевод · LibreTranslate</option>
@@ -913,6 +1772,12 @@ Produce only the {target_lang} translation, without any explanations or commenta
                 <span class="set-label">Голос</span>
                 <input class="field" value="ru_RU-irina-medium">
               </div>
+              <!-- у остальных типов «Модель» — обычное текстовое поле -->
+              <div class="set-row">
+                <span class="set-label">Модель/путь к модели</span>
+                <input class="field" placeholder="ggml-base.bin">
+                <span class="status-note" style="flex:none">текстовое поле, как у других типов</span>
+              </div>
               <div class="set-row">
                 <span class="set-label">Язык</span>
                 <input class="field narrow" value="ru">
@@ -954,7 +1819,66 @@ Produce only the {target_lang} translation, without any explanations or commenta
             </div>
           </div>
 
-          <div class="set-sub">У переводчиков (LibreTranslate, Lingva) вместо «Модели» — URL, API-ключ и список языков; у STT (whisper.cpp) вместо «Голос» — «Модель/путь к модели».</div>
+          <div class="card">
+            <div class="card-head">
+              <span class="label">Пример · STT (Handy / Parakeet)</span>
+            </div>
+            <div class="set-form">
+              <div class="set-row">
+                <span class="set-label">Имя</span>
+                <input class="field" value="Handy">
+              </div>
+              <div class="set-row">
+                <span class="set-label">Тип</span>
+                <select class="field">
+                  <option>ИИ · Ollama</option>
+                  <option>ИИ · OpenAI-совместимый</option>
+                  <option>TTS · Piper</option>
+                  <option>Перевод · LibreTranslate</option>
+                  <option>Перевод · Gemini</option>
+                  <option selected>STT · Handy (Parakeet)</option>
+                  <option>STT · whisper.cpp</option>
+                  <option>OCR · Tesseract</option>
+                </select>
+              </div>
+              <div class="set-row">
+                <span class="set-label">Команда/путь</span>
+                <input class="field" value="/usr/bin/handy">
+              </div>
+
+              <!-- у STT · Handy модель выбирается в менеджере, а её параметры — в отдельном диалоге -->
+              <div class="set-row" style="align-items:flex-start">
+                <span class="set-label" style="padding-top:3px">Модель</span>
+                <div class="model-pick">
+                  <div class="model-pick-name">Parakeet Ultra <span class="model-pick-size">· 740 МБ</span></div>
+                  <div class="model-pick-sub">Ошибка 5,6 % · ×23 GPU · 25 языков</div>
+                </div>
+                <button class="btn" id="open-stt-models" style="height:30px" title="Открыть менеджер моделей">
+                  <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px"><path d="M4 7h11M4 12h11M4 17h7"/><path d="M17 13v7M14 16.5l3 3 3-3"/></svg>
+                  Модели…
+                </button>
+                <button class="btn" id="open-stt-settings" style="height:30px" title="Настройки распознавания: языки и параметры модели">
+                  <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2 2 2 0 1 1-4 0 1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3 15a2 2 0 1 1 0-4 1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 10 4.6a2 2 0 1 1 4 0 1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9 2 2 0 1 1 0 4 1.7 1.7 0 0 0-1.5 1z"/></svg>
+                  Настройки…
+                </button>
+              </div>
+
+              <div class="set-row">
+                <span class="set-label">Таймаут, сек</span>
+                <input class="field narrow" value="60">
+              </div>
+              <div class="set-row">
+                <span class="set-label">Статус</span>
+                <span style="font-size:12px;color:var(--ok)">Онлайн</span>
+                <span class="status-note">Модель установлена</span>
+                <span class="grow"></span>
+                <button class="btn" style="height:30px">Проверить</button>
+                <button class="btn danger" style="height:30px">Удалить</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="set-sub">У переводчиков (LibreTranslate, Lingva) вместо «Модели» — URL, API-ключ и список языков; у STT (whisper.cpp) вместо «Голос» — «Модель/путь к модели»; у STT · Handy — «Модели…» открывает менеджер моделей, «Настройки…» — языки, звук и поведение кнопки записи; сам захват звука появится позже.</div>
         </div>
 
       </div>
@@ -968,9 +1892,11 @@ Produce only the {target_lang} translation, without any explanations or commenta
   const titles = {
     translate: ['Перевод', 'Локальные модели · история сохраняется на диск'],
     ocr:       ['Распознавание текста', 'Снимок экрана, буфер обмена или файл · tesseract + LLM'],
-    dictation: ['Диктовка', 'Речь → текст на лету · вставка в активное окно'],
+    audio:     ['Аудио', 'Распознавание речи, озвучка, звук и кнопка записи'],
     history:   ['История', 'Все операции в одном журнале'],
-    settings:  ['Настройки', 'Движки, модели, горячие клавиши']
+    settings:  ['Настройки', 'Движки, модели, горячие клавиши'],
+    models:    ['Модели распознавания речи', 'Скачиваются с Hugging Face · проверка SHA-256 · работают локально'],
+    'stt-settings': ['Настройки распознавания', 'Handy · Parakeet Ultra · языки, звук, кнопка записи']
   };
   const views = document.querySelectorAll('.view');
   const buttons = document.querySelectorAll('.rail-btn[data-view]');
@@ -990,6 +1916,10 @@ Produce only the {target_lang} translation, without any explanations or commenta
   // хэш в URL, чтобы можно было открыть конкретный экран: mockup.html#ocr
   const initial = location.hash.replace('#', '') || 'translate';
   show(titles[initial] ? initial : 'translate');
+  if (initial === 'lang-picker'){
+    show('stt-settings');
+    document.getElementById('lang-pop')?.classList.add('open');
+  }
   window.addEventListener('hashchange', () => {
     const n = location.hash.replace('#', '');
     if (titles[n]) show(n);
@@ -1019,6 +1949,70 @@ Produce only the {target_lang} translation, without any explanations or commenta
           body.hidden = body.id !== 'set-' + sec;
         });
       }
+    });
+  });
+
+  // ===== диалоги STT: менеджер моделей и настройки распознавания =====
+  const navProviders = () =>
+    document.querySelector('#view-settings .set-nav-item[data-sec="providers"]')?.click();
+
+  // откуда открыли диалог настроек: из формы провайдера или из «Диктовки»
+  let sttSettingsFrom = 'settings';
+  function closeToProviders(){
+    show('settings');
+    navProviders();
+  }
+  function closeSttSettings(){
+    if (sttSettingsFrom === 'audio') show('audio');
+    else closeToProviders();
+  }
+  function openSttSettings(from){
+    sttSettingsFrom = from;
+    document.getElementById('lang-pop')?.classList.remove('open');
+    show('stt-settings');
+  }
+
+  document.getElementById('open-stt-models')?.addEventListener('click', () => show('models'));
+  document.getElementById('stt-close')?.addEventListener('click', closeToProviders);
+  document.getElementById('stt-close-x')?.addEventListener('click', closeToProviders);
+  document.getElementById('stt-scrim')?.addEventListener('click', (e) => {
+    if (e.target.id === 'stt-scrim') closeToProviders();
+  });
+
+  document.getElementById('open-stt-settings')?.addEventListener('click', () => openSttSettings('settings'));
+  document.getElementById('open-stt-settings-audio')?.addEventListener('click', () => openSttSettings('audio'));
+  document.getElementById('stts-close')?.addEventListener('click', closeSttSettings);
+  document.getElementById('stts-close-x')?.addEventListener('click', closeSttSettings);
+  document.getElementById('stts-scrim')?.addEventListener('click', (e) => {
+    if (e.target.id === 'stts-scrim') closeSttSettings();
+  });
+
+  // выбор языка: «+» открывает поповер, выбор строки переключает галочку
+  const langPop = document.getElementById('lang-pop');
+  document.getElementById('lang-add-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    langPop?.classList.toggle('open');
+  });
+  langPop?.querySelectorAll('.lang-item').forEach(item => {
+    item.addEventListener('click', () => item.classList.toggle('on'));
+  });
+  document.addEventListener('click', (e) => {
+    if (langPop?.classList.contains('open') && !langPop.contains(e.target)
+        && e.target.id !== 'lang-add-btn') {
+      langPop.classList.remove('open');
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (document.getElementById('view-models').classList.contains('active')) closeToProviders();
+    else if (document.getElementById('view-stt-settings').classList.contains('active')) closeSttSettings();
+  });
+
+  document.querySelectorAll('#view-models .fchip').forEach(chip => {
+    chip.addEventListener('click', () => {
+      document.querySelectorAll('#view-models .fchip').forEach(c => c.classList.remove('active'));
+      chip.classList.add('active');
     });
   });
 
