@@ -246,6 +246,8 @@ Window {
     property int audioDevicesRevision: 0
     // открыт диалог «Настройки распознавания» (qml/SttSettingsDialog.qml)
     property bool sttDialogOpen: false
+    // открыт диалог «Модели распознавания речи» (qml/SttModelsDialog.qml)
+    property bool sttModelsOpen: false
     // профиль, который редактирует диалог: id запоминается в момент открытия,
     // чтобы смена профиля в баре не подменяла содержимое открытого диалога
     property string sttDialogProfileId: ""
@@ -2117,6 +2119,98 @@ Window {
         sw.sttDialogOpen = true
     }
 
+    // ---------- менеджер моделей STT (qml/SttModelsDialog.qml) ----------
+    // Путь модели активного профиля transcribecpp — для пометки «активная».
+    function sttActiveModelPath() {
+        const id = sw.audioSttId()
+        const list = sw.providerProfiles
+        for (let i = 0; i < list.length; ++i) {
+            if (String(list[i].id) === id && String(list[i].type) === "transcribecpp")
+                return String(list[i].model)
+        }
+        return ""
+    }
+
+    // Есть ли профиль transcribecpp, к которому можно применить модель без
+    // создания нового (активный или любой другой).
+    function sttHasTargetProfile() {
+        const id = sw.audioSttId()
+        const list = sw.providerProfiles
+        for (let i = 0; i < list.length; ++i) {
+            if (String(list[i].type) !== "transcribecpp")
+                continue
+            if (String(list[i].id) === id)
+                return true
+        }
+        for (let i = 0; i < list.length; ++i) {
+            if (String(list[i].type) === "transcribecpp")
+                return true
+        }
+        return false
+    }
+
+    // Модель выбрана в диалоге моделей: путь пишется в профиль transcribecpp,
+    // который активен для аудио (или первый transcribecpp). Handy не трогаем:
+    // у него model — id каталога Handy, а не путь к .gguf. Нет профиля —
+    // создаём «Transcribe» и делаем активным.
+    function applySttModelPath(path) {
+        const modelPath = String(path).trim()
+        if (modelPath.length === 0)
+            return
+        const list = sw.readProviderProfiles()
+        const activeId = sw.audioSttId()
+
+        let target = -1
+        for (let i = 0; i < list.length; ++i) {
+            if (String(list[i].id) === activeId && String(list[i].type) === "transcribecpp") {
+                target = i
+                break
+            }
+        }
+        if (target < 0) {
+            for (let i = 0; i < list.length; ++i) {
+                if (String(list[i].type) === "transcribecpp") {
+                    target = i
+                    break
+                }
+            }
+        }
+
+        if (target >= 0) {
+            if (String(list[target].model) !== modelPath) {
+                list[target].model = modelPath
+                sw.saveProviderProfiles(list)
+            }
+            Config.setValue("audio.sttProviderId", String(list[target].id))
+            return
+        }
+
+        let id = "transcribe"
+        let suffix = 1
+        while (sw.profileIndexById(id) >= 0) {
+            suffix += 1
+            id = "transcribe-" + suffix
+        }
+        list.push({
+            id: id,
+            name: qsTr("Transcribe"),
+            type: "transcribecpp",
+            url: sw.providerDefaultUrl("transcribecpp"),
+            timeout: 300,
+            apiKey: "",
+            hasApiKey: false,
+            model: modelPath,
+            path: sw.providerDefaultPath("transcribecpp"),
+            voice: "",
+            lang: "",
+            modelLang: "auto"
+        })
+        sw.saveProviderProfiles(list)
+        Config.setValue("audio.sttProviderId", id)
+        sw.providerSelectedId = id
+        sw.syncProviderForm()
+    }
+
     // Подсказка чипа: имя профиля, статус проверки и пометка активного.
     function audioProfileTooltip(id, stt) {
         const list = stt ? sw.audioSttProfiles : sw.audioTtsProfiles
@@ -2682,7 +2776,9 @@ Window {
     Shortcut {
         sequences: ["Esc"]
         onActivated: {
-            if (sw.sttDialogOpen)
+            if (sw.sttModelsOpen)
+                sw.sttModelsOpen = false
+            else if (sw.sttDialogOpen)
                 sw.sttDialogOpen = false
             else if (sw.tessdataStorageOpen)
                 sw.tessdataStorageOpen = false
@@ -3570,6 +3666,14 @@ Window {
                                                 label: qsTr("Выбрать…")
                                                 visible: sw.providerCurrentType === "transcribecpp"
                                                 onClicked: sttModelDialog.open()
+                                            }
+
+                                            // Каталог моделей Handy: скачивание/удаление и
+                                            // выбор модели (работает и для handy, и для
+                                            // transcribecpp — применяется к профилю STT).
+                                            FormButton {
+                                                label: qsTr("Модели…")
+                                                onClicked: sw.sttModelsOpen = true
                                             }
 
                                             FormButton {
@@ -4993,6 +5097,12 @@ Window {
 
                                 FormButton {
                                     visible: sw.audioSttProfiles.length > 0
+                                    label: qsTr("Модели…")
+                                    onClicked: sw.sttModelsOpen = true
+                                }
+
+                                FormButton {
+                                    visible: sw.audioSttProfiles.length > 0
                                     label: qsTr("Настройки…")
                                     onClicked: sw.openSttDialog(sw.audioSttId())
                                 }
@@ -5006,7 +5116,7 @@ Window {
 
                             Text {
                                 Layout.fillWidth: true
-                                text: qsTr("Модель и языки — в настройках провайдера.")
+                                text: qsTr("Модель и языки — в настройках провайдера; «Модели…» — каталог с загрузкой и удалением.")
                                 color: th.faint
                                 font.pixelSize: 11
                                 wrapMode: Text.WordWrap
@@ -6596,6 +6706,30 @@ Window {
         onLangChanged: (codes) => sw.updateSttDialogField("lang", codes)
         onModelLangChanged: (value) => sw.updateSttDialogField("modelLang", value)
         onClosed: sw.sttDialogOpen = false
+    }
+
+    // ---------- менеджер моделей STT (раздел «Аудио» и форма провайдера) ----------
+    // Каталог ASR-моделей Handy: скачивание с Hugging Face с проверкой SHA-256,
+    // удаление, выбор модели для профиля transcribecpp. Запись профиля —
+    // applySttModelPath() этого окна, диалог только сообщает выбор.
+    SttModelsDialog {
+        id: sttModelsDialog
+        anchors.fill: parent
+        theme: th
+        open: sw.sttModelsOpen
+        activeModelPath: {
+            sw.providerRevision
+            sw.audioRevision
+            return sw.sttActiveModelPath()
+        }
+        hasTargetProfile: {
+            sw.providerRevision
+            sw.audioRevision
+            return sw.sttHasTargetProfile()
+        }
+
+        onApplyRequested: (path) => sw.applySttModelPath(path)
+        onClosed: sw.sttModelsOpen = false
     }
 
     // Выбор своего каталога tessdata (по умолчанию — каталог приложения).

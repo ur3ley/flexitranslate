@@ -2,6 +2,34 @@
 
 ## Change Log
 
+### 2026-11-22 — STT: менеджер моделей (этап 4)
+- Каталог: `scripts/gen-stt-models.py` из `catalog.json` Handy (schema 2, MIT, снимок
+  2026-11-22) → `assets/stt-models.json` (73 ASR-модели, WER FLEURS, RTF gpu/cpu),
+  ресурс `:/data/stt-models.json`; `docs/DATA-SOURCES.md` + строка в `third_party/README.md`.
+- `src/sttmodels.*` (`SttModels`): каталог `<GenericData>/flexitranslate/models` (0700),
+  `catalog()` с состоянием (installed/path/sizeBytes/downloading/progress/…), грейдами
+  A…C, `pathFor`/`isInstalled`/`download`/`cancel`/`remove`, `installedBytes`/`freeBytes`,
+  `formatBytes`/`formatNumber`. Скачивание с Hugging Face (редиректы, `.part`, sha256
+  потоково до rename, докачка по `Range`, очередь из одной загрузки), удаление только
+  своих файлов, симлинки не трогаются.
+- `qml/SttModelsDialog.qml` (900×640): поиск, фильтры, секции «На этом компьютере» /
+  «Доступные», грейды с тултипами, размер/лицензия/языки, прогресс и «Отмена», корзина,
+  «Использовать», футер «Занято: …», шкала грейдов, подтверждение создания профиля.
+- Точки входа: «Модели…» в форме STT-провайдера и в блоке «Распознавание речи» («Аудио»).
+  Выбор модели пишет путь в профиль `transcribecpp`/создаёт `Transcribe` + `audio.sttProviderId`.
+- Русские описания: `RU_DESCRIPTIONS` в генераторе → `descriptionRu` (17 моделей), в JSON
+  и `catalog()`; QML показывает русский текст, если он есть. Бейдж «без RU» у моделей без
+  русского (`ru`/`ru-RU`/`ru_RU`). Поиск: перестраивает список на каждый ввод и ищет по
+  русскому описанию; dev-хук `FLT_GRAB_MODELS_QUERY` для снимка фильтра.
+- Dev-флаги `--stt-models-test`, `--stt-models-cancel-after`, `--stt-models-remove`,
+  `--grab-models`. Проверки: MODEL-OK (gigaam-v3-e2e-ctc Q8_0, sha256 сверен независимо),
+  докачка, отмена (`.part` удалён), ошибка sha256 (подмена хеша в памяти), удаление,
+  `--stt-test` → STT-OK; `ctest` 1/1, qmllint чистый, `update_translations` (45 строк).
+- Язык для движка передаётся только из `modelLang` (кроме `auto`) в `Main.qml`/`--stt-test`;
+  чипы `lang` — фильтр моделей в UI. Страховка в `Stt::runOne`: при `unsupported language`
+  повтор без языка (GigaAM — только русский и отвергает явный код). Проверено на обоих
+  вариантах профиля → `STT-OK`.
+
 ### 2026-11-22 — STT: локальный движок transcribe.cpp (этап 3)
 - `transcribe.cpp` v0.4.2 (`275cd50`, MIT) — git-субмодуль `third_party/transcribe.cpp`,
   пин на теге; инструкция по обновлению и лицензии — `third_party/README.md`.

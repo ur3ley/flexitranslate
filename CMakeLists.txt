@@ -34,6 +34,8 @@ qt_add_executable(flexitranslate
     src/secrets.h
     src/stt.cpp
     src/stt.h
+    src/sttmodels.cpp
+    src/sttmodels.h
     src/tessdata.cpp
     src/tessdata.h
     src/translator.cpp
@@ -110,6 +112,7 @@ qt_add_resources(flexitranslate "qml"
         qml/ProfileBar.qml
         qml/LangSelector.qml
         qml/SttSettingsDialog.qml
+        qml/SttModelsDialog.qml
 )
 
 # Справочник языков tessdata_best для менеджера языков Tesseract.
@@ -118,6 +121,7 @@ qt_add_resources(flexitranslate "data"
     BASE "${CMAKE_CURRENT_SOURCE_DIR}/assets"
     FILES
         assets/tessdata-languages.json
+        assets/stt-models.json
 )
 
 # Иконки приложения (источник — assets/icons/flexitranslate.svg)
@@ -166,6 +170,7 @@ target_sources(flexitranslate PRIVATE
     qml/ProfileBar.qml
     qml/LangSelector.qml
     qml/SttSettingsDialog.qml
+    qml/SttModelsDialog.qml
 )
 
 # Локализация: .ts обновляются lupdate при сборке, .qm вшиваются в бинарь.

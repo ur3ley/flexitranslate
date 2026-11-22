@@ -1,5 +1,8 @@
 # third_party — вендоренные зависимости
 
+Каталоги внешних данных (модели STT Handy, языки Tesseract) и порядок их
+обновления — `docs/DATA-SOURCES.md`.
+
 ## transcribe.cpp
 
 | | |

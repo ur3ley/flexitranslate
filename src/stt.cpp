@@ -852,7 +852,17 @@ Stt::LocalOutcome Stt::runLocalBlocking(const QString &modelPath, const QString 
     QStringList parts;
 
     const auto runOne = [&](const float *data, int samples) -> bool {
-        const transcribe_status runStatus = transcribe_run(session, data, samples, &runParams);
+        transcribe_status runStatus = transcribe_run(session, data, samples, &runParams);
+        // Some models (GigaAM is Russian-only) reject an explicit language code
+        // with "unsupported language". Retry once letting the model decide.
+        if (runStatus != TRANSCRIBE_OK && runParams.language != nullptr
+            && statusText(runStatus).contains(QStringLiteral("unsupported language"),
+                                              Qt::CaseInsensitive)) {
+            qCWarning(lcStt) << "model rejected language" << language
+                             << "- retrying without it";
+            runParams.language = nullptr;
+            runStatus = transcribe_run(session, data, samples, &runParams);
+        }
         if (runStatus != TRANSCRIBE_OK) {
             if (state.aborted.load(std::memory_order_relaxed)) {
                 outcome.aborted = true;

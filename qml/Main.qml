@@ -2438,12 +2438,16 @@ ApplicationWindow {
                 return
             }
             const rawTimeout = parseInt(provider.timeout)
+            // Язык для движка: только явный выбор в «Настройках распознавания»
+            // (modelLang). Чипы lang — подсказка для фильтра моделей, не для
+            // инференса: GigaAM (только ru) на "ru" отвечает "unsupported language".
+            const modelLang = String(provider.modelLang)
             const params = {
                 path: Files.path(win.sourceFiles[index].url),
                 engine: String(provider.type) === "transcribecpp" ? "transcribecpp" : "handy",
                 command: String(provider.path),
                 model: String(provider.model),
-                language: win.firstLangCode(provider.lang),
+                language: (modelLang === "" || modelLang === "auto") ? "" : modelLang,
                 timeoutSec: isNaN(rawTimeout) || rawTimeout <= 0
                             ? 300 : Math.min(3600, Math.max(1, rawTimeout))
             }

@@ -4,6 +4,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
+#include <QCryptographicHash>
 #include <QKeyEvent>
 #include <QMimeData>
 #include <QPointer>
@@ -42,6 +43,7 @@
 #include "requestlog.h"
 #include "secrets.h"
 #include "stt.h"
+#include "sttmodels.h"
 #include "tessdata.h"
 #include "translator.h"
 #include "tts.h"
@@ -627,15 +629,12 @@ int runSttTest(ConfigStore &config, Stt &stt, const QString &audioPath)
     QString engine = sttProfile.value(QStringLiteral("type")).toString();
     if (engine != QLatin1String("transcribecpp"))
         engine = QStringLiteral("handy");
-    // Языковая подсказка: в профиле STT lang — массив кодов (чипы диалога).
-    QString language = sttProfile.value(QStringLiteral("language")).toString();
-    if (language.isEmpty()) {
-        const QVariantList langs = sttProfile.value(QStringLiteral("lang")).toList();
-        if (!langs.isEmpty())
-            language = langs.constFirst().toString();
-        else
-            language = sttProfile.value(QStringLiteral("lang")).toString();
-    }
+    // Языковая подсказка: явный выбор в «Настройках распознавания» (modelLang);
+    // «auto» и пусто — движок определяет язык сам. Чипы lang (массив) нужны
+    // только для фильтра моделей в UI.
+    QString language = sttProfile.value(QStringLiteral("modelLang")).toString();
+    if (language == QLatin1String("auto"))
+        language.clear();
 
     const int timeout = qBound(1, sttProfile.value(QStringLiteral("timeout"), 300).toInt(), 3600);
 
@@ -727,6 +726,144 @@ int runTessdataDownloadTest(Tessdata &tessdata, const QString &rawCode)
         return 4;
     }
 
+    loop.exec();
+    return exitCode;
+}
+
+// --stt-models-test ID[:Q8_0]: скачать модель STT с Hugging Face в каталог
+// приложения и проверить результат. sha256 считается заново по готовому файлу
+// (не тем же объектом, что писал загрузчик). Печать MODEL-OK/MODEL-FAIL,
+// код 0/4. --stt-models-cancel-after МС отменяет загрузку через N мс вместо
+// проверки: MODEL-CANCEL-OK, если .part удалён и файла нет.
+int runSttModelsTest(SttModels &models, const QString &rawSpec, int cancelAfterMs)
+{
+    QString id = rawSpec.trimmed();
+    QString quant;
+    const int colon = id.indexOf(QLatin1Char(':'));
+    if (colon > 0) {
+        quant = id.mid(colon + 1).trimmed();
+        id = id.left(colon).trimmed();
+    }
+    if (id.isEmpty()) {
+        std::printf("MODEL-FAIL: не задан id модели\n");
+        std::fflush(stdout);
+        return 4;
+    }
+
+    const QString targetPath = models.pathFor(id, quant);
+    if (targetPath.isEmpty()) {
+        std::printf("MODEL-FAIL: модель «%s» не найдена в каталоге\n", qPrintable(id));
+        std::fflush(stdout);
+        return 4;
+    }
+
+    // Ожидаемые размер и хеш — из каталога (SttModels отдаёт их в catalog()).
+    // Пустой quant — квант по умолчанию из каталога (иначе взялся бы последний).
+    qint64 expectedSize = 0;
+    QString expectedSha;
+    QString wantedQuant = quant;
+    const QVariantList catalog = models.catalog();
+    for (const QVariant &value : catalog) {
+        const QVariantMap item = value.toMap();
+        if (item.value(QStringLiteral("id")).toString() != id)
+            continue;
+        if (wantedQuant.isEmpty())
+            wantedQuant = item.value(QStringLiteral("quant")).toString();
+        const QVariantList files = item.value(QStringLiteral("files")).toList();
+        for (const QVariant &fileValue : files) {
+            const QVariantMap file = fileValue.toMap();
+            if (file.value(QStringLiteral("quant")).toString() != wantedQuant)
+                continue;
+            expectedSize = file.value(QStringLiteral("size")).toLongLong();
+            expectedSha = file.value(QStringLiteral("sha256")).toString();
+        }
+    }
+
+    std::printf("MODEL: %s\n", qPrintable(targetPath));
+    std::fflush(stdout);
+
+    int exitCode = cancelAfterMs > 0 ? 0 : 4;
+    bool done = false;
+    QEventLoop loop;
+    QObject::connect(&models, &SttModels::downloadFinished, &loop,
+                     [&](const QString &finishedId, bool ok, const QString &error) {
+                         if (done || finishedId != id)
+                             return;
+                         done = true;
+
+                         const QFileInfo info(targetPath);
+                         const QFileInfo partInfo(targetPath + QStringLiteral(".part"));
+                         if (cancelAfterMs > 0) {
+                             if (ok || info.exists() || partInfo.exists()) {
+                                 std::printf("MODEL-CANCEL-FAIL: ok=%d, файл=%d, .part=%d\n",
+                                             ok ? 1 : 0, info.exists() ? 1 : 0,
+                                             partInfo.exists() ? 1 : 0);
+                                 exitCode = 4;
+                             } else {
+                                 std::printf("MODEL-CANCEL-OK: %s\n", qPrintable(targetPath));
+                                 exitCode = 0;
+                             }
+                             std::fflush(stdout);
+                             loop.quit();
+                             return;
+                         }
+
+                         if (!ok) {
+                             std::printf("MODEL-FAIL: %s\n", qPrintable(error));
+                             std::fflush(stdout);
+                             loop.quit();
+                             return;
+                         }
+
+                         // Независимая проверка: файл, размер и sha256.
+                         QString actual;
+                         QFile file(targetPath);
+                         if (file.open(QIODevice::ReadOnly)) {
+                             QCryptographicHash hash(QCryptographicHash::Sha256);
+                             if (hash.addData(&file))
+                                 actual = QString::fromLatin1(hash.result().toHex());
+                         }
+                         QString problem;
+                         if (!info.isFile()) {
+                             problem = QStringLiteral("файл не найден: %1").arg(targetPath);
+                         } else if (expectedSize > 0 && info.size() != expectedSize) {
+                             problem = QStringLiteral("размер %1 вместо %2")
+                                           .arg(info.size())
+                                           .arg(expectedSize);
+                         } else if (!expectedSha.isEmpty()
+                                    && actual.compare(expectedSha, Qt::CaseInsensitive) != 0) {
+                             problem = QStringLiteral("sha256 не совпал");
+                         }
+                         if (!problem.isEmpty()) {
+                             std::printf("MODEL-FAIL: %s\n", qPrintable(problem));
+                             exitCode = 4;
+                         } else {
+                             std::printf("MODEL-OK: %s (%lld байт, sha256 %.12s…)\n",
+                                         qPrintable(targetPath),
+                                         static_cast<long long>(info.size()),
+                                         qPrintable(actual));
+                             exitCode = 0;
+                         }
+                         std::fflush(stdout);
+                         loop.quit();
+                     });
+
+    QTimer::singleShot(cancelAfterMs > 0 ? 60000 : 1800 * 1000, &loop, [&]() {
+        if (done)
+            return;
+        done = true;
+        std::printf("MODEL-FAIL: таймаут\n");
+        std::fflush(stdout);
+        exitCode = 4;
+        loop.quit();
+    });
+
+    if (cancelAfterMs > 0) {
+        // Отмена в процессе загрузки: проверяем, что .part удалён.
+        QTimer::singleShot(cancelAfterMs, &models, [&models, id]() { models.cancel(id); });
+    }
+
+    models.download(id, quant);
     loop.exec();
     return exitCode;
 }
@@ -1027,6 +1164,12 @@ int main(int argc, char *argv[])
     Tessdata tessdata;
     qmlRegisterSingletonInstance("FlexiTranslate", 1, 0, "Tessdata", &tessdata);
 
+    // Модели распознавания речи (SttModels): каталог catalog.json Handy
+    // (ASR-модели), загрузка *.gguf с Hugging Face с проверкой sha256,
+    // удаление; диалог «Модели распознавания речи» в окне настроек.
+    SttModels sttModels;
+    qmlRegisterSingletonInstance("FlexiTranslate", 1, 0, "SttModels", &sttModels);
+
     // --translate-test "ТЕКСТ": проверка перевода без UI (Ollama/переводчик).
     const QStringList testArgs = app.arguments();
     const int translateTestIndex = testArgs.indexOf(QStringLiteral("--translate-test"));
@@ -1082,6 +1225,47 @@ int main(int argc, char *argv[])
             return 4;
         }
         return runTessdataDownloadTest(tessdata, testArgs.at(tessdataTestIndex + 1));
+    }
+
+    // --stt-models-test ID[:Q8_0]: скачать модель STT в каталог приложения и
+    // проверить файл/sha256 без UI. --stt-models-cancel-after МС — отменить
+    // загрузку через N мс (проверка отмены и удаления .part).
+    const int sttModelsTestIndex = testArgs.indexOf(QStringLiteral("--stt-models-test"));
+    if (sttModelsTestIndex >= 0) {
+        if (sttModelsTestIndex + 1 >= testArgs.size()) {
+            std::printf("MODEL-FAIL: не задан id модели\n");
+            std::fflush(stdout);
+            return 4;
+        }
+        int cancelAfterMs = 0;
+        const int cancelIndex = testArgs.indexOf(QStringLiteral("--stt-models-cancel-after"));
+        if (cancelIndex >= 0 && cancelIndex + 1 < testArgs.size())
+            cancelAfterMs = testArgs.at(cancelIndex + 1).toInt();
+        return runSttModelsTest(sttModels, testArgs.at(sttModelsTestIndex + 1), cancelAfterMs);
+    }
+
+    // --stt-models-remove ID[:QUANT]: удалить модель из каталога приложения
+    // (проверка удаления без UI). Печать MODEL-REMOVE-OK/FAIL, код 0/4.
+    const int sttModelsRemoveIndex = testArgs.indexOf(QStringLiteral("--stt-models-remove"));
+    if (sttModelsRemoveIndex >= 0) {
+        if (sttModelsRemoveIndex + 1 >= testArgs.size()) {
+            std::printf("MODEL-REMOVE-FAIL: не задан id модели\n");
+            std::fflush(stdout);
+            return 4;
+        }
+        QString spec = testArgs.at(sttModelsRemoveIndex + 1);
+        QString removeQuant;
+        const int colon = spec.indexOf(QLatin1Char(':'));
+        if (colon > 0) {
+            removeQuant = spec.mid(colon + 1).trimmed();
+            spec = spec.left(colon).trimmed();
+        }
+        const QString path = sttModels.pathFor(spec, removeQuant);
+        const bool ok = sttModels.remove(spec, removeQuant);
+        std::printf("%s: %s\n", ok ? "MODEL-REMOVE-OK" : "MODEL-REMOVE-FAIL",
+                    qPrintable(path));
+        std::fflush(stdout);
+        return ok ? 0 : 4;
     }
 
     QQmlApplicationEngine engine;
@@ -1198,6 +1382,59 @@ int main(int argc, char *argv[])
                 std::fflush(stdout);
             }
             QCoreApplication::quit();
+        });
+    }
+
+    // --grab-models ПУТЬ: снимок диалога «Модели распознавания речи» без
+    // композитора. Окно настроек открывается на разделе «Аудио» и получает
+    // размер больше диалога (880×620 по умолчанию его не вмещает).
+    const int grabModelsIndex = args.indexOf(QStringLiteral("--grab-models"));
+    if (grabModelsIndex >= 0 && grabModelsIndex + 1 < args.size()) {
+        const QString path = args.at(grabModelsIndex + 1);
+        int grabDelay = 1800;
+        const int delayIndex = args.indexOf(QStringLiteral("--grab-delay"));
+        if (delayIndex >= 0 && delayIndex + 1 < args.size())
+            grabDelay = args.at(delayIndex + 1).toInt();
+        QObject *root = engine.rootObjects().constFirst();
+        QTimer::singleShot(300, &app, [root, path, grabDelay, &sttModels]() {
+            QMetaObject::invokeMethod(root, "openSettings");
+            QTimer::singleShot(400, qApp, [root, path, grabDelay, &sttModels]() {
+                QObject *settings = root->property("settingsWindow").value<QObject *>();
+                auto *window = qobject_cast<QQuickWindow *>(settings);
+                if (window == nullptr) {
+                    std::printf("GRAB-FAIL: окно настроек не создано\n");
+                    std::fflush(stdout);
+                    QCoreApplication::exit(1);
+                    return;
+                }
+                window->resize(960, 720);
+                window->setProperty("section", 4);
+                window->setProperty("sttModelsOpen", true);
+                // Dev: FLT_GRAB_MODELS_DOWNLOAD=<id> запускает загрузку перед
+                // снимком — так проверяется вид строки прогресса.
+                const QString downloadId = qEnvironmentVariable("FLT_GRAB_MODELS_DOWNLOAD");
+                if (!downloadId.isEmpty()) {
+                    QTimer::singleShot(200, &sttModels,
+                                       [&sttModels, downloadId]() { sttModels.download(downloadId); });
+                }
+                // Dev: FLT_GRAB_MODELS_QUERY=<текст> — снимок с поиском/фильтром
+                // (строка «без RU» и т.п. уезжают далеко в список).
+                const QString query = qEnvironmentVariable("FLT_GRAB_MODELS_QUERY");
+                if (!query.isEmpty()) {
+                    QTimer::singleShot(300, window, [window, query]() {
+                        QObject *search = window->findChild<QObject *>(
+                            QStringLiteral("sttModelsSearch"));
+                        if (search != nullptr)
+                            search->setProperty("text", query);
+                    });
+                }
+                QTimer::singleShot(grabDelay, window, [window, path]() {
+                    window->grabWindow().save(path);
+                    std::printf("GRAB %s\n", qPrintable(path));
+                    std::fflush(stdout);
+                    QCoreApplication::quit();
+                });
+            });
         });
     }
 
