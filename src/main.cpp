@@ -40,6 +40,7 @@
 #include "fileservice.h"
 #include "ocr.h"
 #include "providerprobe.h"
+#include "recorder.h"
 #include "requestlog.h"
 #include "secrets.h"
 #include "stt.h"
@@ -578,20 +579,11 @@ int runTtsTest(Tts &tts, const QString &text)
 // audio.sttProviderId (иначе первый transcribecpp, затем первый handy);
 // путь/модель/таймаут — из профиля (настройки → провайдеры). Печать
 // STT-OK/STT-FAIL, код 0/4.
-int runSttTest(ConfigStore &config, Stt &stt, const QString &audioPath)
+// Профиль STT: сначала выбранный в разделе настроек «Аудио»
+// (audio.sttProviderId), иначе первый локальный transcribecpp, иначе первый
+// handy — прежнее поведение. Движок определяется типом профиля.
+QVariantMap resolveSttProfile(ConfigStore &config)
 {
-    const auto fail = [](const QString &error) {
-        std::printf("STT-FAIL: %s\n", qPrintable(error));
-        std::fflush(stdout);
-        return 4;
-    };
-
-    if (audioPath.isEmpty() || !QFileInfo::exists(audioPath))
-        return fail(QStringLiteral("аудиофайл не найден"));
-
-    // Профиль STT: сначала выбранный в разделе настроек «Аудио»
-    // (audio.sttProviderId), иначе первый локальный transcribecpp, иначе
-    // первый handy — прежнее поведение. Движок определяется типом профиля.
     const QVariantList providers =
         config.value(QStringLiteral("providers.profiles"), QVariantList{}).toList();
     const QString wanted =
@@ -625,7 +617,12 @@ int runSttTest(ConfigStore &config, Stt &stt, const QString &audioPath)
         std::fprintf(stderr, "STT: профиль STT не найден — использую «handy» из PATH\n");
         std::fflush(stderr);
     }
+    return sttProfile;
+}
 
+// Общие параметры Stt по профилю (без path): engine/command/model/language/timeout.
+QVariantMap sttParams(const QVariantMap &sttProfile)
+{
     QString engine = sttProfile.value(QStringLiteral("type")).toString();
     if (engine != QLatin1String("transcribecpp"))
         engine = QStringLiteral("handy");
@@ -636,15 +633,30 @@ int runSttTest(ConfigStore &config, Stt &stt, const QString &audioPath)
     if (language == QLatin1String("auto"))
         language.clear();
 
-    const int timeout = qBound(1, sttProfile.value(QStringLiteral("timeout"), 300).toInt(), 3600);
-
     QVariantMap params;
-    params.insert(QStringLiteral("path"), audioPath);
     params.insert(QStringLiteral("engine"), engine);
     params.insert(QStringLiteral("command"), sttProfile.value(QStringLiteral("path")).toString());
     params.insert(QStringLiteral("model"), sttProfile.value(QStringLiteral("model")).toString());
     params.insert(QStringLiteral("language"), language);
-    params.insert(QStringLiteral("timeoutSec"), timeout);
+    params.insert(QStringLiteral("timeoutSec"),
+                  qBound(1, sttProfile.value(QStringLiteral("timeout"), 300).toInt(), 3600));
+    return params;
+}
+
+int runSttTest(ConfigStore &config, Stt &stt, const QString &audioPath)
+{
+    const auto fail = [](const QString &error) {
+        std::printf("STT-FAIL: %s\n", qPrintable(error));
+        std::fflush(stdout);
+        return 4;
+    };
+
+    if (audioPath.isEmpty() || !QFileInfo::exists(audioPath))
+        return fail(QStringLiteral("аудиофайл не найден"));
+
+    QVariantMap params = sttParams(resolveSttProfile(config));
+    params.insert(QStringLiteral("path"), audioPath);
+    const int timeout = params.value(QStringLiteral("timeoutSec"), 300).toInt();
 
     int code = 4;
     QString requestId;
@@ -676,6 +688,76 @@ int runSttTest(ConfigStore &config, Stt &stt, const QString &audioPath)
     });
 
     loop.exec();
+    return code;
+}
+
+// --dictation-test МС: запись с микрофона заданной длительности, затем
+// расшифровка через Stt::processPcm (путь «захват → PCM → текст» без файла).
+// Печать DICTATION-OK: <текст> / DICTATION-FAIL, код 0/4. Тишина в микрофоне
+// даёт пустой текст — это не ошибка конвейера, поэтому DICTATION-OK с пустым
+// текстом. Общий таймаут 30 с.
+int runDictationTest(ConfigStore &config, Stt &stt, Recorder &recorder, int durationMs)
+{
+    const QVariantMap profile = resolveSttProfile(config);
+    const QVariantMap params = sttParams(profile);
+
+    int code = 4;
+    bool done = false;
+    QString requestId;
+    QEventLoop loop;
+    const auto fail = [&](const QString &error) {
+        if (done)
+            return;
+        done = true;
+        std::printf("DICTATION-FAIL: %s\n", qPrintable(error));
+        std::fflush(stdout);
+        code = 4;
+        loop.quit();
+    };
+
+    QObject::connect(&recorder, &Recorder::errorOccurred, &loop,
+                     [&](const QString &message) { fail(message); });
+    QObject::connect(&recorder, &Recorder::captured, &loop,
+                     [&](const QByteArray &pcm, int sampleRate) {
+                         if (done)
+                             return;
+                         requestId = stt.processPcm(pcm, sampleRate, params);
+                     });
+    QObject::connect(&stt, &Stt::finished, &loop,
+                     [&](const QString &id, bool ok, const QString &text,
+                         const QString &error) {
+                         if (id != requestId || done)
+                             return;
+                         done = true;
+                         if (ok) {
+                             std::printf("DICTATION-OK: %s\n", text.toUtf8().constData());
+                             code = 0;
+                         } else if (text.trimmed().isEmpty()
+                                    && error.contains(QStringLiteral("пустая расшифровка"))) {
+                             // Речь не распознана (тишина/шум): путь отработал.
+                             std::printf("DICTATION-OK: \n");
+                             std::fprintf(stderr, "DICTATION: пустая расшифровка "
+                                                  "(тишина или шум в микрофоне)\n");
+                             std::fflush(stderr);
+                             code = 0;
+                         } else {
+                             std::printf("DICTATION-FAIL: %s\n", qPrintable(error));
+                             code = 4;
+                         }
+                         std::fflush(stdout);
+                         loop.quit();
+                     });
+
+    QTimer::singleShot(30 * 1000, &loop, [&]() { fail(QStringLiteral("таймаут диктовки")); });
+    if (!recorder.start()) {
+        fail(recorder.lastError().isEmpty() ? QStringLiteral("не удалось открыть микрофон")
+                                            : recorder.lastError());
+    } else {
+        QTimer::singleShot(qBound(500, durationMs, 60000), &loop,
+                           [&recorder]() { recorder.stop(); });
+    }
+    if (!done)
+        loop.exec();
     return code;
 }
 
@@ -1154,6 +1236,11 @@ int main(int argc, char *argv[])
     Stt stt(&requestLog);
     qmlRegisterSingletonInstance("FlexiTranslate", 1, 0, "Stt", &stt);
 
+    // Запись с микрофона для диктовки в главное окно (этап 5a): QAudioSource,
+    // моно float32, конфиг audio.micDevice/audio.inputChannel.
+    Recorder recorder(&config);
+    qmlRegisterSingletonInstance("FlexiTranslate", 1, 0, "Recorder", &recorder);
+
     // Аудиоустройства (Qt Multimedia) — комбо «Микрофон»/«Устройство вывода»
     // в разделе настроек «Аудио». Захват звука — следующий этап.
     AudioDevices audioDevices;
@@ -1214,6 +1301,20 @@ int main(int argc, char *argv[])
             return 4;
         }
         return runSttTest(config, stt, testArgs.at(sttTestIndex + 1));
+    }
+
+    // --dictation-test МС: запись с микрофона + расшифровка без UI.
+    const int dictationTestIndex = testArgs.indexOf(QStringLiteral("--dictation-test"));
+    if (dictationTestIndex >= 0) {
+        const int durationMs = dictationTestIndex + 1 < testArgs.size()
+            ? testArgs.at(dictationTestIndex + 1).toInt()
+            : 0;
+        if (durationMs <= 0) {
+            std::printf("DICTATION-FAIL: не задана длительность записи\n");
+            std::fflush(stdout);
+            return 4;
+        }
+        return runDictationTest(config, stt, recorder, durationMs);
     }
 
     // --tessdata-download КОД: скачать язык tesseract в каталог приложения.
@@ -1285,6 +1386,11 @@ int main(int argc, char *argv[])
         return 1;
 
     if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst())) {
+        // --grab-recording: нарисовать кнопку микрофона в состоянии записи без
+        // реального захвата (снимок для документации/проверки вида).
+        if (app.arguments().contains(QStringLiteral("--grab-recording")))
+            engine.rootObjects().constFirst()->setProperty("previewRecording", true);
+
         // Диагностика геометрии окна (см. logWindowState) — только по флагу
         // --window-log: старт, visibility/states/размер, экран, закрытие,
         // записи ui.window*. Без флага журнал не пишется.

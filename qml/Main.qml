@@ -36,6 +36,16 @@ ApplicationWindow {
     // Счётчик правок audio.*/dictation.*: выбранные профили STT/TTS читаются
     // через Config.value (не реактивный вызов), поэтому нужен повод перечитать.
     property int audioRevision: 0
+    // Диктовка (этап 5a): идёт запись с микрофона / расшифровка записанного
+    // фрагмента. dictationRequestId — отдельная цепочка Stt от файловой.
+    property bool dictationBusy: false
+    property string dictationRequestId: ""
+    // Dev-хук --grab-recording: нарисовать кнопку как во время записи.
+    property bool previewRecording: false
+    readonly property bool dictationRecording: Recorder.recording || win.previewRecording
+    readonly property int dictationElapsed: Recorder.recording
+                                            ? Recorder.elapsedMs
+                                            : (win.previewRecording ? 12000 : 0)
 
     // Идёт перевод (текстовое поле или очередь текстовых файлов).
     property bool translating: false
@@ -2479,6 +2489,134 @@ ApplicationWindow {
         win.startNextChunk()
     }
 
+    // ---------- диктовка с микрофона (этап 5a) ----------
+    // Поведение кнопки: toggle | hold | until-silence (авто-стоп по тишине —
+    // этап 5b, пока работает как toggle).
+    function dictationMode() {
+        win.audioRevision
+        const mode = String(Config.value("dictation.buttonMode", "toggle"))
+        return mode.length > 0 ? mode : "toggle"
+    }
+
+    function dictationCancelOnEsc() {
+        win.audioRevision
+        return Config.value("dictation.cancelOnEsc", true) !== false
+    }
+
+    function dictationTip() {
+        if (win.dictationBusy)
+            return qsTr("Распознаю запись…")
+        const mode = win.dictationMode()
+        if (Recorder.recording) {
+            if (mode === "hold")
+                return qsTr("Отпустите кнопку, чтобы расшифровать")
+            return qsTr("Остановить запись и расшифровать")
+        }
+        if (mode === "hold")
+            return qsTr("Удерживайте кнопку, чтобы диктовать")
+        if (mode === "until-silence")
+            return qsTr("Диктовать текст (остановится после паузы — в разработке)")
+        return qsTr("Диктовать текст")
+    }
+
+    // 0:12 — таймер записи рядом с кнопкой.
+    function dictationElapsedText(ms) {
+        const total = Math.max(0, Math.round(Number(ms) / 1000))
+        const minutes = Math.floor(total / 60)
+        const seconds = total % 60
+        return minutes + ":" + (seconds < 10 ? "0" : "") + seconds
+    }
+
+    function startDictation() {
+        if (win.dictationBusy || Recorder.recording)
+            return
+        const problem = win.audioReadiness()
+        if (problem.length > 0) {
+            win.showNotice(problem, true)
+            return
+        }
+        if (!Recorder.start())
+            win.showNotice(Recorder.lastError.length > 0
+                           ? Recorder.lastError : qsTr("Не удалось включить микрофон"), true)
+    }
+
+    function stopDictation() {
+        if (Recorder.recording)
+            Recorder.stop()
+    }
+
+    function cancelDictation() {
+        if (!Recorder.recording)
+            return
+        Recorder.cancel()
+        win.showNotice(qsTr("Запись отменена"), false)
+    }
+
+    // Recorder.captured → Stt.processPcm по активному профилю STT.
+    function onDictationCaptured(pcm, sampleRate) {
+        const provider = win.sttProvider()
+        const problem = win.audioReadiness()
+        if (provider === null || problem.length > 0) {
+            win.showNotice(problem.length > 0 ? problem : qsTr("Провайдер STT не найден"), true)
+            return
+        }
+        const rawTimeout = parseInt(provider.timeout)
+        const modelLang = String(provider.modelLang)
+        const params = {
+            engine: String(provider.type) === "transcribecpp" ? "transcribecpp" : "handy",
+            command: String(provider.path),
+            model: String(provider.model),
+            language: (modelLang === "" || modelLang === "auto") ? "" : modelLang,
+            timeoutSec: isNaN(rawTimeout) || rawTimeout <= 0
+                        ? 300 : Math.min(3600, Math.max(1, rawTimeout))
+        }
+        try {
+            win.dictationBusy = true
+            win.dictationRequestId = Stt.processPcm(pcm, sampleRate, params)
+        } catch (e) {
+            win.dictationBusy = false
+            win.dictationRequestId = ""
+            win.showNotice(qsTr("Не удалось запустить распознавание: %1").arg(String(e)), true)
+        }
+    }
+
+    // Текст диктовки — в левое поле: в позицию курсора, если поле в фокусе,
+    // иначе в конец; пустое поле — просто текст.
+    function insertDictationText(text) {
+        const value = String(text).trim()
+        if (value.length === 0) {
+            win.showNotice(qsTr("Ничего не распознано"), false)
+            return
+        }
+        if (win.fileMode) {
+            win.showNotice(qsTr("Диктовка недоступна в режиме файлов"), true)
+            return
+        }
+        if (srcText.activeFocus && srcText.selectedText.length === 0
+                && srcText.cursorPosition >= 0) {
+            const at = srcText.cursorPosition
+            const before = srcText.text.slice(0, at)
+            const after = srcText.text.slice(at)
+            const prefix = before.length > 0 && !/\s$/.test(before) ? " " : ""
+            const suffix = after.length > 0 && !/^\s/.test(after) ? " " : ""
+            srcText.insert(at, prefix + value + suffix)
+            return
+        }
+        const body = srcText.text.replace(/\s+$/, "")
+        srcText.text = body.length > 0 ? body + " " + value : value
+    }
+
+    function onDictationFinished(requestId, ok, text, error) {
+        if (requestId !== win.dictationRequestId)
+            return
+        win.dictationRequestId = ""
+        win.dictationBusy = false
+        if (ok)
+            win.insertDictationText(text)
+        else if (error.length > 0)
+            win.showNotice(error, true)
+    }
+
     // Stt.finished: расшифровка — текст в правой панели (upsertResult).
     function onSttFinished(requestId, ok, text, error) {
         if (requestId !== win.pendingSttRequestId)
@@ -2897,7 +3035,19 @@ ApplicationWindow {
         }
     }
 
+    // Диктовка: захват с микрофона и ошибки устройства.
+    Connections {
+        target: Recorder
+        function onCaptured(pcm, sampleRate) {
+            win.onDictationCaptured(pcm, sampleRate)
+        }
+        function onErrorOccurred(message) {
+            win.showNotice(message, true)
+        }
+    }
+
     // STT-цепочка: этапы (конвертация/расшифровка) и финальный результат.
+    // Запросы диктовки идут по отдельному id — не путаются с файловой очередью.
     Connections {
         target: Stt
         function onStageChanged(requestId, stage) {
@@ -2906,6 +3056,10 @@ ApplicationWindow {
             win.setSourceState(win.sttFileIndex, stage, "")
         }
         function onFinished(requestId, ok, text, error) {
+            if (requestId === win.dictationRequestId) {
+                win.onDictationFinished(requestId, ok, text, error)
+                return
+            }
             win.onSttFinished(requestId, ok, text, error)
         }
     }
@@ -2952,6 +3106,13 @@ ApplicationWindow {
         Config.setValue("ui.theme", win.light ? "light" : "dark")
     }
 
+    // Esc отменяет запись без расшифровки (dictation.cancelOnEsc); включён
+    // только во время записи, чтобы не мешать диалогам.
+    Shortcut {
+        sequence: "Esc"
+        enabled: Recorder.recording && win.dictationCancelOnEsc()
+        onActivated: win.cancelDictation()
+    }
     Shortcut { sequences: ["Ctrl+T"]; onActivated: win.toggleTheme() }
     Shortcut { sequences: ["Ctrl+,"]; onActivated: win.openSettings() }
     Shortcut { sequences: ["Ctrl+Return", "Ctrl+Enter"]; onActivated: win.processAll() }
@@ -3397,12 +3558,64 @@ ApplicationWindow {
                                 elide: Text.ElideMiddle
                             }
 
+                            // Микрофон: запись → расшифровка → текст в левое поле.
+                            // Поведение по dictation.buttonMode (toggle|hold|
+                            // until-silence); пульсация — по Recorder.level.
                             PaneAction {
-                                visible: win.sourceViewIndex < 0
-                                iconName: "audio-input-microphone"
-                                tip: qsTr("Диктовать текст")
-                                hoverColor: th.panel2
-                                iconColor: th.dim
+                                visible: win.sourceViewIndex < 0 && !win.fileMode
+                                iconName: win.dictationBusy
+                                          ? "view-refresh"
+                                          : "audio-input-microphone"
+                                tip: win.dictationTip()
+                                hoverColor: win.dictationRecording ? th.accentSoft : th.panel2
+                                iconColor: win.dictationRecording ? "#ffffff" : th.dim
+                                enabledAction: !win.dictationBusy
+                                scale: win.dictationRecording ? 1 + 0.08 * Recorder.level : 1
+                                Behavior on scale {
+                                    SmoothedAnimation { velocity: 6 }
+                                }
+                                RotationAnimator on rotation {
+                                    from: 0
+                                    to: 360
+                                    duration: 900
+                                    loops: Animation.Infinite
+                                    // Доходит до 360° (визуально 0°) после конца
+                                    // расшифровки, а не замирает на угле.
+                                    alwaysRunToEnd: true
+                                    running: win.dictationBusy
+                                }
+                                background: Rectangle {
+                                    radius: 8
+                                    color: win.dictationRecording
+                                           ? (parent.hovered ? Qt.lighter(th.accent, 1.10)
+                                                             : th.accent)
+                                           : (parent.hovered ? th.panel2 : "transparent")
+                                }
+                                onClicked: {
+                                    if (win.dictationMode() === "hold")
+                                        return
+                                    if (Recorder.recording)
+                                        win.stopDictation()
+                                    else
+                                        win.startDictation()
+                                }
+                                onPressed: {
+                                    if (win.dictationMode() === "hold" && !win.dictationBusy)
+                                        win.startDictation()
+                                }
+                                onReleased: {
+                                    if (win.dictationMode() === "hold")
+                                        win.stopDictation()
+                                }
+                            }
+
+                            Text {
+                                visible: win.dictationRecording
+                                Layout.leftMargin: 2
+                                text: win.dictationElapsedText(win.dictationElapsed)
+                                color: th.accent
+                                font.pixelSize: 12
+                                font.bold: true
                             }
 
                             PaneAction {

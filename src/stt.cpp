@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "stt.h"
 
+#include "audioutil.h"
 #include "requestlog.h"
 
 #ifdef FLT_HAVE_STT_LOCAL
@@ -39,7 +40,6 @@ Q_LOGGING_CATEGORY(lcStt, "flexitranslate.stt")
 
 namespace {
 
-constexpr double kPi = 3.14159265358979323846;
 // 16 kHz is the only rate transcribe.cpp accepts; everything below converts to it.
 constexpr int kRate = 16000;
 // Above this duration the audio is cut at pauses with the Silero VAD.
@@ -122,34 +122,6 @@ bool parseResult(const QByteArray &out, QString *text, QString *error)
     return true;
 }
 
-// One interleaved sample of any Qt audio format as float in [-1, 1].
-float sampleAt(const char *data, qsizetype index, QAudioFormat::SampleFormat format)
-{
-    switch (format) {
-    case QAudioFormat::UInt8: {
-        const auto value = static_cast<quint8>(data[index]);
-        return (float(value) - 128.0f) / 128.0f;
-    }
-    case QAudioFormat::Int16: {
-        qint16 value = 0;
-        std::memcpy(&value, data + index * 2, sizeof(value));
-        return float(value) / 32768.0f;
-    }
-    case QAudioFormat::Int32: {
-        qint32 value = 0;
-        std::memcpy(&value, data + index * 4, sizeof(value));
-        return float(double(value) / 2147483648.0);
-    }
-    case QAudioFormat::Float: {
-        float value = 0.0f;
-        std::memcpy(&value, data + index * 4, sizeof(value));
-        return value;
-    }
-    default:
-        return 0.0f;
-    }
-}
-
 // Channel downmix of one decoder buffer. The rate is kept as-is: resampling
 // happens once over the whole recording (see resampleToRate).
 QVector<float> bufferToMono(const QAudioBuffer &buffer)
@@ -167,44 +139,10 @@ QVector<float> bufferToMono(const QAudioBuffer &buffer)
     for (qsizetype frame = 0; frame < frames; ++frame) {
         float sum = 0.0f;
         for (int channel = 0; channel < channels; ++channel)
-            sum += sampleAt(data, frame * channels + channel, format.sampleFormat());
+            sum += AudioUtil::sampleAt(data, frame * channels + channel, format.sampleFormat());
         mono[frame] = sum / float(channels);
     }
     return mono;
-}
-
-// Windowed-sinc (Blackman) resampler. Only used when the decoder could not
-// deliver 16 kHz itself; quality is enough for ASR and it keeps the project
-// free of an extra DSP dependency.
-QVector<float> resampleToRate(const QVector<float> &in, int inRate, int outRate)
-{
-    if (in.isEmpty() || inRate <= 0 || outRate <= 0 || inRate == outRate)
-        return in;
-    const double ratio = double(outRate) / double(inRate);
-    const qsizetype outCount = qsizetype(std::llround(double(in.size()) * ratio));
-    if (outCount <= 0)
-        return {};
-
-    QVector<float> out(outCount);
-    constexpr int half = 12; // 24 taps
-    for (qsizetype i = 0; i < outCount; ++i) {
-        const double t = double(i) / ratio;
-        const int center = int(std::floor(t));
-        double acc = 0.0;
-        double weightSum = 0.0;
-        for (int k = center - half + 1; k <= center + half; ++k) {
-            if (k < 0 || k >= in.size())
-                continue;
-            const double x = t - double(k);
-            const double sinc = std::abs(x) < 1e-9 ? 1.0 : std::sin(kPi * x) / (kPi * x);
-            const double window = 0.42 + 0.5 * std::cos(kPi * x / half)
-                                + 0.08 * std::cos(2.0 * kPi * x / half);
-            acc += double(in[k]) * sinc * window;
-            weightSum += sinc * window;
-        }
-        out[i] = weightSum != 0.0 ? float(acc / weightSum) : 0.0f;
-    }
-    return out;
 }
 
 // Minimal RIFF reader for the ffmpeg fallback (ffmpeg writes pcm_s16le mono
@@ -386,95 +324,157 @@ Stt::~Stt()
 #endif
 }
 
+// Shared setup of process()/processPcm(): engine, profile fields and checks
+// that do not depend on audio. Empty return value means success.
+QString Stt::buildRequest(const QVariantMap &params, Request *request, bool fromPcm)
+{
+    request->fromPcm = fromPcm;
+    request->engine = params.value(QStringLiteral("engine")).toString().trimmed();
+    if (request->engine != QLatin1String("transcribecpp"))
+        request->engine = QStringLiteral("handy");
+    request->command = params.value(QStringLiteral("command")).toString().trimmed();
+    request->model = params.value(QStringLiteral("model")).toString().trimmed();
+    request->language = params.value(QStringLiteral("language")).toString().trimmed();
+    request->timeoutSec = qBound(1, params.value(QStringLiteral("timeoutSec"), 300).toInt(), 3600);
+
+    if (request->engine == QLatin1String("handy")) {
+        request->executable = resolveExecutable(request->command);
+        if (request->executable.isEmpty()) {
+            const QString name =
+                request->command.isEmpty() ? QStringLiteral("handy") : request->command;
+            return tr("команда не найдена: %1").arg(name);
+        }
+        // Handy accepts only WAV 16 kHz mono: file input goes through ffmpeg.
+        // Captured PCM is written to WAV by processPcm() itself.
+        if (!fromPcm) {
+            request->ffmpeg = QStandardPaths::findExecutable(QStringLiteral("ffmpeg"));
+            if (request->ffmpeg.isEmpty())
+                return tr("не найдена команда ffmpeg (нужна для конвертации в WAV 16 кГц)");
+        }
+        const QString dir = prepareTempDir();
+        if (dir.isEmpty())
+            return tr("не удалось создать временный каталог");
+        request->wavPath = QDir(dir).filePath(
+            QStringLiteral("stt-%1.wav").arg(QUuid::createUuid().toString(QUuid::WithoutBraces)));
+    } else {
+#ifndef FLT_HAVE_STT_LOCAL
+        return tr("приложение собрано без локального STT-движка (FLT_STT_LOCAL=OFF)");
+#else
+        if (request->model.isEmpty())
+            return tr("не задан путь к модели (.gguf) в профиле провайдера");
+        const QFileInfo model(request->model);
+        if (!model.isFile() || !model.isReadable())
+            return tr("файл модели не найден: %1").arg(request->model);
+        request->model = model.absoluteFilePath();
+#endif
+    }
+    request->startedMs = QDateTime::currentMSecsSinceEpoch();
+    return QString();
+}
+
 QString Stt::process(const QVariantMap &params)
 {
     const QString id = QStringLiteral("s%1").arg(++m_counter);
 
     Request request;
-    request.engine = params.value(QStringLiteral("engine")).toString().trimmed();
-    if (request.engine != QLatin1String("transcribecpp"))
-        request.engine = QStringLiteral("handy");
+    const QString error = buildRequest(params, &request, false);
+    if (!error.isEmpty()) {
+        failLater(id, error);
+        return id;
+    }
     request.path = params.value(QStringLiteral("path")).toString().trimmed();
-    request.command = params.value(QStringLiteral("command")).toString().trimmed();
-    request.model = params.value(QStringLiteral("model")).toString().trimmed();
-    request.language = params.value(QStringLiteral("language")).toString().trimmed();
-    request.timeoutSec = qBound(1, params.value(QStringLiteral("timeoutSec"), 300).toInt(), 3600);
-
     if (request.path.isEmpty() || !QFileInfo::exists(request.path)
         || !QFileInfo(request.path).isFile()) {
         failLater(id, tr("аудиофайл не найден"));
         return id;
     }
 
-    if (request.engine == QLatin1String("handy")) {
-        request.executable = resolveExecutable(request.command);
-        if (request.executable.isEmpty()) {
-            const QString name =
-                request.command.isEmpty() ? QStringLiteral("handy") : request.command;
-            failLater(id, tr("команда не найдена: %1").arg(name));
-            return id;
-        }
-        // Handy accepts only WAV 16 kHz mono: any input goes through ffmpeg.
-        request.ffmpeg = QStandardPaths::findExecutable(QStringLiteral("ffmpeg"));
-        if (request.ffmpeg.isEmpty()) {
-            failLater(id, tr("не найдена команда ffmpeg (нужна для конвертации в WAV 16 кГц)"));
-            return id;
-        }
-        const QString dir = prepareTempDir();
-        if (dir.isEmpty()) {
-            failLater(id, tr("не удалось создать временный каталог"));
-            return id;
-        }
-        request.wavPath = QDir(dir).filePath(
-            QStringLiteral("stt-%1.wav").arg(QUuid::createUuid().toString(QUuid::WithoutBraces)));
-    } else {
-#ifndef FLT_HAVE_STT_LOCAL
-        failLater(id, tr("приложение собрано без локального STT-движка (FLT_STT_LOCAL=OFF)"));
-        return id;
-#else
-        if (request.model.isEmpty()) {
-            failLater(id, tr("не задан путь к модели (.gguf) в профиле провайдера"));
-            return id;
-        }
-        const QFileInfo model(request.model);
-        if (!model.isFile() || !model.isReadable()) {
-            failLater(id, tr("файл модели не найден: %1").arg(request.model));
-            return id;
-        }
-        request.model = model.absoluteFilePath();
-#endif
-    }
-    request.startedMs = QDateTime::currentMSecsSinceEpoch();
-
     m_requests.insert(id, request);
     // Start after returning to QML: the pending id is stored before the signals.
-    QTimer::singleShot(0, this, [this, id]() {
-        if (!m_requests.contains(id))
-            return;
-        // One timer bounds the whole request (decode + transcribe).
-        auto *timer = new QTimer(this);
-        timer->setSingleShot(true);
-        m_requests[id].timer = timer;
-        connect(timer, &QTimer::timeout, this, [this, id, timer]() {
-            if (!m_requests.contains(id) || m_requests.value(id).timer != timer)
-                return;
-            m_requests[id].timer = nullptr;
-            timer->deleteLater();
-            if (QProcess *process = m_requests.value(id).process) {
-                m_requests[id].process = nullptr;
-                process->disconnect(this);
-                process->kill();
-                process->deleteLater();
-            }
-            finishWithError(id, tr("таймаут расшифровки"));
-        });
-        timer->start(m_requests.value(id).timeoutSec * 1000);
-        if (m_requests.value(id).engine == QLatin1String("transcribecpp"))
-            startLocal(id);
-        else
-            startConvert(id);
-    });
+    QTimer::singleShot(0, this, [this, id]() { beginRequest(id); });
     return id;
+}
+
+QString Stt::processPcm(const QByteArray &pcm, int sampleRate, const QVariantMap &params)
+{
+    const QString id = QStringLiteral("s%1").arg(++m_counter);
+
+    Request request;
+    const QString error = buildRequest(params, &request, true);
+    if (!error.isEmpty()) {
+        failLater(id, error);
+        return id;
+    }
+    if (pcm.isEmpty() || sampleRate <= 0 || pcm.size() % int(sizeof(float)) != 0) {
+        failLater(id, tr("нет записанного звука"));
+        return id;
+    }
+
+    QVector<float> samples(pcm.size() / int(sizeof(float)));
+    std::memcpy(samples.data(), pcm.constData(), size_t(pcm.size()));
+    request.pcmRate = sampleRate;
+
+    if (request.engine == QLatin1String("transcribecpp")) {
+        // The recorder delivers mono float32; the worker resamples to 16 kHz.
+        request.pcm = samples;
+    } else {
+        // Handy reads files only: write 16 kHz mono 16-bit WAV into the same
+        // owner-only temp directory and let startTranscribe() run as usual.
+        const QVector<float> audio = AudioUtil::resampleToRate(samples, sampleRate, kRate);
+        const QByteArray wavData = AudioUtil::wav16(audio, kRate);
+        QFile wav(request.wavPath);
+        if (!wav.open(QIODevice::WriteOnly | QIODevice::Truncate)
+            || wav.write(wavData) != wavData.size()) {
+            const QString message = wav.errorString();
+            wav.close();
+            wav.remove();
+            failLater(id, tr("не удалось создать временный WAV: %1").arg(message));
+            return id;
+        }
+        wav.close();
+    }
+
+    m_requests.insert(id, request);
+    QTimer::singleShot(0, this, [this, id]() { beginRequest(id); });
+    return id;
+}
+
+// The request is stored: install the timeout timer and pick the path (file
+// decode or already captured PCM).
+void Stt::beginRequest(const QString &id)
+{
+    if (!m_requests.contains(id))
+        return;
+    // One timer bounds the whole request (decode + transcribe).
+    auto *timer = new QTimer(this);
+    timer->setSingleShot(true);
+    m_requests[id].timer = timer;
+    connect(timer, &QTimer::timeout, this, [this, id, timer]() {
+        if (!m_requests.contains(id) || m_requests.value(id).timer != timer)
+            return;
+        m_requests[id].timer = nullptr;
+        timer->deleteLater();
+        if (QProcess *process = m_requests.value(id).process) {
+            m_requests[id].process = nullptr;
+            process->disconnect(this);
+            process->kill();
+            process->deleteLater();
+        }
+        finishWithError(id, tr("таймаут расшифровки"));
+    });
+    timer->start(m_requests.value(id).timeoutSec * 1000);
+
+    const bool fromPcm = m_requests.value(id).fromPcm;
+    if (m_requests.value(id).engine == QLatin1String("transcribecpp")) {
+        if (fromPcm)
+            startLocalRun(id);
+        else
+            startLocal(id);
+    } else if (fromPcm) {
+        startTranscribe(id);
+    } else {
+        startConvert(id);
+    }
 }
 
 void Stt::startConvert(const QString &id)
@@ -796,7 +796,7 @@ Stt::LocalOutcome Stt::runLocalBlocking(const QString &modelPath, const QString 
         return outcome;
     }
 
-    const QVector<float> audio = resampleToRate(pcm, sampleRate, kRate);
+    const QVector<float> audio = AudioUtil::resampleToRate(pcm, sampleRate, kRate);
     if (audio.isEmpty()) {
         outcome.error = tr("в аудиофайле нет звука");
         return outcome;

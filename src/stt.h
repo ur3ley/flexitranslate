@@ -22,6 +22,7 @@
 // through a deferred signal so QML has time to store the pending request id.
 #pragma once
 
+#include <QByteArray>
 #include <QHash>
 #include <QObject>
 #include <QString>
@@ -55,6 +56,11 @@ public:
     //   timeoutSec  whole request (default 300, 1..3600).
     // Returns the request id ("sN").
     Q_INVOKABLE QString process(const QVariantMap &params);
+    // Same as process() for audio captured by the recorder: pcm is mono
+    // float32 (raw, little-endian) at sampleRate; no file decoding happens.
+    // params: engine, command, model, language, timeoutSec.
+    Q_INVOKABLE QString processPcm(const QByteArray &pcm, int sampleRate,
+                                   const QVariantMap &params);
     Q_INVOKABLE void abort(const QString &requestId);
 
 signals:
@@ -80,6 +86,8 @@ private:
         // Temporary WAV 16 kHz mono; removed in cleanup().
         QString wavPath;
         QString stage;
+        // Audio came from Recorder::captured(): no file, no decoder.
+        bool fromPcm = false;
         // Request start — for the diagnostics log.
         qint64 startedMs = 0;
 
@@ -109,6 +117,9 @@ private:
         int segments = 0;
         bool truncated = false;
     };
+
+    QString buildRequest(const QVariantMap &params, Request *request, bool fromPcm);
+    void beginRequest(const QString &id);
 
     void startConvert(const QString &id);
     void afterConvert(const QString &id);

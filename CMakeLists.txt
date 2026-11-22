@@ -14,6 +14,8 @@ qt_add_executable(flexitranslate
     src/aimodel.h
     src/audiodevices.cpp
     src/audiodevices.h
+    src/audioutil.cpp
+    src/audioutil.h
     src/chattemplate.cpp
     src/chattemplate.h
     src/configstore.cpp
@@ -26,6 +28,8 @@ qt_add_executable(flexitranslate
     src/ocr.h
     src/providerprobe.cpp
     src/providerprobe.h
+    src/recorder.cpp
+    src/recorder.h
     src/providertypes.cpp
     src/providertypes.h
     src/requestlog.cpp

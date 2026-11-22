@@ -2,6 +2,28 @@
 
 ## Change Log
 
+### 2026-11-22 — STT: диктовка с микрофона (этап 5a)
+- `src/recorder.*` (`Recorder`, QAudioSource): 16 кГц/mono/float32, если устройство не отдаёт —
+  нативный формат и ресемплинг; сведение каналов по `audio.inputChannel`
+  (`mono|left|right|average`); `audio.micDevice` (пусто — системный вход); `level` (RMS) для
+  пульсации, `elapsedMs`, `lastError`, `captured`/`cancel`.
+- `src/audioutil.*`: вынесены `sampleAt`/`resampleToRate`/`wav16` из `src/stt.cpp`.
+- `Stt::processPcm(pcm, rate, params)` — распознавание без файла: локальный движок сразу в
+  worker-поток, для CLI `handy` — временный WAV 16 кГц mono в `<tmp>/flexitranslate` (0700)
+  с удалением на всех путях.
+- Главное окно: кнопка микрофона подключена — `toggle` (`onClicked`) и `hold`
+  (`onPressed`/`onReleased`) по `dictation.buttonMode`, отмена по Esc (`dictation.cancelOnEsc`),
+  акцентная заливка + пульсация по RMS + таймер `0:12` во время записи, спиннер на время
+  расшифровки; результат вставляется в левое поле (в позицию курсора или в конец), ошибки —
+  в notice.
+- Dev-флаги `--dictation-test МС`, `--grab-recording`.
+- Проверено: `--dictation-test` на C920 → `DICTATION-OK`; детерминированный прогон через
+  null-sink + pipe-source → «Проверка микрофона.» для `transcribecpp` и `handy`; несуществующий
+  `micDevice` → `DICTATION-FAIL: микрофон не найден`, rc 4, без падения; `ctest` 1/1.
+- Осталось (5b/6): авто-стоп по тишине, mute системы, звуковые сигналы, стриминг и тайминги.
+- `PLANS.md`: P-20 (захват системного звука через PipeWire monitor), P-21 (стриминг и тайминги).
+
+
 ### 2026-11-22 — STT: менеджер моделей (этап 4)
 - Каталог: `scripts/gen-stt-models.py` из `catalog.json` Handy (schema 2, MIT, снимок
   2026-11-22) → `assets/stt-models.json` (73 ASR-модели, WER FLEURS, RTF gpu/cpu),
