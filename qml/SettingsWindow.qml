@@ -5410,6 +5410,38 @@ Window {
                             }
                         }
 
+                        // Пауза для авто-стопа: поле видно только в режиме
+                        // «Один клик — до тишины» (dictation.buttonMode).
+                        SettingCard {
+                            visible: sw.audioValue("dictation.buttonMode", "toggle")
+                                     === "until-silence"
+                            label: qsTr("Тишина, мс")
+                            hint: qsTr("Пауза в речи, после которой запись останавливается и расшифровывается (300–5000 мс).")
+
+                            TextField {
+                                id: silenceMsField
+                                Layout.preferredWidth: 90
+                                Layout.maximumWidth: 90
+                                placeholderText: "900"
+                                // перечитывается при смене аудио/диктовки
+                                text: String(sw.audioValue("dictation.silenceMs", 900))
+                                validator: IntValidator { bottom: 300; top: 5000 }
+                                onEditingFinished: {
+                                    const raw = parseInt(text)
+                                    const value = isNaN(raw) ? 900
+                                                : Math.min(5000, Math.max(300, raw))
+                                    text = String(value)
+                                    Config.setValue("dictation.silenceMs", value)
+                                }
+                            }
+
+                            Text {
+                                text: qsTr("мс")
+                                color: th.dim
+                                font.pixelSize: 12
+                            }
+                        }
+
                         SettingCard {
                             label: qsTr("Отмена по Esc")
                             hint: qsTr("Esc во время записи отбрасывает её без расшифровки.")

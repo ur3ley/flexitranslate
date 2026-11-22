@@ -378,6 +378,8 @@ QVariantMap ConfigStore::defaults()
         {QStringLiteral("dictation.insertOnStop"), false},
         // кнопка микрофона в главном окне: toggle | hold | until-silence
         {QStringLiteral("dictation.buttonMode"), QStringLiteral("toggle")},
+        // пауза в речи для авто-стопа режима «один клик — до тишины», 300..5000 мс
+        {QStringLiteral("dictation.silenceMs"), 900},
         {QStringLiteral("dictation.cancelOnEsc"), true},
 
         // аудио: выбранные профили провайдеров STT/TTS и звуковые устройства.

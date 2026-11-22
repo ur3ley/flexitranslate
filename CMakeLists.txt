@@ -30,6 +30,10 @@ qt_add_executable(flexitranslate
     src/providerprobe.h
     src/recorder.cpp
     src/recorder.h
+    src/silencedetector.cpp
+    src/silencedetector.h
+    src/systemaudio.cpp
+    src/systemaudio.h
     src/providertypes.cpp
     src/providertypes.h
     src/requestlog.cpp
@@ -126,6 +130,15 @@ qt_add_resources(flexitranslate "data"
     FILES
         assets/tessdata-languages.json
         assets/stt-models.json
+)
+
+# Звуки обратной связи диктовки (scripts/gen-sounds.py — воспроизводимые WAV).
+qt_add_resources(flexitranslate "sounds"
+    PREFIX "/sounds"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}/assets/sounds"
+    FILES
+        assets/sounds/rec-start.wav
+        assets/sounds/rec-stop.wav
 )
 
 # Иконки приложения (источник — assets/icons/flexitranslate.svg)

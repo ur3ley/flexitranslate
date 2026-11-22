@@ -11,7 +11,9 @@
 #include <QIODevice>
 #include <QLoggingCategory>
 #include <QMediaDevices>
+#include <QSoundEffect>
 #include <QTimer>
+#include <QUrl>
 #include <QtMultimedia/qaudio.h>
 
 #include <cmath>
@@ -154,6 +156,24 @@ bool Recorder::start()
     }
     m_format = m_source->format();
 
+    // Stage 5b: auto-stop on trailing silence (buttonMode "until-silence"),
+    // system output mute and short start/stop feedback sounds.
+    m_autoStopEnabled = m_config != nullptr
+        && m_config->value(QStringLiteral("dictation.buttonMode"), QStringLiteral("toggle"))
+               .toString()
+            == QLatin1String("until-silence");
+    m_silenceThreshold = 0.0;
+    if (m_autoStopEnabled) {
+        m_silence.setSampleRate(m_format.sampleRate());
+        m_silence.setSilenceMs(
+            m_config->value(QStringLiteral("dictation.silenceMs"), 900).toInt());
+        m_silence.reset();
+    }
+    if (m_config != nullptr
+        && m_config->value(QStringLiteral("audio.muteWhileRecording"), false).toBool()) {
+        m_systemAudio.muteOutput();
+    }
+
     connect(m_io, &QIODevice::readyRead, this, &Recorder::readAudio);
     if (m_io->bytesAvailable() > 0)
         readAudio();
@@ -178,6 +198,7 @@ bool Recorder::start()
                                 << "channelMode" << m_channelMode;
     emit recordingChanged();
     emit elapsedMsChanged();
+    playFeedback(true);
     return true;
 }
 
@@ -207,6 +228,7 @@ void Recorder::readAudio()
     if (frames <= 0)
         return;
 
+    const qsizetype newStart = m_pcm.size();
     m_pcm.reserve(m_pcm.size() + frames);
     double sumSquares = 0.0;
     for (qsizetype frame = 0; frame < frames; ++frame) {
@@ -240,11 +262,39 @@ void Recorder::readAudio()
         m_level = smoothed;
         emit levelChanged();
     }
+
+    if (!m_autoStopEnabled)
+        return;
+    // Once a second: current RMS against the running threshold — enough to see
+    // why the auto-stop did or did not fire.
+    const int second = int(m_pcm.size() / qMax(1, m_format.sampleRate()));
+    if (second != m_lastDiagSecond) {
+        m_lastDiagSecond = second;
+        qCDebug(lcRecorder) << "silence diag: rms" << rms << "threshold"
+                            << m_silence.threshold() << "noise" << m_silence.noiseFloor()
+                            << "speech" << m_silence.speechMs() << "ms"
+                            << "silence" << m_silence.silenceElapsedMs() << "ms";
+    }
+    if (m_silence.process(m_pcm.constData() + newStart, frames)) {
+        const double threshold = m_silence.threshold();
+        if (threshold != m_silenceThreshold) {
+            m_silenceThreshold = qreal(threshold);
+            emit silenceThresholdChanged();
+        }
+        qCInfo(lcRecorder) << "auto-stop: threshold" << threshold
+                           << "noise" << m_silence.noiseFloor()
+                           << "silence" << m_silence.silenceElapsedMs() << "ms"
+                           << "speech" << m_silence.speechMs() << "ms";
+        emit autoStopped();
+        finish(true);
+    }
 }
 
 void Recorder::finish(bool deliver)
 {
     const bool wasRecording = m_recording;
+    // Unmute the sink only when this recorder muted it (no-op otherwise).
+    m_systemAudio.restoreOutput();
     const int rate = m_format.isValid() ? m_format.sampleRate() : 0;
     teardown();
 
@@ -267,6 +317,7 @@ void Recorder::finish(bool deliver)
         emit recordingChanged();
 
     if (deliver && wasRecording) {
+        playFeedback(false);
         qCDebug(lcRecorder) << "recorder: captured" << pcm.size() << "bytes at" << rate;
         emit captured(pcm, rate);
     }
@@ -293,4 +344,63 @@ void Recorder::setLastError(const QString &message)
         return;
     m_lastError = message;
     emit lastErrorChanged();
+}
+
+void Recorder::ensureFeedbackSounds()
+{
+    if (m_startSound == nullptr) {
+        m_startSound = new QSoundEffect(this);
+        m_startSound->setSource(QUrl(QStringLiteral("qrc:/sounds/rec-start.wav")));
+    }
+    if (m_stopSound == nullptr) {
+        m_stopSound = new QSoundEffect(this);
+        m_stopSound->setSource(QUrl(QStringLiteral("qrc:/sounds/rec-stop.wav")));
+    }
+}
+
+// Short cue at start and at stop (auto-stop included); silence when
+// audio.feedbackEnabled is off, the volume is 0 or the WAV failed to load.
+void Recorder::playFeedback(bool start)
+{
+    if (m_config == nullptr)
+        return;
+    if (!m_config->value(QStringLiteral("audio.feedbackEnabled"), true).toBool())
+        return;
+    const qreal volume = qBound(0.0, m_config->value(QStringLiteral("audio.feedbackVolume"), 1.0)
+                                        .toReal(), 1.0);
+    if (volume <= 0.0)
+        return;
+
+    ensureFeedbackSounds();
+    QSoundEffect *effect = start ? m_startSound : m_stopSound;
+    if (effect == nullptr)
+        return;
+    applyFeedbackDevice(effect);
+    effect->setVolume(volume);
+    effect->play();
+    qCDebug(lcRecorder) << "feedback" << (start ? "start" : "stop")
+                        << "volume" << volume << "status" << effect->status()
+                        << "device" << effect->audioDevice().description();
+}
+
+// audio.outputDevice (empty = system default); an unknown id falls back to the
+// default output instead of going silent.
+void Recorder::applyFeedbackDevice(QSoundEffect *effect)
+{
+    QAudioDevice device;
+    const QString wanted = m_config != nullptr
+        ? m_config->value(QStringLiteral("audio.outputDevice"), QString()).toString().trimmed()
+        : QString();
+    if (!wanted.isEmpty()) {
+        const QList<QAudioDevice> outputs = QMediaDevices::audioOutputs();
+        for (const QAudioDevice &candidate : outputs) {
+            if (QString::fromUtf8(candidate.id()) == wanted) {
+                device = candidate;
+                break;
+            }
+        }
+    }
+    if (device.isNull())
+        device = QMediaDevices::defaultAudioOutput();
+    effect->setAudioDevice(device);
 }

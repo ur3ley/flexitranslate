@@ -10,6 +10,20 @@
 
 ## Текущее состояние (2026-11-22)
 
+**Диктовка 5b (2026-11-22).** Авто-стоп по тишине (`SilenceDetector`, `src/silencedetector.*`):
+блоки 20 мс, шум — медиана первых 300 мс, порог `max(noise*2.5, 0.005)`, речь — 300 мс выше
+порога, стоп после `dictation.silenceMs` (300..5000, дефолт 900). Выключение системного
+звука на время записи (`SystemAudio`, `src/systemaudio.*`): `wpctl` → fallback `pactl`,
+асинхронно, 500 мс таймаут, восстанавливает **прежнее** состояние (уже замьюченный выход не
+размьючивается). Обратная связь: `QSoundEffect`, `assets/sounds/rec-start.wav` (660 Гц) /
+`rec-stop.wav` (440 Гц), генератор `scripts/gen-sounds.py`, громкость `audio.feedbackVolume`,
+устройство `audio.outputDevice`; при `feedbackEnabled=false` сигналов нет, при отмене по Esc
+стоп-сигнал не играет. В «Аудио» поле «Тишина, мс» видно только в режиме «до тишины».
+Проверено: `--silence-test` (стоп 2180 мс при ожидаемых 2200; короткая фраза 200 мс не
+обрывается; шумная комната — порог 0,0116), end-to-end через `module-pipe-source` →
+`DICTATION-OK`, mute `[MUTED]` на всю запись с восстановлением `Volume: 0.34`,
+`FEEDBACK-OK: start=Ready stop=Ready`.
+
 **Менеджер моделей STT (этап 4, 2026-11-22).** Каталог ASR-моделей Handy
 (catalog.json schema 2, MIT, снимок 2026-11-22) урезан скриптом
 `scripts/gen-stt-models.py` в `assets/stt-models.json` (73 модели: id/имя/описание,

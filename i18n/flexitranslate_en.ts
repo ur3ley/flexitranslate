@@ -92,7 +92,7 @@
     <message>
         <location filename="../qml/Main.qml" line="876"/>
         <location filename="../qml/Main.qml" line="894"/>
-        <location filename="../qml/Main.qml" line="4321"/>
+        <location filename="../qml/Main.qml" line="4324"/>
         <source>Перевод…</source>
         <translation>Translating…</translation>
     </message>
@@ -387,11 +387,6 @@
         <translation>Hold the button to dictate</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="2518"/>
-        <source>Диктовать текст (остановится после паузы — в разработке)</source>
-        <translation>Dictate text (will stop after a pause — in development)</translation>
-    </message>
-    <message>
         <location filename="../qml/Main.qml" line="2540"/>
         <source>Не удалось включить микрофон</source>
         <translation>Could not start the microphone</translation>
@@ -492,63 +487,63 @@
         <translation>Dictate text</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="3621"/>
+        <location filename="../qml/Main.qml" line="3624"/>
         <source>Открыть файлы: аудио или текст (.txt, .md)</source>
         <translation>Open files: audio or text (.txt, .md)</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="3632"/>
+        <location filename="../qml/Main.qml" line="3635"/>
         <source>Вставить из буфера (текст или картинку) · Ctrl+V</source>
         <translation>Paste from clipboard (text or image) · Ctrl+V</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="3642"/>
+        <location filename="../qml/Main.qml" line="3645"/>
         <source>Убрать все файлы</source>
         <translation>Remove all files</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="3643"/>
+        <location filename="../qml/Main.qml" line="3646"/>
         <source>Очистить исходник</source>
         <translation>Clear source</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="3644"/>
+        <location filename="../qml/Main.qml" line="3647"/>
         <source>Очистить поле</source>
         <translation>Clear field</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="3861"/>
+        <location filename="../qml/Main.qml" line="3864"/>
         <source>Двойной клик — открыть</source>
         <translation>Double-click to open</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="4011"/>
+        <location filename="../qml/Main.qml" line="4014"/>
         <source>Введите текст или вставьте из буфера…</source>
         <translation>Type text or paste from the clipboard…</translation>
     </message>
     <message>
         <location filename="../qml/Main.qml" line="3544"/>
-        <location filename="../qml/Main.qml" line="4067"/>
+        <location filename="../qml/Main.qml" line="4070"/>
         <source>Назад к списку файлов</source>
         <translation>Back to the file list</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="4091"/>
+        <location filename="../qml/Main.qml" line="4094"/>
         <source>Копировать перевод</source>
         <translation>Copy translation</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="4127"/>
+        <location filename="../qml/Main.qml" line="4130"/>
         <source>Сохранить результат в файл</source>
         <translation>Save result to file</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="4256"/>
+        <location filename="../qml/Main.qml" line="4259"/>
         <source>Результаты появятся после обработки</source>
         <translation>Results will appear after processing</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="4319"/>
+        <location filename="../qml/Main.qml" line="4322"/>
         <source>Перевод… %1/%2</source>
         <translation>Translating… %1/%2</translation>
     </message>
@@ -558,14 +553,19 @@
         <translation>Translation cancelled</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="4373"/>
+        <location filename="../qml/Main.qml" line="4376"/>
         <source>Отпустите файлы — открою их во входной панели</source>
         <translation>Drop the files — I will open them in the input panel</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="4077"/>
+        <location filename="../qml/Main.qml" line="4080"/>
         <source>Очистить результаты</source>
         <translation>Clear results</translation>
+    </message>
+    <message>
+        <location filename="../qml/Main.qml" line="2518"/>
+        <source>Диктовать текст (остановится после паузы)</source>
+        <translation>Dictate text (stops after a pause)</translation>
     </message>
     <message>
         <location filename="../qml/Main.qml" line="3454"/>
@@ -583,38 +583,38 @@
         <translation>Cancel translation (Ctrl+Enter)</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="4078"/>
+        <location filename="../qml/Main.qml" line="4081"/>
         <source>Очистить перевод</source>
         <translation>Clear translation</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="4125"/>
-        <location filename="../qml/Main.qml" line="4228"/>
+        <location filename="../qml/Main.qml" line="4128"/>
+        <location filename="../qml/Main.qml" line="4231"/>
         <source>Сохранить результат этого файла</source>
         <translation>Save the result of this file</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="4126"/>
+        <location filename="../qml/Main.qml" line="4129"/>
         <source>Сохранить все результаты</source>
         <translation>Save all results</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="4136"/>
+        <location filename="../qml/Main.qml" line="4139"/>
         <source>Остановить озвучку</source>
         <translation>Stop playback</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="4137"/>
+        <location filename="../qml/Main.qml" line="4140"/>
         <source>Прослушать перевод</source>
         <translation>Play the translation</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="4219"/>
+        <location filename="../qml/Main.qml" line="4222"/>
         <source>Просмотр результата</source>
         <translation>View the result</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="4323"/>
+        <location filename="../qml/Main.qml" line="4326"/>
         <source>Перевод появится здесь</source>
         <translation>The translation will appear here</translation>
     </message>
@@ -729,17 +729,17 @@
 <context>
     <name>Recorder</name>
     <message>
-        <location filename="../src/recorder.cpp" line="103"/>
+        <location filename="../src/recorder.cpp" line="105"/>
         <source>микрофон не найден: %1</source>
         <translation>microphone not found: %1</translation>
     </message>
     <message>
-        <location filename="../src/recorder.cpp" line="110"/>
+        <location filename="../src/recorder.cpp" line="112"/>
         <source>микрофон не найден (нет устройств записи)</source>
         <translation>microphone not found (no recording devices)</translation>
     </message>
     <message>
-        <location filename="../src/recorder.cpp" line="132"/>
+        <location filename="../src/recorder.cpp" line="134"/>
         <source>микрофон не поддерживает запись</source>
         <translation>microphone does not support recording</translation>
     </message>
@@ -820,7 +820,7 @@
         <translation>General</translation>
     </message>
     <message>
-        <location filename="../src/configstore.cpp" line="645"/>
+        <location filename="../src/configstore.cpp" line="647"/>
         <source>Перевод</source>
         <translation>Translation</translation>
     </message>
@@ -842,7 +842,7 @@
         <location filename="../qml/SettingsWindow.qml" line="2996"/>
         <location filename="../qml/SettingsWindow.qml" line="3060"/>
         <location filename="../src/configstore.cpp" line="217"/>
-        <location filename="../src/configstore.cpp" line="911"/>
+        <location filename="../src/configstore.cpp" line="913"/>
         <source>Изображения</source>
         <translation>Images</translation>
     </message>
@@ -913,8 +913,8 @@
     </message>
     <message>
         <location filename="../qml/SettingsWindow.qml" line="3148"/>
-        <location filename="../qml/SettingsWindow.qml" line="5500"/>
-        <location filename="../qml/SettingsWindow.qml" line="6669"/>
+        <location filename="../qml/SettingsWindow.qml" line="5532"/>
+        <location filename="../qml/SettingsWindow.qml" line="6701"/>
         <source>Открыть папку</source>
         <translation>Open folder</translation>
     </message>
@@ -949,9 +949,9 @@
         <location filename="../qml/SettingsWindow.qml" line="3273"/>
         <location filename="../qml/SettingsWindow.qml" line="4127"/>
         <location filename="../qml/SettingsWindow.qml" line="4609"/>
-        <location filename="../qml/SettingsWindow.qml" line="5709"/>
-        <location filename="../qml/SettingsWindow.qml" line="5745"/>
-        <location filename="../qml/SettingsWindow.qml" line="5764"/>
+        <location filename="../qml/SettingsWindow.qml" line="5741"/>
+        <location filename="../qml/SettingsWindow.qml" line="5777"/>
+        <location filename="../qml/SettingsWindow.qml" line="5796"/>
         <source>Имя</source>
         <translation>Name</translation>
     </message>
@@ -959,15 +959,15 @@
         <location filename="../qml/SettingsWindow.qml" line="3277"/>
         <location filename="../qml/SettingsWindow.qml" line="4131"/>
         <location filename="../qml/SettingsWindow.qml" line="4613"/>
-        <location filename="../qml/SettingsWindow.qml" line="5717"/>
-        <location filename="../qml/SettingsWindow.qml" line="5753"/>
-        <location filename="../qml/SettingsWindow.qml" line="5772"/>
+        <location filename="../qml/SettingsWindow.qml" line="5749"/>
+        <location filename="../qml/SettingsWindow.qml" line="5785"/>
+        <location filename="../qml/SettingsWindow.qml" line="5804"/>
         <source>Имя профиля</source>
         <translation>Profile name</translation>
     </message>
     <message>
         <location filename="../qml/SettingsWindow.qml" line="3287"/>
-        <location filename="../qml/SettingsWindow.qml" line="5724"/>
+        <location filename="../qml/SettingsWindow.qml" line="5756"/>
         <source>Тип</source>
         <translation>Type</translation>
     </message>
@@ -1167,147 +1167,147 @@
         <translation>“Hold” records while the button is pressed; “until silence” until a pause in speech.</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5414"/>
+        <location filename="../qml/SettingsWindow.qml" line="5446"/>
         <source>Отмена по Esc</source>
         <translation>Cancel with Esc</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5415"/>
+        <location filename="../qml/SettingsWindow.qml" line="5447"/>
         <source>Esc во время записи отбрасывает её без расшифровки.</source>
         <translation>Esc while recording discards it without transcription.</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5425"/>
+        <location filename="../qml/SettingsWindow.qml" line="5457"/>
         <source>Глобальные сочетания клавиш не нужны: запись запускается кнопкой микрофона в главном окне.</source>
         <translation>No global shortcuts needed: recording starts from the microphone button in the main window.</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5465"/>
+        <location filename="../qml/SettingsWindow.qml" line="5497"/>
         <source>Вести лог запросов</source>
         <translation>Keep a request log</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5466"/>
+        <location filename="../qml/SettingsWindow.qml" line="5498"/>
         <source>Файл в каталоге данных: метрики запросов и ошибки, на уровне «Отладка» — промпт и ответ. По умолчанию выключено: в лог попадают тексты</source>
         <translation>File in the data directory: request metrics and errors; at the &quot;Debug&quot; level also the prompt and the response. Off by default: texts end up in the log</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5477"/>
+        <location filename="../qml/SettingsWindow.qml" line="5509"/>
         <source>Уровень записи</source>
         <translation>Recording level</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5483"/>
+        <location filename="../qml/SettingsWindow.qml" line="5515"/>
         <source>Ошибки</source>
         <translation>Errors</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5483"/>
+        <location filename="../qml/SettingsWindow.qml" line="5515"/>
         <source>Предупреждения</source>
         <translation>Warnings</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5484"/>
+        <location filename="../qml/SettingsWindow.qml" line="5516"/>
         <source>Информация</source>
         <translation>Info</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5484"/>
+        <location filename="../qml/SettingsWindow.qml" line="5516"/>
         <source>Отладка</source>
         <translation>Debug</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5497"/>
+        <location filename="../qml/SettingsWindow.qml" line="5529"/>
         <source>Файл лога</source>
         <translation>Log file</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5506"/>
+        <location filename="../qml/SettingsWindow.qml" line="5538"/>
         <source>Просмотр</source>
         <translation>Viewer</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5512"/>
+        <location filename="../qml/SettingsWindow.qml" line="5544"/>
         <source>Только ошибки</source>
         <translation>Errors only</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5512"/>
+        <location filename="../qml/SettingsWindow.qml" line="5544"/>
         <source>Ошибки и предупреждения</source>
         <translation>Errors and warnings</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5513"/>
+        <location filename="../qml/SettingsWindow.qml" line="5545"/>
         <source>Без отладки</source>
         <translation>Without debug</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5513"/>
+        <location filename="../qml/SettingsWindow.qml" line="5545"/>
         <source>Всё (с отладкой)</source>
         <translation>Everything (with debug)</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5527"/>
+        <location filename="../qml/SettingsWindow.qml" line="5559"/>
         <source>Обновить</source>
         <translation>Refresh</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5528"/>
+        <location filename="../qml/SettingsWindow.qml" line="5560"/>
         <source>Копировать</source>
         <translation>Copy</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5530"/>
+        <location filename="../qml/SettingsWindow.qml" line="5562"/>
         <source>Очистить</source>
         <translation>Clear</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5626"/>
+        <location filename="../qml/SettingsWindow.qml" line="5658"/>
         <source>Лог пуст: включите запись и сделайте запрос</source>
         <translation>Log is empty: enable recording and make a request</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5930"/>
+        <location filename="../qml/SettingsWindow.qml" line="5962"/>
         <source>Слева — все языки, справа — те, что будут в селекторе результата. Перетащите вправо, чтобы добавить, влево — чтобы убрать; двойной клик тоже работает.</source>
         <translation>On the left are all languages, on the right — those shown in the result selector. Drag right to add, left to remove; double-click also works.</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="6047"/>
+        <location filename="../qml/SettingsWindow.qml" line="6079"/>
         <source>Все языки уже выбраны</source>
         <translation>All languages are already selected</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="6061"/>
+        <location filename="../qml/SettingsWindow.qml" line="6093"/>
         <source>Выбранные (%1)</source>
         <translation>Selected (%1)</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="6151"/>
+        <location filename="../qml/SettingsWindow.qml" line="6183"/>
         <source>Ничего не выбрано</source>
         <translation>Nothing selected</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="6165"/>
+        <location filename="../qml/SettingsWindow.qml" line="6197"/>
         <source>Текущий язык профиля показывается всегда, даже если его убрать из списка.</source>
         <translation>The profile&apos;s current language is always shown, even if it is removed from the list.</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="6636"/>
+        <location filename="../qml/SettingsWindow.qml" line="6668"/>
         <source>Хранилище моделей Tesseract</source>
         <translation>Tesseract model storage</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="6644"/>
+        <location filename="../qml/SettingsWindow.qml" line="6676"/>
         <source>Каталог:</source>
         <translation>Directory:</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="6659"/>
+        <location filename="../qml/SettingsWindow.qml" line="6691"/>
         <source>Скачано моделей: %1</source>
         <translation>Downloaded models: %1</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="6739"/>
+        <location filename="../qml/SettingsWindow.qml" line="6771"/>
         <source>Каталог tessdata</source>
         <translation>Tessdata directory</translation>
     </message>
@@ -1352,7 +1352,7 @@
         <location filename="../qml/SettingsWindow.qml" line="3906"/>
         <location filename="../qml/SettingsWindow.qml" line="4498"/>
         <location filename="../qml/SettingsWindow.qml" line="5022"/>
-        <location filename="../qml/SettingsWindow.qml" line="5871"/>
+        <location filename="../qml/SettingsWindow.qml" line="5903"/>
         <source>Удалить</source>
         <translation>Delete</translation>
     </message>
@@ -1363,7 +1363,7 @@
     </message>
     <message>
         <location filename="../qml/SettingsWindow.qml" line="4097"/>
-        <location filename="../qml/SettingsWindow.qml" line="5696"/>
+        <location filename="../qml/SettingsWindow.qml" line="5728"/>
         <source>Новый профиль текста</source>
         <translation>New text profile</translation>
     </message>
@@ -1415,7 +1415,7 @@
     </message>
     <message>
         <location filename="../qml/SettingsWindow.qml" line="4578"/>
-        <location filename="../qml/SettingsWindow.qml" line="5697"/>
+        <location filename="../qml/SettingsWindow.qml" line="5729"/>
         <source>Новый профиль изображений</source>
         <translation>New image profile</translation>
     </message>
@@ -1461,46 +1461,46 @@
         <translation>Codes joined with “+”, e.g. rus+eng</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5695"/>
+        <location filename="../qml/SettingsWindow.qml" line="5727"/>
         <source>Новый провайдер</source>
         <translation>New provider</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5698"/>
+        <location filename="../qml/SettingsWindow.qml" line="5730"/>
         <source>Удалить профиль?</source>
         <translation>Delete profile?</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5780"/>
-        <location filename="../qml/SettingsWindow.qml" line="5801"/>
-        <location filename="../qml/SettingsWindow.qml" line="5822"/>
+        <location filename="../qml/SettingsWindow.qml" line="5812"/>
+        <location filename="../qml/SettingsWindow.qml" line="5833"/>
+        <location filename="../qml/SettingsWindow.qml" line="5854"/>
         <source>Профиль «%1» будет удалён. Действие нельзя отменить.</source>
         <translation>Profile &quot;%1&quot; will be deleted. This cannot be undone.</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5792"/>
+        <location filename="../qml/SettingsWindow.qml" line="5824"/>
         <source>API-ключ также будет удалён из KWallet.</source>
         <translation>The API key will also be deleted from KWallet.</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5813"/>
+        <location filename="../qml/SettingsWindow.qml" line="5845"/>
         <source>Это активный профиль текста — активным станет первый оставшийся.</source>
         <translation>This is the active text profile — the first remaining one will become active.</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5834"/>
+        <location filename="../qml/SettingsWindow.qml" line="5866"/>
         <source>Это активный профиль изображений — активным станет первый оставшийся.</source>
         <translation>This is the active image profile — the first remaining one becomes active.</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5848"/>
-        <location filename="../qml/SettingsWindow.qml" line="6172"/>
-        <location filename="../qml/SettingsWindow.qml" line="6543"/>
+        <location filename="../qml/SettingsWindow.qml" line="5880"/>
+        <location filename="../qml/SettingsWindow.qml" line="6204"/>
+        <location filename="../qml/SettingsWindow.qml" line="6575"/>
         <source>Отмена</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5871"/>
+        <location filename="../qml/SettingsWindow.qml" line="5903"/>
         <source>Добавить</source>
         <translation>Add</translation>
     </message>
@@ -1823,7 +1823,7 @@
     </message>
     <message>
         <location filename="../qml/SettingsWindow.qml" line="3127"/>
-        <location filename="../qml/SettingsWindow.qml" line="5922"/>
+        <location filename="../qml/SettingsWindow.qml" line="5954"/>
         <source>Языки перевода</source>
         <translation>Translation languages</translation>
     </message>
@@ -1924,17 +1924,32 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="6752"/>
+        <location filename="../qml/SettingsWindow.qml" line="5418"/>
+        <source>Тишина, мс</source>
+        <translation>Silence, ms</translation>
+    </message>
+    <message>
+        <location filename="../qml/SettingsWindow.qml" line="5419"/>
+        <source>Пауза в речи, после которой запись останавливается и расшифровывается (300–5000 мс).</source>
+        <translation>Pause in speech that stops the recording and transcribes it (300–5000 ms).</translation>
+    </message>
+    <message>
+        <location filename="../qml/SettingsWindow.qml" line="5439"/>
+        <source>мс</source>
+        <translation>ms</translation>
+    </message>
+    <message>
+        <location filename="../qml/SettingsWindow.qml" line="6784"/>
         <source>Модель распознавания речи</source>
         <translation>Speech recognition model</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="6754"/>
+        <location filename="../qml/SettingsWindow.qml" line="6786"/>
         <source>Модели GGUF (*.gguf)</source>
         <translation>GGUF models (*.gguf)</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="6754"/>
+        <location filename="../qml/SettingsWindow.qml" line="6786"/>
         <source>Все файлы (*)</source>
         <translation>All files (*)</translation>
     </message>
@@ -1961,7 +1976,7 @@
     </message>
     <message>
         <location filename="../qml/SettingsWindow.qml" line="2004"/>
-        <location filename="../qml/SettingsWindow.qml" line="6177"/>
+        <location filename="../qml/SettingsWindow.qml" line="6209"/>
         <source>Готово</source>
         <translation>Done</translation>
     </message>
@@ -1989,12 +2004,12 @@
     <message>
         <location filename="../qml/SettingsWindow.qml" line="3130"/>
         <location filename="../qml/SettingsWindow.qml" line="3666"/>
-        <location filename="../qml/SettingsWindow.qml" line="6674"/>
+        <location filename="../qml/SettingsWindow.qml" line="6706"/>
         <source>Выбрать…</source>
         <translation>Choose…</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="6679"/>
+        <location filename="../qml/SettingsWindow.qml" line="6711"/>
         <source>Сбросить</source>
         <translation>Reset</translation>
     </message>
@@ -2117,101 +2132,101 @@
         <translation>Placeholders: {target_lang}, {target_code}, {text}. {text} is the recognized text; if missing, the text is appended at the end</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5440"/>
+        <location filename="../qml/SettingsWindow.qml" line="5472"/>
         <source>Показать окно</source>
         <translation>Show window</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5441"/>
+        <location filename="../qml/SettingsWindow.qml" line="5473"/>
         <source>Снимок области</source>
         <translation>Area screenshot</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5442"/>
+        <location filename="../qml/SettingsWindow.qml" line="5474"/>
         <source>Старт диктовки</source>
         <translation>Start dictation</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5443"/>
+        <location filename="../qml/SettingsWindow.qml" line="5475"/>
         <source>Компактный режим</source>
         <translation>Compact mode</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5448"/>
+        <location filename="../qml/SettingsWindow.qml" line="5480"/>
         <source>Глобальная комбинация (пока хранится, но не перехватывается)</source>
         <translation>Global shortcut (stored, not captured yet)</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5655"/>
-        <location filename="../qml/SettingsWindow.qml" line="6687"/>
+        <location filename="../qml/SettingsWindow.qml" line="5687"/>
+        <location filename="../qml/SettingsWindow.qml" line="6719"/>
         <source>Закрыть</source>
         <translation>Close</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="6247"/>
+        <location filename="../qml/SettingsWindow.qml" line="6279"/>
         <source>Языки Tesseract</source>
         <translation>Tesseract languages</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5956"/>
-        <location filename="../qml/SettingsWindow.qml" line="6299"/>
+        <location filename="../qml/SettingsWindow.qml" line="5988"/>
+        <location filename="../qml/SettingsWindow.qml" line="6331"/>
         <source>Доступные (%1)</source>
         <translation>Available (%1)</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="5939"/>
-        <location filename="../qml/SettingsWindow.qml" line="6308"/>
+        <location filename="../qml/SettingsWindow.qml" line="5971"/>
+        <location filename="../qml/SettingsWindow.qml" line="6340"/>
         <source>Поиск языка…</source>
         <translation>Search language…</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="6395"/>
+        <location filename="../qml/SettingsWindow.qml" line="6427"/>
         <source>Все языки уже доступны</source>
         <translation>All languages are already available</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="6046"/>
-        <location filename="../qml/SettingsWindow.qml" line="6396"/>
+        <location filename="../qml/SettingsWindow.qml" line="6078"/>
+        <location filename="../qml/SettingsWindow.qml" line="6428"/>
         <source>Ничего не найдено</source>
         <translation>Nothing found</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="6421"/>
+        <location filename="../qml/SettingsWindow.qml" line="6453"/>
         <source>Установленные (%1)</source>
         <translation>Installed (%1)</translation>
     </message>
     <message>
         <location filename="../qml/SettingsWindow.qml" line="2234"/>
         <location filename="../qml/SettingsWindow.qml" line="2242"/>
-        <location filename="../qml/SettingsWindow.qml" line="6362"/>
-        <location filename="../qml/SettingsWindow.qml" line="6476"/>
+        <location filename="../qml/SettingsWindow.qml" line="6394"/>
+        <location filename="../qml/SettingsWindow.qml" line="6508"/>
         <source>системный</source>
         <translation>system</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="6256"/>
+        <location filename="../qml/SettingsWindow.qml" line="6288"/>
         <source>Системные</source>
         <translation>System</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="6281"/>
+        <location filename="../qml/SettingsWindow.qml" line="6313"/>
         <source>Слева — доступные языки, справа — уже доступные OCR. Перетащите вправо, чтобы скачать, влево — чтобы удалить. Выключите «Системные», чтобы поставить улучшенную версию вместо системной.</source>
         <translation>On the left are available languages, on the right those already available to OCR. Drag to the right to download, to the left to remove. Turn off “System” to install an improved version instead of the system one.</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="6478"/>
+        <location filename="../qml/SettingsWindow.qml" line="6510"/>
         <source>скачать</source>
         <translation>to download</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsWindow.qml" line="6479"/>
+        <location filename="../qml/SettingsWindow.qml" line="6511"/>
         <source>в приложении</source>
         <translation>in the app</translation>
     </message>
     <message>
         <location filename="../qml/SettingsWindow.qml" line="4357"/>
         <location filename="../qml/SettingsWindow.qml" line="4782"/>
-        <location filename="../qml/SettingsWindow.qml" line="6563"/>
+        <location filename="../qml/SettingsWindow.qml" line="6595"/>
         <source>Применить</source>
         <translation>Apply</translation>
     </message>
@@ -2325,13 +2340,13 @@
     </message>
     <message>
         <location filename="../src/stt.cpp" line="356"/>
-        <location filename="../src/stt.cpp" line="492"/>
+        <location filename="../src/stt.cpp" line="496"/>
         <source>не удалось создать временный каталог</source>
         <translation>could not create a temporary directory</translation>
     </message>
     <message>
         <location filename="../src/stt.cpp" line="361"/>
-        <location filename="../src/stt.cpp" line="773"/>
+        <location filename="../src/stt.cpp" line="777"/>
         <source>приложение собрано без локального STT-движка (FLT_STT_LOCAL=OFF)</source>
         <translation>built without the local STT engine (FLT_STT_LOCAL=OFF)</translation>
     </message>
@@ -2351,67 +2366,67 @@
         <translation>no recorded audio</translation>
     </message>
     <message>
-        <location filename="../src/stt.cpp" line="426"/>
+        <location filename="../src/stt.cpp" line="431"/>
         <source>не удалось создать временный WAV: %1</source>
         <translation>could not create a temporary WAV: %1</translation>
     </message>
     <message>
-        <location filename="../src/stt.cpp" line="459"/>
+        <location filename="../src/stt.cpp" line="463"/>
         <source>таймаут расшифровки</source>
         <translation>transcription timed out</translation>
     </message>
     <message>
-        <location filename="../src/stt.cpp" line="486"/>
+        <location filename="../src/stt.cpp" line="490"/>
         <source>не найдена команда ffmpeg (нужна для конвертации аудио)</source>
         <translation>ffmpeg not found (needed to convert audio)</translation>
     </message>
     <message>
-        <location filename="../src/stt.cpp" line="517"/>
-        <location filename="../src/stt.cpp" line="593"/>
+        <location filename="../src/stt.cpp" line="521"/>
+        <location filename="../src/stt.cpp" line="597"/>
         <source>не удалось запустить %1</source>
         <translation>could not start %1</translation>
     </message>
     <message>
-        <location filename="../src/stt.cpp" line="531"/>
+        <location filename="../src/stt.cpp" line="535"/>
         <source>не удалось конвертировать аудио</source>
         <translation>could not convert the audio</translation>
     </message>
     <message>
-        <location filename="../src/stt.cpp" line="532"/>
+        <location filename="../src/stt.cpp" line="536"/>
         <source>не удалось конвертировать аудио: %1</source>
         <translation>could not convert the audio: %1</translation>
     </message>
     <message>
-        <location filename="../src/stt.cpp" line="560"/>
-        <location filename="../src/stt.cpp" line="787"/>
-        <location filename="../src/stt.cpp" line="797"/>
+        <location filename="../src/stt.cpp" line="564"/>
+        <location filename="../src/stt.cpp" line="791"/>
+        <location filename="../src/stt.cpp" line="801"/>
         <source>в аудиофайле нет звука</source>
         <translation>the audio file has no sound</translation>
     </message>
     <message>
-        <location filename="../src/stt.cpp" line="625"/>
-        <location filename="../src/stt.cpp" line="1004"/>
-        <location filename="../src/stt.cpp" line="1011"/>
+        <location filename="../src/stt.cpp" line="629"/>
+        <location filename="../src/stt.cpp" line="1008"/>
+        <location filename="../src/stt.cpp" line="1015"/>
         <source>пустая расшифровка</source>
         <translation>empty transcription</translation>
     </message>
     <message>
-        <location filename="../src/stt.cpp" line="632"/>
+        <location filename="../src/stt.cpp" line="636"/>
         <source>Handy не вернул расшифровку</source>
         <translation>Handy returned no transcription</translation>
     </message>
     <message>
-        <location filename="../src/stt.cpp" line="822"/>
+        <location filename="../src/stt.cpp" line="826"/>
         <source>не удалось загрузить модель: %1</source>
         <translation>could not load the model: %1</translation>
     </message>
     <message>
-        <location filename="../src/stt.cpp" line="835"/>
+        <location filename="../src/stt.cpp" line="839"/>
         <source>не удалось создать сессию распознавания: %1</source>
         <translation>could not create a recognition session: %1</translation>
     </message>
     <message>
-        <location filename="../src/stt.cpp" line="867"/>
+        <location filename="../src/stt.cpp" line="871"/>
         <source>не удалось распознать: %1</source>
         <translation>recognition failed: %1</translation>
     </message>
@@ -2827,17 +2842,17 @@
 <context>
     <name>Tray</name>
     <message>
-        <location filename="../src/main.cpp" line="1017"/>
+        <location filename="../src/main.cpp" line="1022"/>
         <source>Скрыть окно</source>
         <translation>Hide window</translation>
     </message>
     <message>
-        <location filename="../src/main.cpp" line="1018"/>
+        <location filename="../src/main.cpp" line="1023"/>
         <source>Показать окно</source>
         <translation>Show window</translation>
     </message>
     <message>
-        <location filename="../src/main.cpp" line="1052"/>
+        <location filename="../src/main.cpp" line="1057"/>
         <source>Трей: не удалось вызвать openSettings() в QML</source>
         <translation>Tray: failed to call openSettings() in QML</translation>
     </message>
@@ -2853,7 +2868,7 @@
 <context>
     <name>main</name>
     <message>
-        <location filename="../src/main.cpp" line="521"/>
+        <location filename="../src/main.cpp" line="526"/>
         <source>Qt Speech: не найдены движки синтеза речи (установите speech-dispatcher или flite)</source>
         <translation>Qt Speech: no speech synthesis engines found (install speech-dispatcher or flite)</translation>
     </message>

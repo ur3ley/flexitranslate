@@ -2491,7 +2491,7 @@ ApplicationWindow {
 
     // ---------- диктовка с микрофона (этап 5a) ----------
     // Поведение кнопки: toggle | hold | until-silence (авто-стоп по тишине —
-    // этап 5b, пока работает как toggle).
+    // детектор в Recorder, пауза dictation.silenceMs).
     function dictationMode() {
         win.audioRevision
         const mode = String(Config.value("dictation.buttonMode", "toggle"))
@@ -2515,7 +2515,7 @@ ApplicationWindow {
         if (mode === "hold")
             return qsTr("Удерживайте кнопку, чтобы диктовать")
         if (mode === "until-silence")
-            return qsTr("Диктовать текст (остановится после паузы — в разработке)")
+            return qsTr("Диктовать текст (остановится после паузы)")
         return qsTr("Диктовать текст")
     }
 

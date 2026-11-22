@@ -26,9 +26,12 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QScreen>
+#include <QAudioDevice>
+#include <QSoundEffect>
 #include <QSystemTrayIcon>
 #include <QTextToSpeech>
 #include <QTimer>
+#include <QUrl>
 
 #include <memory>
 #include <QVariantList>
@@ -42,9 +45,11 @@
 #include "providerprobe.h"
 #include "recorder.h"
 #include "requestlog.h"
+#include "silencedetector.h"
 #include "secrets.h"
 #include "stt.h"
 #include "sttmodels.h"
+#include "systemaudio.h"
 #include "tessdata.h"
 #include "translator.h"
 #include "tts.h"
@@ -1069,6 +1074,203 @@ QAction *setupTray(QApplication &app, QWindow *window, QObject *qmlRoot, const Q
 
 } // namespace
 
+// --silence-test: детектор авто-стопа (SilenceDetector) на синтетическом PCM,
+// без аудиоустройства. Сценарии: шум 500 мс + «речь» 800 мс + тишина при
+// silenceMs=900 → стоп на 2200 мс; короткая фраза 200 мс (меньше порога
+// подтверждения речи 300 мс) не должна останавливать запись.
+// Печать SILENCE-OK/SILENCE-FAIL, код 0/4.
+int runSilenceTest()
+{
+    struct Scenario {
+        const char *name;
+        int noiseMs;
+        int speechMs;
+        int silenceMs;
+        int limitMs;
+        bool expectStop;
+    };
+    const Scenario scenarios[] = {
+        { "noise500-speech800-silence900", 500, 800, 1000, 900, true },
+        { "short-phrase-200ms", 500, 200, 1500, 900, false },
+        { "noisy-room-4x-louder", 500, 800, 1000, 900, true },
+    };
+
+    constexpr int kBlockMs = 20;
+    constexpr int kRate = 16000;
+    int code = 0;
+    for (int index = 0; index < int(sizeof(scenarios) / sizeof(scenarios[0])); ++index) {
+        const Scenario &scenario = scenarios[index];
+        const bool noisy = index == 2;
+        // RMS шума ≈ 0.0014 (тихая комната) и ≈ 0.0057 (шумная).
+        const double noiseAmp = noisy ? 0.008 : 0.002;
+        const double speechAmp = 0.12; // RMS ≈ 0.085
+
+        SilenceDetector detector;
+        detector.setSampleRate(kRate);
+        detector.setSilenceMs(scenario.limitMs);
+        detector.reset();
+
+        const int blockSamples = kRate * kBlockMs / 1000;
+        QVector<float> block(blockSamples);
+        unsigned seed = 12345u;
+        int elapsed = 0;
+        int stopAt = -1;
+        const int totalMs = scenario.noiseMs + scenario.speechMs + scenario.silenceMs;
+        for (int time = 0; time < totalMs; time += kBlockMs) {
+            const bool inSpeech = time >= scenario.noiseMs
+                && time < scenario.noiseMs + scenario.speechMs;
+            for (int i = 0; i < blockSamples; ++i) {
+                if (inSpeech) {
+                    const double t = double(i) / double(kRate);
+                    block[i] = float(speechAmp * std::sin(2.0 * 3.14159265358979323846 * 300.0 * t));
+                } else if (time < scenario.noiseMs) {
+                    seed = seed * 1103515245u + 12345u;
+                    const double r = (double((seed >> 16) & 0x7fff) / 32767.0) * 2.0 - 1.0;
+                    block[i] = float(noiseAmp * r);
+                } else {
+                    block[i] = 0.0f;
+                }
+            }
+            if (detector.process(block.constData(), blockSamples)) {
+                stopAt = elapsed;
+                break;
+            }
+            elapsed += kBlockMs;
+        }
+
+        const bool stopped = stopAt >= 0;
+        const int expectedAt = scenario.noiseMs + scenario.speechMs + scenario.limitMs;
+        // Допуск — два блока: калибровка и границы блоков.
+        const bool ok = scenario.expectStop
+            ? stopped && std::abs(stopAt - expectedAt) <= 2 * kBlockMs
+            : !stopped;
+        if (!ok)
+            code = 4;
+        std::printf("SILENCE-%s: %s stop=%s at=%d ms expected=%d ms threshold=%.4f "
+                    "noise=%.4f speech=%d ms\n",
+                    ok ? "OK" : "FAIL", scenario.name, stopped ? "yes" : "no", stopAt,
+                    scenario.expectStop ? expectedAt : -1, detector.threshold(),
+                    detector.noiseFloor(), detector.speechMs());
+        std::fflush(stdout);
+    }
+    return code;
+}
+
+// --mute-test: mute выхода на реальной системе (wpctl/pactl) и восстановление
+// состояния. Печать сырого вывода get-volume/get-sink-mute до и после —
+// MUTE-BACKEND/MUTE-BEFORE/MUTE-MUTE/MUTE-AFTER/MUTE-RESTORE.
+int runMuteTest(SystemAudio &audio)
+{
+    std::printf("MUTE-BACKEND: %s\n", qPrintable(audio.backendName()));
+    std::fflush(stdout);
+    if (!audio.available()) {
+        std::printf("MUTE-SKIP: ни wpctl, ни pactl не найдены\n");
+        std::fflush(stdout);
+        return 0;
+    }
+
+    QEventLoop loop;
+    int code = 4;
+    int step = 0;
+    QObject::connect(&audio, &SystemAudio::finished, &loop,
+                     [&](const QString &action, bool ok, bool, bool, const QString &output) {
+                         if (action == QLatin1String("query")) {
+                             ++step;
+                             if (step == 1) {
+                                 std::printf("MUTE-BEFORE: %s\n", qPrintable(output));
+                                 std::fflush(stdout);
+                                 audio.muteOutput();
+                             } else {
+                                 std::printf("MUTE-AFTER: %s\n", qPrintable(output));
+                                 std::fflush(stdout);
+                                 audio.restoreOutput();
+                             }
+                             return;
+                         }
+                         if (action == QLatin1String("mute")) {
+                             std::printf("MUTE-MUTE %s\n", ok ? "ok" : "FAILED");
+                             std::fflush(stdout);
+                             if (!ok) {
+                                 code = 4;
+                                 loop.quit();
+                                 return;
+                             }
+                             audio.queryMuted();
+                             return;
+                         }
+                         if (action == QLatin1String("restore")) {
+                             std::printf("MUTE-RESTORE %s\n", ok ? "ok" : "FAILED");
+                             std::fflush(stdout);
+                             code = ok ? 0 : 4;
+                             loop.quit();
+                         }
+                     });
+    QTimer::singleShot(5000, &loop, [&]() {
+        std::printf("MUTE-FAIL: таймаут\n");
+        std::fflush(stdout);
+        code = 4;
+        loop.quit();
+    });
+    audio.queryMuted();
+    loop.exec();
+    return code;
+}
+
+// --feedback-test: WAV-сигналы из ресурсов загружаются и играют.
+// Печать FEEDBACK-OK/FEEDBACK-FAIL со status() обоих эффектов, код 0/4.
+int runFeedbackTest()
+{
+    QSoundEffect startSound;
+    startSound.setSource(QUrl(QStringLiteral("qrc:/sounds/rec-start.wav")));
+    QSoundEffect stopSound;
+    stopSound.setSource(QUrl(QStringLiteral("qrc:/sounds/rec-stop.wav")));
+
+    const auto statusName = [](QSoundEffect::Status status) -> QString {
+        switch (status) {
+        case QSoundEffect::Null: return QStringLiteral("Null");
+        case QSoundEffect::Loading: return QStringLiteral("Loading");
+        case QSoundEffect::Ready: return QStringLiteral("Ready");
+        case QSoundEffect::Error: return QStringLiteral("Error");
+        }
+        return QStringLiteral("?");
+    };
+
+    QEventLoop loop;
+    int code = 4;
+    QTimer poll;
+    poll.setInterval(50);
+    QObject::connect(&poll, &QTimer::timeout, &loop, [&]() {
+        if (startSound.status() == QSoundEffect::Loading
+            && stopSound.status() == QSoundEffect::Loading)
+            return;
+        poll.stop();
+        const bool ok = startSound.status() == QSoundEffect::Ready
+            && stopSound.status() == QSoundEffect::Ready;
+        std::printf("FEEDBACK-%s: start=%s stop=%s device=%s\n",
+                    ok ? "OK" : "FAIL", qPrintable(statusName(startSound.status())),
+                    qPrintable(statusName(stopSound.status())),
+                    qPrintable(startSound.audioDevice().description()));
+        std::fflush(stdout);
+        if (ok) {
+            startSound.setVolume(0.5);
+            startSound.play();
+        }
+        QTimer::singleShot(250, &loop, [&]() {
+            code = ok ? 0 : 4;
+            loop.quit();
+        });
+    });
+    QTimer::singleShot(4000, &loop, [&]() {
+        std::printf("FEEDBACK-FAIL: таймаут загрузки\n");
+        std::fflush(stdout);
+        code = 4;
+        loop.quit();
+    });
+    poll.start();
+    loop.exec();
+    return code;
+}
+
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
@@ -1316,6 +1518,20 @@ int main(int argc, char *argv[])
         }
         return runDictationTest(config, stt, recorder, durationMs);
     }
+
+    // --silence-test: детектор авто-стопа по тишине на синтетическом PCM.
+    if (testArgs.contains(QStringLiteral("--silence-test")))
+        return runSilenceTest();
+
+    // --mute-test: mute выхода через wpctl/pactl и восстановление состояния.
+    if (testArgs.contains(QStringLiteral("--mute-test"))) {
+        SystemAudio systemAudio;
+        return runMuteTest(systemAudio);
+    }
+
+    // --feedback-test: WAV-сигналы из ресурсов загружаются (status Ready).
+    if (testArgs.contains(QStringLiteral("--feedback-test")))
+        return runFeedbackTest();
 
     // --tessdata-download КОД: скачать язык tesseract в каталог приложения.
     const int tessdataTestIndex = testArgs.indexOf(QStringLiteral("--tessdata-download"));
