@@ -38,6 +38,11 @@ public:
     Q_PROPERTY(QVariantList providerTypes READ providerTypes CONSTANT)
     QVariantList providerTypes() const;
 
+    // Список языков {code,name,en} (src/languages.cpp): один источник для
+    // главного окна и диалога настроек распознавания.
+    Q_PROPERTY(QVariantList languages READ languages CONSTANT)
+    QVariantList languages() const;
+
     // Дефолтные промпты — единственный источник для QML и CLI (P-14):
     // форма настроек и главное окно не держат своих копий шаблонов.
     Q_INVOKABLE QString defaultTextPrompt() const;

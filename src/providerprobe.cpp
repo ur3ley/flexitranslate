@@ -38,7 +38,8 @@ QString normalizeUrl(const QString &url)
 bool isExecutableType(const QString &type)
 {
     return type == QLatin1String("piper") || type == QLatin1String("edge-tts")
-        || type == QLatin1String("whispercpp") || type == QLatin1String("tesseract");
+        || type == QLatin1String("whispercpp") || type == QLatin1String("handy")
+        || type == QLatin1String("tesseract");
 }
 
 QString defaultExecutable(const QString &type)
@@ -49,6 +50,8 @@ QString defaultExecutable(const QString &type)
         return QStringLiteral("edge-tts");
     if (type == QLatin1String("whispercpp"))
         return QStringLiteral("whisper-cli");
+    if (type == QLatin1String("handy"))
+        return QStringLiteral("handy");
     if (type == QLatin1String("tesseract"))
         return QStringLiteral("tesseract");
     return QString();

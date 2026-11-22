@@ -2,6 +2,7 @@
 #include "configstore.h"
 
 #include "aimodel.h"
+#include "languages.h"
 #include "providertypes.h"
 #include "providerprobe.h"
 
@@ -368,12 +369,30 @@ QVariantMap ConfigStore::defaults()
         // Менеджер языков: показывать системные языки в правой колонке.
         {QStringLiteral("tessdata.showSystem"), true},
 
-        // диктовка
+        // диктовка (старые ключи: раздел «Аудио» их больше не читает, значения
+        // остаются в БД; модель и языки живут в профиле провайдера STT)
         {QStringLiteral("dictation.engine"), QStringLiteral("whisper.cpp")},
         {QStringLiteral("dictation.model"), QStringLiteral("whisper-large-v3")},
         {QStringLiteral("dictation.lang"), QStringLiteral("ru")},
         {QStringLiteral("dictation.punctuation"), true},
         {QStringLiteral("dictation.insertOnStop"), false},
+        // кнопка микрофона в главном окне: toggle | hold | until-silence
+        {QStringLiteral("dictation.buttonMode"), QStringLiteral("toggle")},
+        {QStringLiteral("dictation.cancelOnEsc"), true},
+
+        // аудио: выбранные профили провайдеров STT/TTS и звуковые устройства.
+        // Пустой id — как раньше: первый профиль категории (stt / qt-tts).
+        {QStringLiteral("audio.sttProviderId"), QStringLiteral("")},
+        {QStringLiteral("audio.ttsProviderId"), QStringLiteral("")},
+        // пусто — системное устройство по умолчанию
+        {QStringLiteral("audio.micDevice"), QStringLiteral("")},
+        // average | mono | left | right — как сводить каналы входа
+        {QStringLiteral("audio.inputChannel"), QStringLiteral("average")},
+        {QStringLiteral("audio.outputDevice"), QStringLiteral("")},
+        // 0..1, громкость обратной связи (клики и сигналы интерфейса)
+        {QStringLiteral("audio.feedbackVolume"), 1.0},
+        {QStringLiteral("audio.muteWhileRecording"), false},
+        {QStringLiteral("audio.feedbackEnabled"), true},
 
         // горячие клавиши
         {QStringLiteral("hotkeys.show"), QStringLiteral("Meta+Alt+T")},
@@ -575,6 +594,12 @@ QVariantList ConfigStore::providerTypes() const
         });
     }
     return list;
+}
+
+// Список языков (src/languages.cpp) — один для главного окна и диалогов.
+QVariantList ConfigStore::languages() const
+{
+    return ::languageTable();
 }
 
 void ConfigStore::migrateTextProfiles()

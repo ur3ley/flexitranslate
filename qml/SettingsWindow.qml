@@ -158,8 +158,9 @@ Window {
         return qsTr("Все записи; промпт и ответ — если писались на уровне «Отладка»")
     }
 
-    // Полный список языков передаёт главное окно (Main.qml).
-    property var languageTable: []
+    // Полный список языков передаёт главное окно (Main.qml); источник —
+    // src/languages.cpp (Config.languages), копий таблицы в QML нет.
+    property var languageTable: Config.languages
     // Языки, показываемые без сохранённого набора (прежний список).
     property var defaultResultLanguages: []
     // Менеджер языков результата (ключ ui.resultLanguages).
@@ -236,6 +237,18 @@ Window {
     property string textSelectedId: ""
     // профиль, чьи данные сейчас в полях формы текста
     property string textFormProfileId: ""
+
+    // ---------- аудио (раздел 4) ----------
+    // audio.*/dictation.* читаются через Config.value (не реактивно), поэтому
+    // поводом перечитать служат audioRevision и audioDevicesRevision.
+    property int audioRevision: 0
+    // перечитывание списка звуковых устройств (AudioDevices.devicesChanged)
+    property int audioDevicesRevision: 0
+    // открыт диалог «Настройки распознавания» (qml/SttSettingsDialog.qml)
+    property bool sttDialogOpen: false
+    // профиль, который редактирует диалог: id запоминается в момент открытия,
+    // чтобы смена профиля в баре не подменяла содержимое открытого диалога
+    property string sttDialogProfileId: ""
     // true на время программного заполнения формы (чтобы textChanged не считал
     // это правкой пользователя)
     property bool textFormSyncing: false
@@ -365,6 +378,11 @@ Window {
                 profile.preprocess = p.preprocess !== false
                 profile.tessdata = sw.textOf(p.tessdata, "")
             }
+            // STT: язык модели распознавания (поле modelLang, «auto» по
+            // умолчанию) — его правит диалог «Настройки распознавания».
+            // Кладём только профилям STT, чтобы не засорять остальные профили.
+            if (sw.categoryOfType(profile.type) === "stt")
+                profile.modelLang = sw.textOf(p.modelLang, "auto")
             out.push(profile)
         }
         return out
@@ -1997,6 +2015,197 @@ Window {
         }
     }
 
+    // ---------- аудио: профили провайдеров и звуковые устройства ----------
+    // Раздел «Аудио»: выбранные профили STT/TTS (audio.sttProviderId и
+    // audio.ttsProviderId), устройства (audio.micDevice/outputDevice) и
+    // поведение кнопки записи (dictation.*). Пустой id профиля — прежнее
+    // поведение: первый профиль категории.
+
+    // Значение audio.*/dictation.* с зависимостью от audioRevision: привязки
+    // к контролам пересчитываются после записи в конфиг.
+    function audioValue(key, fallback) {
+        sw.audioRevision
+        return Config.value(key, fallback)
+    }
+
+    function profilesOfCategory(category) {
+        const all = sw.providerProfiles
+        const out = []
+        for (let i = 0; i < all.length; ++i) {
+            if (sw.categoryOfType(String(all[i].type)) === category)
+                out.push(all[i])
+        }
+        return out
+    }
+
+    readonly property var audioSttProfiles: {
+        sw.audioRevision
+        return sw.profilesOfCategory("stt")
+    }
+
+    readonly property var audioTtsProfiles: {
+        sw.audioRevision
+        return sw.profilesOfCategory("tts")
+    }
+
+    // Профиль для работы: сохранённый в ключе, иначе первый профиль категории,
+    // иначе пусто (профилей нет).
+    function audioProfileId(profiles, key) {
+        const saved = String(Config.value(key, ""))
+        for (let i = 0; i < profiles.length; ++i) {
+            if (String(profiles[i].id) === saved)
+                return saved
+        }
+        return profiles.length > 0 ? String(profiles[0].id) : ""
+    }
+
+    function audioSttId() {
+        sw.audioRevision
+        return sw.audioProfileId(sw.audioSttProfiles, "audio.sttProviderId")
+    }
+
+    function audioTtsId() {
+        sw.audioRevision
+        return sw.audioProfileId(sw.audioTtsProfiles, "audio.ttsProviderId")
+    }
+
+    function audioProfile(profiles, id) {
+        for (let i = 0; i < profiles.length; ++i) {
+            if (String(profiles[i].id) === String(id))
+                return profiles[i]
+        }
+        return null
+    }
+
+    // Правка поля профиля STT из диалога «Настройки распознавания» (lang,
+    // modelLang). Профиль мог быть удалён — тогда запись просто пропускается.
+    function updateSttDialogField(field, value) {
+        const id = String(sw.sttDialogProfileId)
+        if (id.length === 0 || sw.profileIndexById(id) < 0)
+            return
+        sw.updateProviderField(id, String(field), value)
+    }
+
+    // Открыть диалог для конкретного профиля категории stt: из блока «Аудио»
+    // приходит активный профиль, из формы провайдера — редактируемый.
+    function openSttDialog(profileId) {
+        const id = String(profileId)
+        if (id.length === 0 || sw.profileIndexById(id) < 0)
+            return
+        sw.sttDialogProfileId = id
+        sw.sttDialogOpen = true
+    }
+
+    // Подсказка чипа: имя профиля, статус проверки и пометка активного.
+    function audioProfileTooltip(id, stt) {
+        const list = stt ? sw.audioSttProfiles : sw.audioTtsProfiles
+        const p = sw.audioProfile(list, id)
+        if (p === null)
+            return ""
+        let tip = String(p.name)
+        if (sw.profileIndexById(String(p.providerId)) >= 0)
+            tip += "\n" + sw.providerStatusText(String(p.providerId))
+        tip += "\n" + qsTr("Активный профиль раздела")
+        return tip
+    }
+
+    // Подпись «Голос · Язык» выбранного профиля озвучки: у qt-tts голос и
+    // язык хранятся в профиле, пустые значения — настройки системы. Язык может
+    // быть списком кодов («ru,en») — показываем названиями.
+    function audioTtsSummary() {
+        const p = sw.audioProfile(sw.audioTtsProfiles, sw.audioTtsId())
+        if (p === null)
+            return ""
+        const voice = String(p.voice).length > 0 ? String(p.voice) : qsTr("системный")
+        const names = []
+        const parts = String(p.lang).split(",")
+        for (let i = 0; i < parts.length; ++i) {
+            const code = parts[i].trim()
+            if (code.length > 0)
+                names.push(sw.languageNameFor(code))
+        }
+        const lang = names.length > 0 ? names.join(", ") : qsTr("системный")
+        return qsTr("Голос: %1 · Язык: %2").arg(voice).arg(lang)
+    }
+
+    // Нативное название языка по коду (как в главном окне).
+    function languageNameFor(code) {
+        const wanted = String(code).toLowerCase()
+        for (let i = 0; i < sw.languageTable.length; ++i) {
+            if (String(sw.languageTable[i].code).toLowerCase() === wanted)
+                return String(sw.languageTable[i].name)
+        }
+        return wanted.length > 0 ? wanted.toUpperCase() : ""
+    }
+
+    // ---------- устройства и варианты (метки + индексы для ThemedCombo) ----------
+    // Первый пункт — пустой id: «системное по умолчанию». Сохранённое
+    // устройство, которого сейчас нет, остаётся пунктом списка — иначе выбор
+    // молча сбросился бы при отключении гарнитуры.
+    function audioDeviceOptions(items, savedId, fallbackLabel) {
+        const out = [{ id: "", name: fallbackLabel }]
+        for (let i = 0; i < items.length; ++i)
+            out.push({ id: String(items[i].id), name: String(items[i].name) })
+        const saved = String(savedId)
+        if (saved.length > 0) {
+            let found = false
+            for (let i = 0; i < out.length; ++i) {
+                if (out[i].id === saved) {
+                    found = true
+                    break
+                }
+            }
+            if (!found)
+                out.push({ id: saved, name: qsTr("%1 (недоступен)").arg(saved) })
+        }
+        return out
+    }
+
+    readonly property var audioInputOptions: {
+        sw.audioDevicesRevision
+        return sw.audioDeviceOptions(AudioDevices.inputs(),
+                                     sw.audioValue("audio.micDevice", ""),
+                                     qsTr("Системный по умолчанию"))
+    }
+
+    readonly property var audioOutputOptions: {
+        sw.audioDevicesRevision
+        return sw.audioDeviceOptions(AudioDevices.outputs(),
+                                     sw.audioValue("audio.outputDevice", ""),
+                                     qsTr("Системный по умолчанию"))
+    }
+
+    function optionLabels(options) {
+        const out = []
+        for (let i = 0; i < options.length; ++i)
+            out.push(String(options[i].name))
+        return out
+    }
+
+    function optionIndex(options, id) {
+        const wanted = String(id)
+        for (let i = 0; i < options.length; ++i) {
+            if (String(options[i].id) === wanted)
+                return i
+        }
+        return 0
+    }
+
+    // Входной канал: как сводить многоканальный вход в один поток.
+    readonly property var audioChannelOptions: [
+        { id: "average", name: qsTr("Усреднять все каналы") },
+        { id: "mono", name: qsTr("Моно") },
+        { id: "left", name: qsTr("Левый") },
+        { id: "right", name: qsTr("Правый") }
+    ]
+
+    // Поведение кнопки микрофона в главном окне.
+    readonly property var dictationButtonModes: [
+        { id: "toggle", name: qsTr("Переключение") },
+        { id: "hold", name: qsTr("Удержание") },
+        { id: "until-silence", name: qsTr("Один клик — до тишины") }
+    ]
+
     // ---------- статус проверки ----------
     function statusEntry(id) {
         const entry = sw.providerStatus[id]
@@ -2360,7 +2569,7 @@ Window {
     // Выбор раздела/показ окна — повод перепроверить всех. Разделам «Текст» и
     // «Изображения» статусы провайдеров нужны для точек в чипах и списков.
     onSectionChanged: {
-        if (sw.section === 1 || sw.section === 2 || sw.section === 3)
+        if (sw.section === 1 || sw.section === 2 || sw.section === 3 || sw.section === 4)
             sw.scheduleProbeAll()
         if (sw.section !== 2)
             sw.flushTextPrompt()
@@ -2452,7 +2661,9 @@ Window {
     Shortcut {
         sequences: ["Esc"]
         onActivated: {
-            if (sw.tessdataStorageOpen)
+            if (sw.sttDialogOpen)
+                sw.sttDialogOpen = false
+            else if (sw.tessdataStorageOpen)
                 sw.tessdataStorageOpen = false
             else if (sw.languageDialogOpen)
                 sw.languageDialogOpen = false
@@ -2537,8 +2748,18 @@ Window {
                 sw.imageRevision++
                 if (sw.imageCurrentId !== sw.imageFormProfileId)
                     sw.syncImageForm()
+            } else if (key.indexOf("audio.") === 0 || key.indexOf("dictation.") === 0) {
+                // раздел «Аудио»: выбранные профили STT/TTS, устройства, кнопка
+                sw.audioRevision++
             }
         }
+    }
+
+    // Устройства добавились/пропали или сменилось устройство по умолчанию:
+    // комбо «Микрофон»/«Устройство вывода» перечитывают AudioDevices.
+    Connections {
+        target: AudioDevices
+        function onDevicesChanged() { sw.audioDevicesRevision++ }
     }
 
     // Результаты проверки: статус живёт в QML-мапе, в конфиг не пишется.
@@ -2655,7 +2876,7 @@ Window {
                 }
 
                 Repeater {
-                    model: [qsTr("Общие"), qsTr("Провайдеры"), qsTr("Текст"), qsTr("Изображения"), qsTr("Диктовка"), qsTr("Горячие клавиши"), qsTr("Диагностика")]
+                    model: [qsTr("Общие"), qsTr("Провайдеры"), qsTr("Текст"), qsTr("Изображения"), qsTr("Аудио"), qsTr("Горячие клавиши"), qsTr("Диагностика")]
                     delegate: Rectangle {
                         required property int index
                         required property string modelData
@@ -2719,7 +2940,7 @@ Window {
                     anchors.left: parent.left
                     anchors.leftMargin: 20
                     anchors.verticalCenter: parent.verticalCenter
-                    text: [qsTr("Общие"), qsTr("Провайдеры"), qsTr("Текст"), qsTr("Изображения"), qsTr("Диктовка"), qsTr("Горячие клавиши"), qsTr("Диагностика")][sw.section]
+                    text: [qsTr("Общие"), qsTr("Провайдеры"), qsTr("Текст"), qsTr("Изображения"), qsTr("Аудио"), qsTr("Горячие клавиши"), qsTr("Диагностика")][sw.section]
                     color: th.text
                     font.pixelSize: 15
                     font.bold: true
@@ -3268,14 +3489,43 @@ Window {
                                 FormRow {
                                     label: qsTr("Модель/путь к модели")
                                     visible: sw.providerCategory === "stt"
-                                    TextField {
-                                        id: formModel
+                                    ColumnLayout {
                                         Layout.fillWidth: true
-                                        placeholderText: "ggml-base.bin"
-                                        onEditingFinished: {
-                                            const p = sw.providerCurrent
-                                            if (p !== null)
-                                                sw.updateProviderField(p.id, "model", text.trim())
+                                        spacing: 3
+
+                                        TextField {
+                                            id: formModel
+                                            Layout.fillWidth: true
+                                            // У Handy в --model передаётся id модели каталога
+                                            // приложения, а не файл whisper.cpp.
+                                            placeholderText: sw.providerCurrentType === "handy"
+                                                             ? qsTr("id модели Handy (пусто — выбранная в приложении)")
+                                                             : "ggml-base.bin"
+                                            onEditingFinished: {
+                                                const p = sw.providerCurrent
+                                                if (p !== null)
+                                                    sw.updateProviderField(p.id, "model", text.trim())
+                                            }
+                                        }
+
+                                        // подсказка типа и кнопка языков профиля
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 8
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                visible: sw.providerCurrentType === "handy"
+                                                text: qsTr("Например: handy-computer/parakeet-ultra-gguf/parakeet-ultra-Q8_0.gguf")
+                                                color: th.faint
+                                                font.pixelSize: 11
+                                                wrapMode: Text.WordWrap
+                                            }
+
+                                            FormButton {
+                                                label: qsTr("Настройки…")
+                                                onClicked: sw.openSttDialog(sw.providerCurrentId)
+                                            }
                                         }
                                     }
                                 }
@@ -4624,60 +4874,398 @@ Window {
                         }
                     }
 
-                    // ---- ДИКТОВКА ----
+                    // ---- АУДИО (профили STT/TTS, устройства, кнопка записи) ----
                     ColumnLayout {
                         Layout.fillWidth: true
-                        spacing: 10
+                        spacing: 12
                         visible: sw.section === 4
 
+                        // ---- А) распознавание речи: профиль STT ----
+                        AudioBlock {
+                            title: qsTr("РАСПОЗНАВАНИЕ РЕЧИ")
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+
+                                // два и больше профилей — бар чипов с точками статуса
+                                ProfileBar {
+                                    Layout.fillWidth: true
+                                    visible: sw.audioSttProfiles.length > 1
+                                    theme: th
+                                    items: sw.audioSttProfiles
+                                    currentId: sw.audioSttId()
+                                    idRole: "id"
+                                    labelRole: "name"
+                                    activeMarkId: sw.audioSttId()
+                                    statusColorFor: (id) => sw.statusColor(sw.statusEntry(id).state)
+                                    tooltipFor: (id) => sw.audioProfileTooltip(id, true)
+                                    statusRevision: sw.providerStatusRevision
+                                    onActivated: (id) => Config.setValue("audio.sttProviderId", id)
+                                }
+
+                                // один профиль — строка «точка + имя», без бара
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    visible: sw.audioSttProfiles.length === 1
+                                    spacing: 8
+
+                                    Rectangle {
+                                        Layout.preferredWidth: 8
+                                        Layout.preferredHeight: 8
+                                        radius: 4
+                                        color: sw.statusColor(
+                                                   sw.statusEntry(sw.audioSttId()).state)
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: {
+                                            const p = sw.audioProfile(sw.audioSttProfiles,
+                                                                      sw.audioSttId())
+                                            return p !== null ? String(p.name) : ""
+                                        }
+                                        color: th.text
+                                        font.pixelSize: 13
+                                        elide: Text.ElideRight
+                                    }
+                                }
+
+                                // профилей нет: подсказка и переход в «Провайдеры»
+                                Text {
+                                    Layout.fillWidth: true
+                                    visible: sw.audioSttProfiles.length === 0
+                                    text: qsTr("Провайдера распознавания нет — добавьте его во вкладке «Провайдеры».")
+                                    color: th.faint
+                                    font.pixelSize: 12
+                                    wrapMode: Text.WordWrap
+                                }
+
+                                FormButton {
+                                    visible: sw.audioSttProfiles.length > 0
+                                    label: qsTr("Настройки…")
+                                    onClicked: sw.openSttDialog(sw.audioSttId())
+                                }
+
+                                FormButton {
+                                    visible: sw.audioSttProfiles.length === 0
+                                    label: qsTr("Провайдеры")
+                                    onClicked: sw.section = 1
+                                }
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: qsTr("Модель и языки — в настройках провайдера.")
+                                color: th.faint
+                                font.pixelSize: 11
+                                wrapMode: Text.WordWrap
+                            }
+                        }
+
+                        // ---- Б) озвучка (TTS): профиль qt-tts ----
+                        AudioBlock {
+                            title: qsTr("ОЗВУЧКА (TTS)")
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+
+                                ProfileBar {
+                                    Layout.fillWidth: true
+                                    visible: sw.audioTtsProfiles.length > 1
+                                    theme: th
+                                    items: sw.audioTtsProfiles
+                                    currentId: sw.audioTtsId()
+                                    idRole: "id"
+                                    labelRole: "name"
+                                    activeMarkId: sw.audioTtsId()
+                                    statusColorFor: (id) => sw.statusColor(sw.statusEntry(id).state)
+                                    tooltipFor: (id) => sw.audioProfileTooltip(id, false)
+                                    statusRevision: sw.providerStatusRevision
+                                    onActivated: (id) => Config.setValue("audio.ttsProviderId", id)
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    visible: sw.audioTtsProfiles.length === 1
+                                    spacing: 8
+
+                                    Rectangle {
+                                        Layout.preferredWidth: 8
+                                        Layout.preferredHeight: 8
+                                        radius: 4
+                                        color: sw.statusColor(
+                                                   sw.statusEntry(sw.audioTtsId()).state)
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: {
+                                            const p = sw.audioProfile(sw.audioTtsProfiles,
+                                                                      sw.audioTtsId())
+                                            return p !== null ? String(p.name) : ""
+                                        }
+                                        color: th.text
+                                        font.pixelSize: 13
+                                        elide: Text.ElideRight
+                                    }
+                                }
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    visible: sw.audioTtsProfiles.length === 0
+                                    text: qsTr("Профиля озвучки нет — будет использован системный движок Qt Speech.")
+                                    color: th.faint
+                                    font.pixelSize: 12
+                                    wrapMode: Text.WordWrap
+                                }
+
+                                FormButton {
+                                    visible: sw.audioTtsProfiles.length === 0
+                                    label: qsTr("Провайдеры")
+                                    onClicked: sw.section = 1
+                                }
+
+                                FormButton {
+                                    visible: sw.audioTtsProfiles.length > 0
+                                    label: qsTr("Проверить")
+                                    onClicked: sw.probeProvider(sw.audioTtsId())
+                                }
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                visible: sw.audioTtsProfiles.length > 0
+                                text: sw.audioTtsSummary()
+                                color: th.dim
+                                font.pixelSize: 12
+                                wrapMode: Text.WordWrap
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                visible: sw.audioTtsProfiles.length > 0
+                                text: sw.providerStatusText(sw.audioTtsId())
+                                color: sw.statusColor(sw.statusEntry(sw.audioTtsId()).state)
+                                font.pixelSize: 11
+                                wrapMode: Text.WordWrap
+                            }
+                        }
+
+                        // ---- В) звук: устройства и обратная связь ----
+                        Text {
+                            Layout.topMargin: 4
+                            text: qsTr("ЗВУК")
+                            color: th.faint
+                            font.pixelSize: 10
+                            font.letterSpacing: 1
+                        }
+
                         SettingCard {
-                            label: qsTr("Движок")
-                            hint: qsTr("whisper.cpp — локально, без облака.")
+                            label: qsTr("Микрофон")
+                            hint: qsTr("Устройство записи. «Системный по умолчанию» — то, что выбрано в системе.")
+
                             ThemedCombo {
                                 theme: th
+                                Layout.preferredWidth: 240
+                                model: sw.optionLabels(sw.audioInputOptions)
+                                labels: sw.optionLabels(sw.audioInputOptions)
+                                managedIndex: true
+                                valueIndex: sw.optionIndex(sw.audioInputOptions,
+                                                           sw.audioValue("audio.micDevice", ""))
+                                onActivated: (index) => {
+                                    const options = sw.audioInputOptions
+                                    if (index >= 0 && index < options.length)
+                                        Config.setValue("audio.micDevice", options[index].id)
+                                }
+                            }
+
+                            // перечитать список устройств (гарнитуру подключили после запуска)
+                            Rectangle {
+                                Layout.preferredWidth: 34
+                                Layout.preferredHeight: 34
+                                radius: 8
+                                color: micRefreshHover.hovered ? th.panel2 : "transparent"
+                                border.color: th.line
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "⟳"
+                                    color: th.dim
+                                    font.pixelSize: 15
+                                }
+
+                                HoverHandler { id: micRefreshHover }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: AudioDevices.refresh()
+                                }
+
+                                ToolTip.visible: micRefreshHover.hovered
+                                ToolTip.delay: 500
+                                ToolTip.text: qsTr("Перечитать список устройств")
+                            }
+                        }
+
+                        SettingCard {
+                            label: qsTr("Входной канал")
+                            hint: qsTr("Как сводить многоканальный вход: усреднение, моно или один канал.")
+
+                            ThemedCombo {
+                                theme: th
+                                Layout.preferredWidth: 240
+                                model: sw.optionLabels(sw.audioChannelOptions)
+                                labels: sw.optionLabels(sw.audioChannelOptions)
+                                managedIndex: true
+                                valueIndex: sw.optionIndex(sw.audioChannelOptions,
+                                                           sw.audioValue("audio.inputChannel",
+                                                                         "average"))
+                                onActivated: (index) => {
+                                    const options = sw.audioChannelOptions
+                                    if (index >= 0 && index < options.length)
+                                        Config.setValue("audio.inputChannel", options[index].id)
+                                }
+                            }
+                        }
+
+                        SettingCard {
+                            label: qsTr("Устройство вывода")
+                            hint: qsTr("Куда выводить звук обратной связи и озвучку.")
+
+                            ThemedCombo {
+                                theme: th
+                                Layout.preferredWidth: 240
+                                model: sw.optionLabels(sw.audioOutputOptions)
+                                labels: sw.optionLabels(sw.audioOutputOptions)
+                                managedIndex: true
+                                valueIndex: sw.optionIndex(sw.audioOutputOptions,
+                                                           sw.audioValue("audio.outputDevice", ""))
+                                onActivated: (index) => {
+                                    const options = sw.audioOutputOptions
+                                    if (index >= 0 && index < options.length)
+                                        Config.setValue("audio.outputDevice", options[index].id)
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.preferredWidth: 34
+                                Layout.preferredHeight: 34
+                                radius: 8
+                                color: outRefreshHover.hovered ? th.panel2 : "transparent"
+                                border.color: th.line
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "⟳"
+                                    color: th.dim
+                                    font.pixelSize: 15
+                                }
+
+                                HoverHandler { id: outRefreshHover }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: AudioDevices.refresh()
+                                }
+
+                                ToolTip.visible: outRefreshHover.hovered
+                                ToolTip.delay: 500
+                                ToolTip.text: qsTr("Перечитать список устройств")
+                            }
+                        }
+
+                        SettingCard {
+                            label: qsTr("Громкость")
+                            hint: qsTr("Громкость звуковой обратной связи: клики и сигналы при записи.")
+
+                            Slider {
+                                id: feedbackVolume
                                 Layout.preferredWidth: 200
-                                model: ["whisper.cpp"]
-                                currentIndex: 0
+                                from: 0
+                                to: 100
+                                stepSize: 1
+                                value: Math.round(Number(sw.audioValue("audio.feedbackVolume", 1.0)) * 100)
+                                onMoved: Config.setValue("audio.feedbackVolume",
+                                                         Math.round(value) / 100)
+                            }
+
+                            Text {
+                                Layout.preferredWidth: 42
+                                text: Math.round(feedbackVolume.value) + " %"
+                                color: th.dim
+                                font.pixelSize: 12
+                                horizontalAlignment: Text.AlignRight
                             }
                         }
 
                         SettingCard {
-                            label: qsTr("Модель")
-                            hint: qsTr("Файл модели whisper, например whisper-large-v3")
-                            TextField {
-                                Layout.preferredWidth: 260
-                                text: Config.value("dictation.model", "whisper-large-v3")
-                                onEditingFinished: Config.setValue("dictation.model", text)
-                            }
-                        }
-
-                        SettingCard {
-                            label: "Язык"
-                            hint: qsTr("ru, en или auto")
-                            TextField {
-                                Layout.preferredWidth: 120
-                                text: Config.value("dictation.lang", "ru")
-                                onEditingFinished: Config.setValue("dictation.lang", text)
-                            }
-                        }
-
-                        SettingCard {
-                            label: qsTr("Авто-пунктуация")
-                            hint: qsTr("Расставлять знаки по паузам и интонации.")
+                            label: qsTr("Отключить звук во время записи")
+                            hint: qsTr("Динамики молчат, пока идёт запись — без эха и петли.")
                             Switch {
-                                checked: Config.value("dictation.punctuation", true)
-                                onToggled: Config.setValue("dictation.punctuation", checked)
+                                checked: sw.audioValue("audio.muteWhileRecording", false) === true
+                                onToggled: Config.setValue("audio.muteWhileRecording", checked)
                             }
                         }
 
                         SettingCard {
-                            label: qsTr("Вставлять по остановке")
-                            hint: qsTr("Сразу печатать текст в активное окно — на этапе 5.")
+                            label: qsTr("Обратная звуковая связь")
+                            hint: qsTr("Сигналы начала и конца записи.")
                             Switch {
-                                enabled: false
-                                checked: Config.value("dictation.insertOnStop", false)
-                                onToggled: Config.setValue("dictation.insertOnStop", checked)
+                                checked: sw.audioValue("audio.feedbackEnabled", true) === true
+                                onToggled: Config.setValue("audio.feedbackEnabled", checked)
                             }
+                        }
+
+                        // ---- Г) кнопка записи ----
+                        Text {
+                            Layout.topMargin: 4
+                            text: qsTr("КНОПКА ЗАПИСИ")
+                            color: th.faint
+                            font.pixelSize: 10
+                            font.letterSpacing: 1
+                        }
+
+                        SettingCard {
+                            label: qsTr("Поведение кнопки микрофона")
+                            hint: qsTr("«Удержание» — запись, пока кнопка нажата; «до тишины» — до паузы в речи.")
+
+                            ThemedCombo {
+                                theme: th
+                                Layout.preferredWidth: 240
+                                model: sw.optionLabels(sw.dictationButtonModes)
+                                labels: sw.optionLabels(sw.dictationButtonModes)
+                                managedIndex: true
+                                valueIndex: sw.optionIndex(sw.dictationButtonModes,
+                                                           sw.audioValue("dictation.buttonMode",
+                                                                         "toggle"))
+                                onActivated: (index) => {
+                                    const options = sw.dictationButtonModes
+                                    if (index >= 0 && index < options.length)
+                                        Config.setValue("dictation.buttonMode", options[index].id)
+                                }
+                            }
+                        }
+
+                        SettingCard {
+                            label: qsTr("Отмена по Esc")
+                            hint: qsTr("Esc во время записи отбрасывает её без расшифровки.")
+                            Switch {
+                                checked: sw.audioValue("dictation.cancelOnEsc", true) === true
+                                onToggled: Config.setValue("dictation.cancelOnEsc", checked)
+                            }
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            Layout.bottomMargin: 6
+                            text: qsTr("Глобальные сочетания клавиш не нужны: запись запускается кнопкой микрофона в главном окне.")
+                            color: th.faint
+                            font.pixelSize: 11
+                            wrapMode: Text.WordWrap
                         }
                     }
 
@@ -5944,6 +6532,22 @@ Window {
         }
     }
 
+    // ---------- диалог «Настройки распознавания» (раздел «Аудио») ----------
+    // Языки профиля STT (поле lang) и язык модели (поле modelLang). Запись —
+    // через updateProviderField этого окна: диалог только сообщает, что менять.
+    SttSettingsDialog {
+        id: sttDialog
+        anchors.fill: parent
+        theme: th
+        languages: sw.languageTable
+        open: sw.sttDialogOpen
+        profile: sw.profileById(sw.sttDialogProfileId)
+
+        onLangChanged: (codes) => sw.updateSttDialogField("lang", codes)
+        onModelLangChanged: (value) => sw.updateSttDialogField("modelLang", value)
+        onClosed: sw.sttDialogOpen = false
+    }
+
     // Выбор своего каталога tessdata (по умолчанию — каталог приложения).
     FolderDialog {
         id: tessdataFolderDialog
@@ -5954,6 +6558,36 @@ Window {
             if (p === null)
                 return
             sw.updateProviderField(p.id, "tessdata", Files.path(selectedFolder))
+        }
+    }
+
+    // Панель блока раздела «Аудио»: заголовок (uppercase, приглушённый) и
+    // строки содержимого — как у панелей форм профилей.
+    component AudioBlock: Rectangle {
+        id: audioBlock
+        property string title: ""
+        default property alias blockContent: audioBlockColumn.data
+
+        Layout.fillWidth: true
+        implicitHeight: audioBlockColumn.implicitHeight + 32
+        radius: 12
+        color: th.panel
+        border.color: th.line
+
+        ColumnLayout {
+            id: audioBlockColumn
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: 16
+            spacing: 10
+
+            Text {
+                text: audioBlock.title
+                color: th.faint
+                font.pixelSize: 10
+                font.letterSpacing: 1
+            }
         }
     }
 

@@ -33,6 +33,9 @@ ApplicationWindow {
     property var providerStatus: ({})
     property int providerStatusRevision: 0
     property int providersRevision: 0
+    // Счётчик правок audio.*/dictation.*: выбранные профили STT/TTS читаются
+    // через Config.value (не реактивный вызов), поэтому нужен повод перечитать.
+    property int audioRevision: 0
 
     // Идёт перевод (текстовое поле или очередь текстовых файлов).
     property bool translating: false
@@ -41,6 +44,9 @@ ApplicationWindow {
     // id текущего запроса Ocr и индекс файла-картинки (для статусов этапов).
     property string pendingOcrRequestId: ""
     property int ocrFileIndex: -1
+    // id текущего запроса Stt и индекс аудиофайла (расшифровка, этап 1).
+    property string pendingSttRequestId: ""
+    property int sttFileIndex: -1
     // id перевода распознанного текста картинки (MT-провайдер без vision)
     // и индекс файла: отдельная цепочка от текстового перевода.
     property string pendingImageTranslationId: ""
@@ -630,19 +636,33 @@ ApplicationWindow {
     }
 
     // Профиль Qt Speech: движок хранится в model, голос — в voice, язык — в lang.
+    // Выбранный профиль — audio.ttsProviderId; пусто или профиль удалён — первый
+    // qt-tts (прежнее поведение), его нет — системный движок (null).
     function ttsProfile() {
         win.providersRevision
+        win.audioRevision
         const raw = Config.value("providers.profiles", [])
         if (!raw || raw.length === undefined)
             return null
+        const wanted = String(Config.value("audio.ttsProviderId", ""))
+        let chosen = null
+        let first = null
         for (let i = 0; i < raw.length; ++i) {
             const p = raw[i]
-            if (p && String(p.type) === "qt-tts") {
-                return { engine: win.textOf(p.model, ""), voice: win.textOf(p.voice, ""),
-                         lang: win.textOf(p.lang, "") }
+            if (!p || String(p.type) !== "qt-tts")
+                continue
+            if (first === null)
+                first = p
+            if (wanted.length > 0 && win.textOf(p.id, "") === wanted) {
+                chosen = p
+                break
             }
         }
-        return null
+        const profile = chosen !== null ? chosen : first
+        if (profile === null)
+            return null
+        return { engine: win.textOf(profile.model, ""), voice: win.textOf(profile.voice, ""),
+                 lang: win.textOf(profile.lang, "") }
     }
 
     // Профиль Tesseract: провайдер типа tesseract (категория OCR). Путь может
@@ -835,7 +855,11 @@ ApplicationWindow {
         case "done":
             return qsTr("готово · %1 символов").arg(r.chars)
         case "stt":
-            return qsTr("расшифровка ещё не подключена")
+            return qsTr("Расшифровка…")
+        case "convert":
+            return qsTr("Конвертация…")
+        case "transcribe":
+            return qsTr("Расшифровка…")
         case "queued":
             return qsTr("в очереди")
         case "translating":
@@ -872,7 +896,11 @@ ApplicationWindow {
         case "post":
             return qsTr("Обработка текста…")
         case "stt":
-            return qsTr("расшифровка ещё не подключена")
+            return qsTr("Расшифровка…")
+        case "convert":
+            return qsTr("Конвертация…")
+        case "transcribe":
+            return qsTr("Расшифровка…")
         default:
             return ""
         }
@@ -1404,6 +1432,42 @@ ApplicationWindow {
         return ""
     }
 
+    // ---------- расшифровка аудио (STT · Handy) ----------
+    // Профиль выбирается ключом audio.sttProviderId (раздел настроек «Аудио»);
+    // пусто или профиль удалён — первый провайдер типа "handy" (как раньше).
+    // Команда/путь и модель живут в профиле провайдера.
+    function handyProvider() {
+        win.providersRevision
+        win.audioRevision
+        const list = win.readProviderProfiles()
+        const wanted = String(Config.value("audio.sttProviderId", ""))
+        let first = null
+        for (let i = 0; i < list.length; ++i) {
+            if (String(list[i].type) !== "handy")
+                continue
+            if (first === null)
+                first = list[i]
+            if (wanted.length > 0 && String(list[i].id) === wanted)
+                return list[i]
+        }
+        return first
+    }
+
+    // Готовность расшифровки: пустая строка — можно обрабатывать.
+    // Проверка команды — из probe провайдеров (offline = бинарь не найден).
+    function audioReadiness() {
+        const provider = win.handyProvider()
+        if (provider === null)
+            return qsTr("Нет провайдера „STT · Handy“ — добавьте его во вкладке „Провайдеры“")
+        const status = win.statusEntry(provider.id)
+        if (status.state === "offline") {
+            return status.error.length > 0
+                ? qsTr("Handy недоступен: %1").arg(status.error)
+                : qsTr("Handy недоступен — проверьте путь к команде")
+        }
+        return ""
+    }
+
     // ---------- провайдеры (для перевода) ----------
     // Копия providers.profiles в нормализованном виде (как в окне настроек).
     // Config.value() не реактивен: список читается только в момент запроса.
@@ -1568,6 +1632,7 @@ ApplicationWindow {
         const wasTranslating = win.translating
         const wasOcr = win.pendingOcrRequestId.length > 0 || win.ocrFileIndex >= 0
                        || win.pendingImageTranslationId.length > 0
+                       || win.pendingSttRequestId.length > 0 || win.sttFileIndex >= 0
         if (win.pendingRequestId.length > 0)
             Translator.abort(win.pendingRequestId)
         win.pendingRequestId = ""
@@ -1580,6 +1645,10 @@ ApplicationWindow {
             Ocr.abort(win.pendingOcrRequestId)
         win.pendingOcrRequestId = ""
         win.ocrFileIndex = -1
+        if (win.pendingSttRequestId.length > 0)
+            Stt.abort(win.pendingSttRequestId)
+        win.pendingSttRequestId = ""
+        win.sttFileIndex = -1
         win.fileQueue = []
         win.activeFileIndex = -1
         win.activeChunk = null
@@ -1596,10 +1665,11 @@ ApplicationWindow {
     }
 
     // Отмена оставляет файлы в «в очереди»/«Перевод…» навсегда — снимаем
-    // промежуточные статусы (готово/ошибка/OCR/STT не трогаем).
+    // промежуточные статусы (готово/ошибка не трогаем).
     function resetTransientStates() {
         let changed = false
-        const transient = ["queued", "translating", "vision", "tesseract", "post"]
+        const transient = ["queued", "translating", "vision", "tesseract", "post",
+                           "stt", "convert", "transcribe"]
         const list = win.sourceFiles.slice()
         for (let i = 0; i < list.length; ++i) {
             const f = list[i]
@@ -2005,17 +2075,24 @@ ApplicationWindow {
                     queue.push({ fileIndex: i, ocr: true, chunkIndex: 0, chunkCount: 0,
                                  text: "", tail: "" })
             } else if (win.isAudioFile(f.ext)) {
-                win.setSourceState(i, "stt", "")
+                // Один элемент очереди на аудиофайл: расшифровка внешним CLI
+                // Handy (этап 1 — без профилей диктовки).
+                const audioProblem = win.audioReadiness()
+                if (audioProblem.length > 0)
+                    win.setSourceState(i, "error", audioProblem)
+                else
+                    queue.push({ fileIndex: i, audio: true, chunkIndex: 0, chunkCount: 0,
+                                 text: "", tail: "" })
             }
         }
         if (queue.length === 0)
             return
 
         // Текстовые элементы: если профиль перевода не готов, они получают
-        // ошибку, а картинки (свой профиль) продолжают очередь.
+        // ошибку, а картинки/аудио (свой движок) продолжают очередь.
         let hasTextItems = false
         for (let i = 0; i < queue.length; ++i) {
-            if (queue[i].ocr !== true)
+            if (queue[i].ocr !== true && queue[i].audio !== true)
                 hasTextItems = true
         }
         if (hasTextItems) {
@@ -2025,7 +2102,7 @@ ApplicationWindow {
                 const marked = {}
                 for (let i = 0; i < queue.length; ++i) {
                     const item = queue[i]
-                    if (item.ocr === true) {
+                    if (item.ocr === true || item.audio === true) {
                         kept.push(item)
                         continue
                     }
@@ -2057,7 +2134,8 @@ ApplicationWindow {
 
     function startNextChunk() {
         if (win.pendingRequestId.length > 0 || win.pendingOcrRequestId.length > 0
-                || win.pendingImageTranslationId.length > 0)
+                || win.pendingImageTranslationId.length > 0
+                || win.pendingSttRequestId.length > 0)
             return
         if (!win.translating) {
             win.fileQueue = []
@@ -2075,6 +2153,12 @@ ApplicationWindow {
         // Картинка: отдельный движок (tesseract/vision), перевод не участвует.
         if (item.ocr === true) {
             win.startOcr(item)
+            return
+        }
+
+        // Аудио: расшифровка внешним CLI Handy, перевод не участвует.
+        if (item.audio === true) {
+            win.startStt(item)
             return
         }
 
@@ -2311,6 +2395,77 @@ ApplicationWindow {
         win.startNextChunk()
     }
 
+    // ---------- расшифровка аудио (Stt · Handy) ----------
+    // Внешний CLI получает уже активную команду/модель из профиля провайдера
+    // "handy"; конвертацию в WAV 16 кГц делает C++. Результат — Stt.finished.
+    function startStt(item) {
+        const index = item.fileIndex
+        try {
+            if (index < 0 || index >= win.sourceFiles.length) {
+                win.failStt(item, qsTr("файл не найден"))
+                return
+            }
+            const provider = win.handyProvider()
+            const problem = win.audioReadiness()
+            if (provider === null || problem.length > 0) {
+                win.failStt(item, problem.length > 0 ? problem : qsTr("Провайдер STT не найден"))
+                return
+            }
+            const rawTimeout = parseInt(provider.timeout)
+            const params = {
+                path: Files.path(win.sourceFiles[index].url),
+                command: String(provider.path),
+                model: String(provider.model),
+                timeoutSec: isNaN(rawTimeout) || rawTimeout <= 0
+                            ? 300 : Math.min(3600, Math.max(1, rawTimeout))
+            }
+            win.sttFileIndex = index
+            win.translating = true
+            win.setSourceState(index, "stt", "")
+            win.pendingSttRequestId = Stt.process(params)
+        } catch (e) {
+            // Сбой подготовки/запуска: не оставляем залипший статус,
+            // файл — ошибка, очередь идёт к следующему элементу.
+            if (win.pendingSttRequestId.length > 0) {
+                Stt.abort(win.pendingSttRequestId)
+                win.pendingSttRequestId = ""
+            }
+            win.sttFileIndex = -1
+            win.translating = true
+            if (index >= 0 && index < win.sourceFiles.length)
+                win.setSourceState(index, "error",
+                                   qsTr("Не удалось запустить расшифровку: %1").arg(String(e)))
+            win.startNextChunk()
+        }
+    }
+
+    function failStt(item, error) {
+        win.pendingSttRequestId = ""
+        win.sttFileIndex = -1
+        if (item !== null && item !== undefined && item.fileIndex >= 0)
+            win.setSourceState(item.fileIndex, "error", error)
+        win.startNextChunk()
+    }
+
+    // Stt.finished: расшифровка — текст в правой панели (upsertResult).
+    function onSttFinished(requestId, ok, text, error) {
+        if (requestId !== win.pendingSttRequestId)
+            return
+        const index = win.sttFileIndex
+        win.pendingSttRequestId = ""
+        win.sttFileIndex = -1
+        if (index >= 0 && index < win.sourceFiles.length) {
+            const f = win.sourceFiles[index]
+            if (ok) {
+                win.upsertResult(f, text)
+                win.setSourceState(index, "done", "")
+            } else {
+                win.setSourceState(index, "error", error)
+            }
+        }
+        win.startNextChunk()
+    }
+
     // Перевод распознанного текста картинки завершён: результат в правую панель,
     // затем очередь идёт к следующему элементу.
     function onImageTranslationFinished(ok, text, error) {
@@ -2406,60 +2561,9 @@ ApplicationWindow {
     }
 
     // ---------- язык результата ----------
-    // Нативные названия языков (как в списках переводчиков) + код.
-    readonly property var languageTable: [
-        { code: "ru", name: "Русский", en: "Russian" },
-        { code: "en", name: "English", en: "English" },
-        { code: "ar", name: "العربية", en: "Arabic" },
-        { code: "bg", name: "Български", en: "Bulgarian" },
-        { code: "bn", name: "বাংলা", en: "Bengali" },
-        { code: "ca", name: "Català", en: "Catalan" },
-        { code: "cs", name: "Čeština", en: "Czech" },
-        { code: "da", name: "Dansk", en: "Danish" },
-        { code: "de", name: "Deutsch", en: "German" },
-        { code: "el", name: "Ελληνικά", en: "Greek" },
-        { code: "es", name: "Español", en: "Spanish" },
-        { code: "et", name: "Eesti", en: "Estonian" },
-        { code: "fa", name: "فارسی", en: "Persian" },
-        { code: "fi", name: "Suomi", en: "Finnish" },
-        { code: "fil-PH", name: "Filipino", en: "Filipino" },
-        { code: "fr", name: "Français", en: "French" },
-        { code: "gu", name: "ગુજરાતી", en: "Gujarati" },
-        { code: "he", name: "עברית", en: "Hebrew" },
-        { code: "hi", name: "हिन्दी", en: "Hindi" },
-        { code: "hr", name: "Hrvatski", en: "Croatian" },
-        { code: "hu", name: "Magyar", en: "Hungarian" },
-        { code: "id", name: "Bahasa Indonesia", en: "Indonesian" },
-        { code: "is", name: "Íslenska", en: "Icelandic" },
-        { code: "it", name: "Italiano", en: "Italian" },
-        { code: "ja", name: "日本語", en: "Japanese" },
-        { code: "kn", name: "ಕನ್ನಡ", en: "Kannada" },
-        { code: "ko", name: "한국어", en: "Korean" },
-        { code: "lt", name: "Lietuvių", en: "Lithuanian" },
-        { code: "lv", name: "Latviešu", en: "Latvian" },
-        { code: "ml", name: "മലയാളം", en: "Malayalam" },
-        { code: "mr", name: "मराठी", en: "Marathi" },
-        { code: "nl", name: "Nederlands", en: "Dutch" },
-        { code: "no", name: "Norsk", en: "Norwegian" },
-        { code: "pa", name: "ਪੰਜਾਬੀ", en: "Punjabi" },
-        { code: "pl", name: "Polski", en: "Polish" },
-        { code: "pt", name: "Português", en: "Portuguese" },
-        { code: "ro", name: "Română", en: "Romanian" },
-        { code: "sk", name: "Slovenčina", en: "Slovak" },
-        { code: "sl", name: "Slovenščina", en: "Slovenian" },
-        { code: "sr", name: "Српски", en: "Serbian" },
-        { code: "sv", name: "Svenska", en: "Swedish" },
-        { code: "sw", name: "Kiswahili", en: "Swahili" },
-        { code: "ta", name: "தமிழ்", en: "Tamil" },
-        { code: "te", name: "తెలుగు", en: "Telugu" },
-        { code: "th", name: "ไทย", en: "Thai" },
-        { code: "tr", name: "Türkçe", en: "Turkish" },
-        { code: "uk", name: "Українська", en: "Ukrainian" },
-        { code: "ur", name: "اردو", en: "Urdu" },
-        { code: "vi", name: "Tiếng Việt", en: "Vietnamese" },
-        { code: "zh", name: "中文", en: "Chinese" },
-        { code: "zu", name: "isiZulu", en: "Zulu" },
-    ]
+    // Нативные названия языков + код: единый список в C++ (src/languages.cpp,
+    // Config.languages) — его же использует диалог настроек распознавания.
+    readonly property var languageTable: Config.languages
 
     // Дефолтный промпт — ключ text.defaultPrompt; запасной вариант берём из C++
     // (ConfigStore::defaultTextPrompt) — копий шаблона в QML нет (P-14).
@@ -2698,6 +2802,8 @@ ApplicationWindow {
                 win.applyTheme()
             } else if (key === "ui.resultLanguages") {
                 win.resultLanguagesRevision++
+            } else if (key.indexOf("audio.") === 0 || key.indexOf("dictation.") === 0) {
+                win.audioRevision++
             }
         }
     }
@@ -2756,6 +2862,19 @@ ApplicationWindow {
         }
         function onFinished(requestId, ok, text, error) {
             win.onOcrFinished(requestId, ok, text, error)
+        }
+    }
+
+    // STT-цепочка: этапы (конвертация/расшифровка) и финальный результат.
+    Connections {
+        target: Stt
+        function onStageChanged(requestId, stage) {
+            if (requestId !== win.pendingSttRequestId || win.sttFileIndex < 0)
+                return
+            win.setSourceState(win.sttFileIndex, stage, "")
+        }
+        function onFinished(requestId, ok, text, error) {
+            win.onSttFinished(requestId, ok, text, error)
         }
     }
 
@@ -3140,7 +3259,7 @@ ApplicationWindow {
                                 ? qsTr("Добавьте профиль во вкладке „Текст“")
                                 : win.inputKind === "image"
                                   ? qsTr("Профили для изображений — во вкладке «Изображения»")
-                                  : qsTr("Профили для этого типа входа ещё не настроены")
+                                  : qsTr("Расшифровка — через провайдера „STT · Handy“ (вкладка «Провайдеры»)")
                         }
                         color: th.faint
                         font.pixelSize: 12

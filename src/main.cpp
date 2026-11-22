@@ -33,6 +33,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#include "audiodevices.h"
 #include "configstore.h"
 #include "chattemplate.h"
 #include "fileservice.h"
@@ -40,6 +41,7 @@
 #include "providerprobe.h"
 #include "requestlog.h"
 #include "secrets.h"
+#include "stt.h"
 #include "tessdata.h"
 #include "translator.h"
 #include "tts.h"
@@ -570,6 +572,93 @@ int runTtsTest(Tts &tts, const QString &text)
     return code;
 }
 
+// --stt-test PATH: расшифровка аудиофайла внешним CLI Handy. Профиль — по
+// audio.sttProviderId (иначе первый type=="handy"); путь/модель/таймаут — из
+// профиля (настройки → провайдеры). Печать STT-OK/STT-FAIL, код 0/4.
+int runSttTest(ConfigStore &config, Stt &stt, const QString &audioPath)
+{
+    const auto fail = [](const QString &error) {
+        std::printf("STT-FAIL: %s\n", qPrintable(error));
+        std::fflush(stdout);
+        return 4;
+    };
+
+    if (audioPath.isEmpty() || !QFileInfo::exists(audioPath))
+        return fail(QStringLiteral("аудиофайл не найден"));
+
+    // Профиль STT: сначала выбранный в разделе настроек «Аудио»
+    // (audio.sttProviderId), иначе первый провайдер type=="handy" — прежнее
+    // поведение. Команда/модель/таймаут живут в профиле провайдера, как у tesseract.
+    const QVariantList providers =
+        config.value(QStringLiteral("providers.profiles"), QVariantList{}).toList();
+    const QString wanted =
+        config.value(QStringLiteral("audio.sttProviderId"), QString()).toString();
+    QVariantMap handy;
+    QVariantMap firstHandy;
+    for (const auto &value : providers) {
+        const QVariantMap map = value.toMap();
+        if (map.value(QStringLiteral("type")).toString() != QLatin1String("handy"))
+            continue;
+        if (firstHandy.isEmpty())
+            firstHandy = map;
+        if (!wanted.isEmpty() && map.value(QStringLiteral("id")).toString() == wanted) {
+            handy = map;
+            break;
+        }
+    }
+    if (handy.isEmpty())
+        handy = firstHandy;
+    if (!wanted.isEmpty() && handy.value(QStringLiteral("id")).toString() != wanted) {
+        std::fprintf(stderr, "STT: профиль «%s» не найден — использую первый профиль Handy\n",
+                     qPrintable(wanted));
+        std::fflush(stderr);
+    }
+    if (handy.isEmpty()) {
+        std::fprintf(stderr, "STT: профиль STT · Handy не найден — использую «handy» из PATH\n");
+        std::fflush(stderr);
+    }
+
+    const int timeout = qBound(1, handy.value(QStringLiteral("timeout"), 300).toInt(), 3600);
+
+    QVariantMap params;
+    params.insert(QStringLiteral("path"), audioPath);
+    params.insert(QStringLiteral("command"), handy.value(QStringLiteral("path")).toString());
+    params.insert(QStringLiteral("model"), handy.value(QStringLiteral("model")).toString());
+    params.insert(QStringLiteral("timeoutSec"), timeout);
+
+    int code = 4;
+    QString requestId;
+    QEventLoop loop;
+    requestId = stt.process(params);
+
+    QObject::connect(&stt, &Stt::finished, &loop,
+                     [&](const QString &id, bool ok, const QString &text,
+                         const QString &error) {
+                         if (id != requestId)
+                             return;
+                         if (ok) {
+                             std::printf("STT-OK: %s\n", text.toUtf8().constData());
+                             code = 0;
+                         } else {
+                             std::printf("STT-FAIL: %s\n", qPrintable(error));
+                             code = 4;
+                         }
+                         std::fflush(stdout);
+                         loop.quit();
+                     });
+
+    // Конвертация + расшифровка: запас сверх таймаута самого запроса.
+    QTimer::singleShot((timeout + 10) * 1000, &loop, [&]() {
+        std::printf("STT-FAIL: таймаут\n");
+        std::fflush(stdout);
+        code = 4;
+        loop.quit();
+    });
+
+    loop.exec();
+    return code;
+}
+
 // --tessdata-download КОД: скачать языковые данные tesseract (best) в каталог
 // приложения. Печать TESSDATA-OK/FAIL, код 0/4, таймаут 300 с.
 int runTessdataDownloadTest(Tessdata &tessdata, const QString &rawCode)
@@ -901,6 +990,17 @@ int main(int argc, char *argv[])
     Tts tts;
     qmlRegisterSingletonInstance("FlexiTranslate", 1, 0, "Tts", &tts);
 
+    // Расшифровка аудиофайлов (STT) внешним CLI Handy: QProcess, как tesseract.
+    // Профиль выбирается ключом audio.sttProviderId, настройки — в профиле
+    // провайдера (command/model/timeout).
+    Stt stt(&requestLog);
+    qmlRegisterSingletonInstance("FlexiTranslate", 1, 0, "Stt", &stt);
+
+    // Аудиоустройства (Qt Multimedia) — комбо «Микрофон»/«Устройство вывода»
+    // в разделе настроек «Аудио». Захват звука — следующий этап.
+    AudioDevices audioDevices;
+    qmlRegisterSingletonInstance("FlexiTranslate", 1, 0, "AudioDevices", &audioDevices);
+
     // Данные Tesseract в каталоге приложения: скачивание tessdata_best и
     // проверка установленных языков (форма «OCR · Tesseract»).
     Tessdata tessdata;
@@ -939,6 +1039,17 @@ int main(int argc, char *argv[])
             return 4;
         }
         return runTtsTest(tts, testArgs.at(ttsTestIndex + 1));
+    }
+
+    // --stt-test PATH: проверка расшифровки аудиофайла (Handy) без UI.
+    const int sttTestIndex = testArgs.indexOf(QStringLiteral("--stt-test"));
+    if (sttTestIndex >= 0) {
+        if (sttTestIndex + 1 >= testArgs.size()) {
+            std::printf("STT-FAIL: не задан путь к аудиофайлу\n");
+            std::fflush(stdout);
+            return 4;
+        }
+        return runSttTest(config, stt, testArgs.at(sttTestIndex + 1));
     }
 
     // --tessdata-download КОД: скачать язык tesseract в каталог приложения.
