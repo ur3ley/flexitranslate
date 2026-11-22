@@ -2,6 +2,35 @@
 
 ## Change Log
 
+### 2026-11-22 — STT через Handy CLI и раздел «Аудио»
+- `src/stt.*` — синглтон `Stt`: `ffmpeg -ac 1 -ar 16000` → WAV, `handy -f <wav> --json`
+  (логи в stderr, результат — JSON в stdout), стадии `convert`/`transcribe`, общий таймаут,
+  `abort`, tmp-файлы в `<tmp>/flexitranslate` 0700 с удалением на всех путях, `failLater`.
+- Тип провайдера `handy` («STT · Handy (Parakeet)», категория `stt`): проверка — бинарь в
+  PATH (`providerprobe.cpp`). Модель берётся из Handy, если поле пустое; иначе `--model <id>`.
+- Главное окно: аудиофайлы больше не «мёртвая ветка» — `processFiles` кладёт
+  `{fileIndex, audio:true}` в очередь, `startStt`/`onSttFinished`, результат в правую панель,
+  статусы «Конвертация…»/«Расшифровка…», `audioReadiness`, отмена через `Stt.abort`.
+- Раздел настроек 4 переименован в **«Аудио»**: «Распознавание речи» (бар профилей `stt` +
+  «Настройки…»), «Озвучка (TTS)» (бар профилей `tts`, выбор пишется в `audio.ttsProviderId` —
+  исправлено «берётся первый `qt-tts`»), «Звук» (микрофон/канал/вывод через `AudioDevices`,
+  громкость, mute, обратная связь), «Кнопка записи» (режим, отмена по Esc).
+- `qml/SttSettingsDialog.qml` — «Настройки распознавания»: языки-чипы (поле `lang` профиля) и
+  `modelLang` (`auto`); открывается из раздела «Аудио» и из формы провайдера категории `stt`.
+- Новые синглтоны: `AudioDevices` (`src/audiodevices.*`, Qt Multimedia, `Multimedia` в CMake) и
+  `Languages` (`src/languages.*`) — таблица языков вынесена из QML в `Config.languages`.
+- Новые ключи: `audio.sttProviderId`, `audio.ttsProviderId`, `audio.micDevice`,
+  `audio.inputChannel`, `audio.outputDevice`, `audio.feedbackVolume`,
+  `audio.muteWhileRecording`, `audio.feedbackEnabled`, `dictation.buttonMode`,
+  `dictation.cancelOnEsc`; пустые значения сохраняют прежнее поведение.
+- Dev-флаг `--stt-test ПУТЬ` (`STT-OK/FAIL`, код 0/4), учитывает `audio.sttProviderId`.
+- Макеты: `design/mockup.html` — менеджер моделей STT (грейды точности/скорости, языки, размер,
+  лицензия, три состояния строки), диалог «Настройки распознавания», раздел «Аудио»; скриншоты
+  `design/*-mockup.png`. Данные — из каталога Handy (73 ASR-модели, WER FLEURS по языкам, ×RTF).
+- Проверено: сборка чистая, `ctest` 1/1, `--stt-test` на 16 кГц/44,1 кГц WAV и mp3 → `STT-OK`,
+  `--tts-test` → `TTS-OK`, qmllint без сообщений, переключение TTS на двух профилях проверено.
+
+
 ### 2026-11-13 — P-16: пресеты параметров по семейству модели
 - Под полем «Температура» (профили текста и изображений): «Рекомендуется для <family>: <знач.>»
   и кнопка «Применить», если значение отличается. Семейство берётся из детекта шаблона (P-02).

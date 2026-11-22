@@ -8,7 +8,30 @@
 - **Лицензия**: GPL-3.0-or-later, код с нуля (не форк crow-translate)
 - **Репозиторий**: приватный, `https://github.com/ur3ley/flexitranslate` (`origin`, `main`)
 
-## Текущее состояние (2026-11-13)
+## Текущее состояние (2026-11-22)
+
+**STT через Handy + раздел «Аудио» (2026-11-22, 2 коммита).** Аудиофайлы расшифровываются
+внешним CLI Handy (`handy-bin 0.10.1`, модель Parakeet Ultra, 25 языков, RU 5,6 % WER):
+синглтон `Stt` (`src/stt.*`) конвертирует вход в WAV 16 кГц mono через `ffmpeg` и запускает
+`handy -f … --json` (логи — stderr, результат — JSON в stdout), стадии «Конвертация…» /
+«Расшифровка…», общий таймаут, отмена, tmp-файлы в `<tmp>/flexitranslate` 0700 с уборкой на
+всех путях. Тип провайдера `handy` («STT · Handy (Parakeet)», `providertypes.cpp`), проверка —
+бинарь `handy` в PATH. В главном окне аудио больше не заглушка: `processFiles` ставит
+`{fileIndex, audio:true}` в очередь, `startStt`/`onSttFinished` пишут результат в правую
+панель, `audioReadiness` даёт понятную ошибку без профиля, отмена — `Stt.abort`. Dev-флаг
+`--stt-test ПУТЬ` (`STT-OK/FAIL`, код 0/4). Раздел настроек 4 — **«Аудио»** (бывшая
+«Диктовка») из четырёх блоков: «Распознавание речи» (бар профилей категории `stt` +
+«Настройки…»), «Озвучка (TTS)» (бар профилей `tts` — исправлен баг «берётся первый
+qt-tts»), «Звук» (микрофон/канал/вывод из `AudioDevices`, громкость, mute, обратная связь)
+и «Кнопка записи» (режим, отмена по Esc). Новые ключи: `audio.sttProviderId`,
+`audio.ttsProviderId`, `audio.micDevice`, `audio.inputChannel`, `audio.outputDevice`,
+`audio.feedbackVolume`, `audio.muteWhileRecording`, `audio.feedbackEnabled`,
+`dictation.buttonMode`, `dictation.cancelOnEsc`; пустое значение = прежнее поведение.
+Диалог `qml/SttSettingsDialog.qml` («Настройки распознавания»: языки-чипы в поле `lang`
+профиля + `modelLang` = `auto`) открывается из блока «Аудио» и из формы провайдера
+(только категория `stt`). Синглтоны `AudioDevices` (`src/audiodevices.*`, Qt Multimedia) и
+`Languages` (`src/languages.*`, таблица языков вместо копий в QML). Захвата с микрофона и
+менеджера моделей STT пока нет — следующие этапы.
 
 **Передача сессии (конец дня 2026-11-13).** Всё сделано и закоммичено локально; `origin/main`
 отстаёт на 8 коммитов — push по команде владельца. Сборка `cmake --build build` и `ctest`
@@ -371,17 +394,22 @@ OpenAI-совместимом транспорте (`/v1beta/openai/chat/complet
 - **Иконка/ярлык**: `assets/icons/*` (SVG + PNG 22–512 + symbolic), `.desktop`, install-правила.
 
 Не подключено (следующие этапы):
-- **STT** (whisper.cpp) для аудио; TTS piper/edge-tts (Qt Speech подключён).
-- Стриминг ответа (`stream:true`); профили задач `audio.*` и их вкладка.
+- **STT-движок в процессе**: сейчас внешний CLI Handy; следующий этап — линковка
+  `transcribe.cpp` (ggml, C API) и менеджер моделей (каталог + скачивание с HuggingFace).
+- **Захват микрофона** и кнопка записи (настройки уже есть, логики нет).
+- TTS piper/edge-tts (Qt Speech подключён), стриминг ответа (`stream:true`),
+  профили задач `audio.*` и их вкладка.
 
 ## Следующий шаг
 
-**OCR/vision подключён** (`src/ocr.*`, синглтон `Ocr`): tesseract через QProcess,
-ИИ-зрение через OpenAI-совместимый `/v1/chat/completions`, tesseract-fallback и
-пост-обработка OCR-текста промптом; очередь картинок в главном окне, этапы
-`vision/tesseract/post`, отмена. **TTS Qt Speech подключён**: провайдер `qt-tts`,
-кнопка «Прослушать перевод», `--tts-test`. Дальше — STT (whisper.cpp), TTS
-piper/edge-tts, стриминг ответа и `audio.*`.
+**STT подключён (черновик, `src/stt.*`)**: расшифровка аудио через CLI Handy
+(`ffmpeg` → WAV 16 кГц mono → `handy -f … --json`), тип провайдера `handy`, очередь аудио
+в главном окне, `--stt-test`. Раздел настроек «Аудио» — выбор провайдеров STT/TTS, звук,
+поведение кнопки записи. Дальше по этапам: **(3)** линковка `transcribe.cpp` вместо CLI
+(ggml, C API, без ffmpeg), **(4)** менеджер моделей STT (каталог Handy + скачивание
+GGUF с HuggingFace, SHA-256; GigaAM v3 как дефолт для русского), **(5)** захват микрофона и
+кнопка записи, **(6)** стриминговый предпросмотр и тайминги слов. Плюс прежняя очередь:
+TTS piper/edge-tts, стриминг ответа, `audio.profiles`.
 
 ## Команды
 
