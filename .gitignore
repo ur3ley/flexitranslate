@@ -30,3 +30,7 @@ scripts/.translate-cache.json
 
 # локальная память агентов OpenCode
 .opencode/
+
+# update package artifacts
+dist/
+*.tar.zst
