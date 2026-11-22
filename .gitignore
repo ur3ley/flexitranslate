@@ -25,5 +25,8 @@ install_manifest.txt
 # отчёты субагентов (локальные заметки, не часть проекта)
 tasks/
 
+# кэш машинных переводов описаний моделей (производный, scripts/gen-stt-models.py)
+scripts/.translate-cache.json
+
 # локальная память агентов OpenCode
 .opencode/

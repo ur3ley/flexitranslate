@@ -30,6 +30,16 @@ Item {
     property var languageCodes: []
     // Config.languages: короткий код и нативное название для шапки и тултипов.
     property var languageTable: []
+    // Активный профиль STT (providers.profiles по audio.sttProviderId);
+    // null — профиля STT нет. Из него подзаголовок «Сейчас: …».
+    property var activeProfile: null
+
+    readonly property bool hasActiveProfile: activeProfile !== null
+    readonly property string activeProfileName: hasActiveProfile
+                                                 ? String(activeProfile.name) : ""
+    readonly property string activeProfileType: hasActiveProfile
+                                                 ? String(activeProfile.type) : ""
+    readonly property bool activeIsLocal: activeProfileType === "transcribecpp"
 
     // Скрываем не больше четырёх колонок; остальные — чип «+N» в шапке.
     readonly property var shownLanguages: languageCodes.slice(0, 4)
@@ -58,6 +68,10 @@ Item {
     }
 
     signal applyRequested(string path)
+    // «Создать локальный профиль»: профиль transcribecpp без модели.
+    signal createProfileRequested()
+    // «Текст» из мини-диалога перевода: перейти в раздел «Текст» настроек.
+    signal openTextSettingsRequested()
     signal closed()
 
     z: 150
@@ -74,6 +88,19 @@ Item {
     // Модель, для которой ждём подтверждения создания профиля.
     property string pendingPath: ""
 
+    // «Доперевести»: сколько описаний без перевода и состояние прогона.
+    property int untranslated: 0
+    property string translationLang: ""
+    property bool translateOpen: false
+    property bool translating: false
+    property int translateDone: 0
+    property int translateTotal: 0
+    property string translateError: ""
+    property string toast: ""
+    // [{ id, label }] — профили из text.profiles для комбо в мини-диалоге.
+    property var textProfileModel: []
+    property int textProfileIndex: 0
+
     // Идентификаторы, которые показываем бейджем «Рекомендуемая».
     readonly property var recommendedIds: ["parakeet-ultra", "gigaam-v3-e2e-ctc"]
 
@@ -81,32 +108,13 @@ Item {
         return dlg.recommendedIds.indexOf(String(id)) >= 0
     }
 
-    // Уровень скорости в «столбиках» (A = 4, A− = 3,5, B+ = 3, B = 2, C+ = 1,5, C = 1).
-    function barsFor(grade) {
-        switch (String(grade)) {
-        case "A": return 4
-        case "A\u2212": return 3.5
-        case "B+": return 3
-        case "B": return 2
-        case "C+": return 1.5
-        case "C": return 1
-        default: return 0
-        }
-    }
-
-    // Ранг точности для сортировки: A — лучший, «—» (нет данных) — в конце.
+    // Ранг точности для сортировки: A+ — лучший, «?»/«—» — в конце.
+    // Порядок — шкала Handy (потолки A/B/C/D/F, подгрейды ×∛2).
     function accuracyRank(grade) {
-        const order = ["A", "A\u2212", "B+", "B", "B\u2212", "C+", "C"]
+        const order = ["A+", "A", "A\u2212", "B+", "B", "B\u2212",
+                       "C+", "C", "C\u2212", "D", "F"]
         const index = order.indexOf(String(grade))
         return index < 0 ? order.length : index
-    }
-
-    // «1,5» — множитель RTF в локали приложения; отрицательное — нет данных.
-    function factor(value, digits) {
-        const number = Number(value)
-        if (!(number >= 0))
-            return "\u2014"
-        return SttModels.formatNumber(number, digits === undefined ? 1 : digits)
     }
 
     // Короткий код колонки: «ru» → «RU», «fil-PH» → «FIL» (как в макете).
@@ -152,15 +160,97 @@ Item {
             return qsTr("Модель не поддерживает язык «%1»").arg(name)
         const wer = Number(SttModels.werFor(String(id), code))
         if (!(wer >= 0))
-            return qsTr("Точность для языка «%1»: нет данных FLEURS").arg(name)
+            return qsTr("Нет замера для языка «%1»").arg(name)
         return qsTr("Точность для языка «%1»: %2 % ошибок (FLEURS)")
             .arg(name).arg(SttModels.formatNumber(wer, 2))
     }
 
-    // Тултип скорости: RTF вместо грейда.
+    // Имя модели по пути: из каталога (совпал path) либо имя файла.
+    function modelNameForPath(path) {
+        const wanted = String(path).trim()
+        if (wanted.length === 0)
+            return ""
+        const all = SttModels.catalog()
+        for (let i = 0; i < all.length; ++i) {
+            if (String(all[i].targetPath) === wanted)
+                return String(all[i].name)
+        }
+        const parts = wanted.split("/")
+        return parts[parts.length - 1]
+    }
+
+    // Что используется сейчас: профиль и его модель (или внешний CLI).
+    readonly property string currentLine: {
+        if (!dlg.hasActiveProfile)
+            return qsTr("Сейчас: профиль STT не выбран")
+        if (dlg.activeIsLocal) {
+            return dlg.activeModelName.length > 0
+                ? qsTr("Сейчас: %1 · %2").arg(dlg.activeProfileName).arg(dlg.activeModelName)
+                : qsTr("Сейчас: %1 · модель не выбрана").arg(dlg.activeProfileName)
+        }
+        return qsTr("Сейчас: %1 (внешний CLI) · модель из приложения %1")
+            .arg(dlg.activeProfileName)
+    }
+
+    // Пояснение для внешнего движка: его модели в наш каталог не попадают.
+    readonly property string currentNote: {
+        if (!dlg.hasActiveProfile || dlg.activeIsLocal)
+            return ""
+        return qsTr("Модели %1 лежат в его кэше и здесь не управляются.")
+            .arg(dlg.activeProfileName)
+    }
+
+    readonly property string activeModelName: dlg.modelNameForPath(dlg.activeModelPath)
+
+    // Профили перевода для комбо: имя текстового профиля + тип провайдера.
+    function buildTextProfiles() {
+        const profiles = Config.value("text.profiles", [])
+        const providers = Config.value("providers.profiles", [])
+        const out = []
+        for (let i = 0; i < profiles.length; ++i) {
+            const profile = profiles[i]
+            let type = ""
+            for (let k = 0; k < providers.length; ++k) {
+                if (String(providers[k].id) === String(profile.providerId)) {
+                    type = String(providers[k].type)
+                    break
+                }
+            }
+            out.push({
+                id: String(profile.id),
+                label: String(profile.name) + (type.length > 0 ? " · " + type : "")
+            })
+        }
+        return out
+    }
+
+    function openTranslateDialog() {
+        dlg.textProfileModel = dlg.buildTextProfiles()
+        dlg.textProfileIndex = 0
+        dlg.translateError = ""
+        dlg.translateOpen = true
+    }
+
+    function startTranslation() {
+        if (dlg.textProfileModel.length === 0)
+            return
+        dlg.translating = true
+        dlg.translateDone = 0
+        dlg.translateTotal = dlg.untranslated
+        dlg.translateError = ""
+        SttModels.translateMissing(String(dlg.textProfileModel[dlg.textProfileIndex].id))
+    }
+
+    // Тултип скорости: время обработки эталонной 30-секундной диктовки.
     function speedTip(model) {
-        return qsTr("Скорость: ×%1 на GPU, ×%2 на CPU")
-            .arg(dlg.factor(model.speedGpu)).arg(dlg.factor(model.speedCpu))
+        const wait = Number(model.waitSeconds)
+        if (!(wait > 0))
+            return qsTr("Скорость: нет данных")
+        const tier = Number(model.speedGpu) > 0 ? qsTr("GPU") : qsTr("CPU")
+        return qsTr("30 с аудио ≈ %1 с на %2 (уровень %3 из 5)")
+            .arg(SttModels.formatNumber(wait, 1))
+            .arg(tier)
+            .arg(Number(model.speedLevel))
     }
 
     // Грейды точности по языковым колонкам — в порядке профиля.
@@ -198,7 +288,8 @@ Item {
         if (dlg.filter === "mine")
             return dlg.knowsAny(model)
         if (dlg.filter === "fast")
-            return model.gradeSpeed === "A" || model.gradeSpeed === "A\u2212"
+            // Уровень 4–5: 30-секундная диктовка обрабатывается быстрее 3 с.
+            return Number(model.speedLevel) >= 4
         if (dlg.filter === "installed")
             return model.installed === true
         return true
@@ -217,7 +308,6 @@ Item {
                 kind: "model",
                 active: model.installed === true && dlg.activeModelPath.length > 0
                         && String(model.path) === dlg.activeModelPath,
-                bars: dlg.barsFor(model.gradeSpeed),
                 knowsMine: dlg.knowsAny(model),
                 grades: dlg.gradesFor(model),
                 // Прочие языки модели — вторая строка колонки «Размер».
@@ -254,9 +344,13 @@ Item {
         rest.sort(compare)
 
         const out = []
+        // Секция «На этом компьютере» видна всегда: ноль установленных — тоже
+        // ответ на вопрос «а что у меня стоит?».
+        out.push({ kind: "section", title: qsTr("НА ЭТОМ КОМПЬЮТЕРЕ"), count: installed.length })
         if (installed.length > 0) {
-            out.push({ kind: "section", title: qsTr("НА ЭТОМ КОМПЬЮТЕРЕ"), count: installed.length })
             Array.prototype.push.apply(out, installed)
+        } else {
+            out.push({ kind: "hint", path: String(SttModels.directory) })
         }
         if (mine.length > 0 || rest.length > 0) {
             out.push({ kind: "section", title: qsTr("ДОСТУПНЫЕ"),
@@ -279,6 +373,8 @@ Item {
         dlg.refreshRows()
         dlg.diskUsed = SttModels.installedBytes()
         dlg.diskFree = SttModels.freeBytes()
+        dlg.untranslated = SttModels.untranslatedCount()
+        dlg.translationLang = SttModels.translationTarget()
     }
 
     // Только список строк (поиск/фильтр): статистика каталога не меняется.
@@ -373,6 +469,27 @@ Item {
             if (dlg.open)
                 dlg.refresh()
         }
+
+        function onTranslateProgress(done, total) {
+            dlg.translating = true
+            dlg.translateDone = done
+            dlg.translateTotal = total
+        }
+
+        function onTranslateFinished(ok, translated, failed, error) {
+            dlg.translating = false
+            dlg.translateOpen = false
+            dlg.untranslated = SttModels.untranslatedCount()
+            dlg.translateError = ok ? "" : String(error)
+            dlg.toast = ok
+                ? qsTr("Переведено %1, ошибок %2").arg(translated).arg(failed)
+                : (String(error) === qsTr("перевод отменён")
+                   ? qsTr("Остановлено: переведено %1, ошибок %2").arg(translated).arg(failed)
+                   : qsTr("Перевод не выполнен: %1").arg(error))
+            toastTimer.restart()
+            if (dlg.open)
+                dlg.refresh()
+        }
     }
 
     Shortcut {
@@ -433,6 +550,56 @@ Item {
                             text: qsTr("Скачиваются с Hugging Face, проверяются по SHA-256. Работают локально.")
                             color: dlg.theme.dim
                             font.pixelSize: 11
+                            elide: Text.ElideRight
+                        }
+
+                        // Что используется сейчас — видно всегда, до списка.
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: dlg.currentLine
+                                color: dlg.theme.text
+                                font.pixelSize: 11
+                                elide: Text.ElideRight
+                            }
+
+                            Rectangle {
+                                visible: !dlg.hasActiveProfile
+                                Layout.preferredHeight: 22
+                                implicitWidth: createProfileLabel.implicitWidth + 18
+                                radius: 7
+                                color: createProfileHover.hovered ? dlg.theme.accentSoft
+                                                                  : dlg.theme.panel2
+                                border.color: dlg.theme.line
+
+                                Text {
+                                    id: createProfileLabel
+                                    anchors.centerIn: parent
+                                    text: qsTr("Создать локальный профиль")
+                                    color: dlg.theme.text
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                }
+
+                                HoverHandler { id: createProfileHover }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: dlg.createProfileRequested()
+                                }
+                            }
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            visible: dlg.currentNote.length > 0
+                            text: dlg.currentNote
+                            color: dlg.theme.faint
+                            font.pixelSize: 10
                             elide: Text.ElideRight
                         }
                     }
@@ -724,7 +891,7 @@ Item {
 
                                 ToolTip.visible: scaleHover.hovered
                                 ToolTip.delay: 300
-                                ToolTip.text: qsTr("Грейды моделей\nТочность — WER на FLEURS для языка колонки: A < 5 %; A− 5,0–5,9; B+ 6,0–7,4; B 7,5–9,9; B− 10–14,9; C+ 15–24,9; C ≥ 25.\nСкорость — ×RTF на GPU: A ≥ 25; A− 15–24,9; B+ 8–14,9; B 3–7,9; C+ 1,5–2,9; C < 1,5.")
+                                ToolTip.text: qsTr("Оценка точности: A ≤ 5 %, B ≤ 10 %, C ≤ 20 %, D ≤ 30 % ошибок (FLEURS); +/− — шаг ∛2.\nСкорость — время на 30 с диктовки, 5 полосок = быстрее 1,5 с.")
                             }
                         }
                     }
@@ -749,11 +916,14 @@ Item {
 
                         readonly property bool isSection: modelData.kind === "section"
                         readonly property bool isLabel: modelData.kind === "label"
-                        readonly property bool isDownloading: !isSection && !isLabel
+                        readonly property bool isHint: modelData.kind === "hint"
+                        readonly property bool isDownloading: !isSection && !isLabel && !isHint
                                                              && modelData.downloading === true
 
                         width: modelList.width
-                        height: isSection ? 26 : (isLabel ? 22 : (isDownloading ? 82 : 64))
+                        height: isSection ? 26
+                                : (isLabel ? 22
+                                           : (isHint ? 38 : (isDownloading ? 82 : 64)))
 
                         // ---- секция ----
                         RowLayout {
@@ -809,10 +979,35 @@ Item {
                             Item { Layout.fillWidth: true }
                         }
 
+                        // ---- пусто: моделей нет, показываем, куда они качаются ----
+                        RowLayout {
+                            visible: rowItem.isHint
+                            anchors.fill: parent
+                            anchors.leftMargin: 16
+                            anchors.rightMargin: 6
+                            spacing: 6
+
+                            Text {
+                                Layout.fillWidth: true
+                                Layout.leftMargin: 18
+                                text: qsTr("Модели не скачаны. Выберите модель ниже и нажмите «Скачать» — файл сохранится в %1")
+                                      .arg(String(rowItem.modelData.path))
+                                color: dlg.theme.faint
+                                font.pixelSize: 12
+                                elide: Text.ElideMiddle
+                            }
+
+                            ToolTip.visible: hintHover.hovered
+                            ToolTip.delay: 400
+                            ToolTip.text: String(rowItem.modelData.path)
+
+                            HoverHandler { id: hintHover }
+                        }
+
                         // ---- строка модели ----
                         Rectangle {
                             id: rowBg
-                            visible: !rowItem.isSection && !rowItem.isLabel
+                            visible: !rowItem.isSection && !rowItem.isLabel && !rowItem.isHint
                             anchors.fill: parent
                             anchors.leftMargin: 2
                             anchors.rightMargin: 2
@@ -893,16 +1088,22 @@ Item {
                                         elide: Text.ElideRight
                                     }
 
-                                    // описание — одна строка; русское, если есть
+                                    // описание — одна строка; перевод выбирает SttModels
+                                    // (JSON → кэш → оригинал), машину не помечаем
+                                    // визуально, только в тултипе.
                                     Text {
                                         Layout.fillWidth: true
                                         Layout.minimumWidth: 0
-                                        text: String(rowItem.modelData.descriptionRu).length > 0
-                                              ? String(rowItem.modelData.descriptionRu)
-                                              : String(rowItem.modelData.description)
+                                        text: String(rowItem.modelData.displayDescription)
                                         color: dlg.theme.faint
                                         font.pixelSize: 11
                                         elide: Text.ElideRight
+
+                                        HoverHandler { id: descriptionHover }
+                                        ToolTip.visible: descriptionHover.hovered
+                                                         && rowItem.modelData.descriptionMachine === true
+                                        ToolTip.delay: 600
+                                        ToolTip.text: qsTr("машинный перевод")
                                     }
 
                                     // прогресс загрузки
@@ -912,7 +1113,11 @@ Item {
                                         spacing: 8
 
                                         Rectangle {
+                                            // Колонка имени узкая (после под-колонки
+                                            // бейджей) — полоса тянется, а не режет текст.
+                                            Layout.fillWidth: true
                                             Layout.preferredWidth: 240
+                                            Layout.minimumWidth: 40
                                             Layout.preferredHeight: 4
                                             radius: 2
                                             color: dlg.theme.line
@@ -927,6 +1132,7 @@ Item {
                                         }
 
                                         Text {
+                                            Layout.maximumWidth: 130
                                             text: rowItem.modelData.queued === true
                                                   ? qsTr("в очереди")
                                                   : (SttModels.formatBytes(rowItem.modelData.downloadedBytes)
@@ -935,6 +1141,7 @@ Item {
                                                      + Math.round((rowItem.modelData.progress || 0) * 100) + " %")
                                             color: dlg.theme.dim
                                             font.pixelSize: 11
+                                            elide: Text.ElideRight
                                         }
 
                                         Item { Layout.fillWidth: true }
@@ -955,8 +1162,29 @@ Item {
                                         anchors.verticalCenter: parent.verticalCenter
                                         spacing: 4
 
+                                        // «Активна» — модель именно того профиля, что
+                                        // выбран сейчас (радио тоже заполнено).
                                         Rectangle {
-                                            visible: dlg.isRecommended(rowItem.modelData.id)
+                                            visible: rowItem.modelData.active === true
+                                            height: 18
+                                            implicitWidth: activeBadgeLabel.implicitWidth + 12
+                                            radius: 6
+                                            color: dlg.theme.accent
+                                            border.color: dlg.theme.accent
+
+                                            Text {
+                                                id: activeBadgeLabel
+                                                anchors.centerIn: parent
+                                                text: qsTr("Активна")
+                                                color: "#ffffff"
+                                                font.pixelSize: 10
+                                                font.bold: true
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            visible: rowItem.modelData.active !== true
+                                                     && dlg.isRecommended(rowItem.modelData.id)
                                             height: 18
                                             implicitWidth: recommendedLabel.implicitWidth + 12
                                             radius: 6
@@ -1022,6 +1250,9 @@ Item {
                                                 color: String(rowItem.modelData.grades
                                                               && rowItem.modelData.grades[gradeCell.index])
                                                        === "\u2014"
+                                                       || String(rowItem.modelData.grades
+                                                                 && rowItem.modelData.grades[gradeCell.index])
+                                                       === "?"
                                                        ? dlg.theme.faint : dlg.theme.dim
                                                 font.pixelSize: 10
                                                 font.bold: true
@@ -1043,62 +1274,44 @@ Item {
                                     Layout.preferredHeight: 1
                                 }
 
-                                // ---- скорость: грейд + полоски ----
-                                RowLayout {
+                                // ---- скорость: только полоски, 5 сегментов ----
+                                // Буквы у скорости в Handy нет: уровень — сколько
+                                // порогов [1,5; 3; 5; 10; 20] с проходит 30-секундная
+                                // диктовка (speedLevel из каталога).
+                                Item {
                                     Layout.preferredWidth: dlg.speedColumnWidth
                                     Layout.preferredHeight: 20
-                                    spacing: 4
-
-                                    Rectangle {
-                                        Layout.preferredWidth: 26
-                                        Layout.preferredHeight: 18
-                                        radius: 5
-                                        color: dlg.theme.text
-                                        border.color: dlg.theme.text
-
-                                        Text {
-                                            anchors.centerIn: parent
-                                            text: String(rowItem.modelData.gradeSpeed)
-                                            color: dlg.theme.panel
-                                            font.pixelSize: 10
-                                            font.bold: true
-                                        }
-                                    }
 
                                     Row {
-                                        Layout.alignment: Qt.AlignVCenter
-                                        spacing: 2
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        spacing: 3
 
                                         Repeater {
-                                            model: 4
+                                            model: 5
 
                                             delegate: Item {
-                                                id: barItem
+                                                id: speedBar
                                                 required property int index
 
-                                                width: 3
-                                                height: 12
+                                                width: 4
+                                                height: 6 + speedBar.index * 2
 
                                                 Rectangle {
-                                                    anchors.bottom: parent.bottom
-                                                    width: parent.width
-                                                    height: parent.height
+                                                    anchors.fill: parent
+                                                    radius: 1
                                                     color: dlg.theme.line
                                                 }
 
                                                 Rectangle {
-                                                    anchors.bottom: parent.bottom
-                                                    width: parent.width
-                                                    height: Math.round(parent.height
-                                                                       * Math.max(0, Math.min(1,
-                                                                           rowItem.modelData.bars - barItem.index)))
-                                                    color: dlg.theme.dim
+                                                    anchors.fill: parent
+                                                    radius: 1
+                                                    visible: speedBar.index
+                                                             < Number(rowItem.modelData.speedLevel)
+                                                    color: dlg.theme.text
                                                 }
                                             }
                                         }
                                     }
-
-                                    Item { Layout.fillWidth: true }
 
                                     HoverHandler { id: speedHover }
 
@@ -1138,169 +1351,234 @@ Item {
 
                                     Text {
                                         Layout.fillWidth: true
+                                        visible: rowItem.modelData.corrupted !== true
                                         text: String(rowItem.modelData.license)
                                         color: dlg.theme.faint
                                         font.pixelSize: 9
                                         elide: Text.ElideRight
                                     }
+
+                                    // Файл на месте, но размер не как в каталоге.
+                                    Text {
+                                        Layout.fillWidth: true
+                                        visible: rowItem.modelData.corrupted === true
+                                        text: qsTr("повреждена")
+                                        color: dlg.theme.warn
+                                        font.pixelSize: 9
+                                        elide: Text.ElideRight
+
+                                        HoverHandler { id: corruptedHover }
+                                        ToolTip.visible: corruptedHover.hovered
+                                        ToolTip.delay: 400
+                                        ToolTip.text: qsTr("Размер файла не совпадает с каталогом: файл повреждён, скачайте его заново")
+                                    }
                                 }
 
                                 // ---- действия ----
-                                RowLayout {
+                                // Установленная модель: «✓ Установлена» отдельной
+                                // строкой, под ней «Использовать»/корзина — в одну
+                                // колонку 130 px три элемента не влезают.
+                                Item {
                                     Layout.preferredWidth: dlg.actionColumnWidth
-                                    Layout.preferredHeight: 28
+                                    Layout.preferredHeight: 56
                                     Layout.alignment: Qt.AlignVCenter
-                                    spacing: 6
 
-                                    Item { Layout.fillWidth: true }
+                                    ColumnLayout {
+                                        visible: rowItem.modelData.installed === true
+                                                 && !rowItem.isDownloading
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        spacing: 2
 
-                                    Rectangle {
-                                        id: cancelButton
-                                        visible: rowItem.isDownloading
-                                        Layout.preferredHeight: 28
-                                        implicitWidth: cancelLabel.implicitWidth + 20
-                                        radius: 8
-                                        color: cancelHover.hovered ? dlg.theme.panel : "transparent"
-                                        border.color: dlg.theme.line
+                                        Rectangle {
+                                            Layout.alignment: Qt.AlignRight
+                                            Layout.preferredHeight: 22
+                                            implicitWidth: installedRow.implicitWidth + 16
+                                            radius: 7
+                                            color: "transparent"
+                                            border.color: dlg.theme.line
 
-                                        Text {
-                                            id: cancelLabel
-                                            anchors.centerIn: parent
-                                            text: qsTr("Отмена")
-                                            color: dlg.theme.dim
-                                            font.pixelSize: 11
-                                            font.bold: true
-                                        }
+                                            RowLayout {
+                                                id: installedRow
+                                                anchors.centerIn: parent
+                                                spacing: 4
 
-                                        HoverHandler { id: cancelHover }
+                                                Text {
+                                                    text: "\u2713"
+                                                    color: dlg.theme.dim
+                                                    font.pixelSize: 10
+                                                    font.bold: true
+                                                }
 
-                                        MouseArea {
-                                            anchors.fill: parent
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: SttModels.cancel(String(rowItem.modelData.id))
-                                        }
-                                    }
-
-                                    Rectangle {
-                                        id: useButton
-                                        visible: !rowItem.isDownloading
-                                                 && rowItem.modelData.installed === true
-                                                 && rowItem.modelData.active !== true
-                                        Layout.preferredHeight: 28
-                                        implicitWidth: useLabel.implicitWidth + 20
-                                        radius: 8
-                                        color: useHover.hovered ? dlg.theme.accentSoft : dlg.theme.panel2
-                                        border.color: dlg.theme.line
-
-                                        Text {
-                                            id: useLabel
-                                            anchors.centerIn: parent
-                                            text: qsTr("Использовать")
-                                            color: dlg.theme.text
-                                            font.pixelSize: 11
-                                            font.bold: true
-                                        }
-
-                                        HoverHandler { id: useHover }
-
-                                        MouseArea {
-                                            anchors.fill: parent
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: dlg.requestApply(String(rowItem.modelData.path))
-                                        }
-                                    }
-
-                                    Rectangle {
-                                        id: trashButton
-                                        visible: !rowItem.isDownloading
-                                                 && rowItem.modelData.installed === true
-                                        Layout.preferredWidth: 28
-                                        Layout.preferredHeight: 28
-                                        radius: 8
-                                        color: trashHover.hovered ? dlg.theme.panel2 : "transparent"
-
-                                        // корзина: крышка, ручка и корпус
-                                        Item {
-                                            anchors.centerIn: parent
-                                            width: 15
-                                            height: 15
-
-                                            readonly property color glyphColor: trashHover.hovered
-                                                                               ? dlg.theme.danger
-                                                                               : dlg.theme.faint
-
-                                            Rectangle {
-                                                x: 0
-                                                y: 3
-                                                width: 15
-                                                height: 1.4
-                                                radius: 0.7
-                                                color: parent.glyphColor
-                                            }
-
-                                            Rectangle {
-                                                x: 5
-                                                y: 1
-                                                width: 5
-                                                height: 1.4
-                                                radius: 0.7
-                                                color: parent.glyphColor
-                                            }
-
-                                            Rectangle {
-                                                x: 1.5
-                                                y: 5.5
-                                                width: 12
-                                                height: 9
-                                                radius: 1.5
-                                                color: "transparent"
-                                                border.width: 1.2
-                                                border.color: parent.glyphColor
+                                                Text {
+                                                    text: qsTr("Установлена")
+                                                    color: dlg.theme.dim
+                                                    font.pixelSize: 10
+                                                }
                                             }
                                         }
 
-                                        HoverHandler { id: trashHover }
+                                        RowLayout {
+                                            Layout.alignment: Qt.AlignRight
+                                            spacing: 6
 
-                                        MouseArea {
-                                            anchors.fill: parent
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: SttModels.remove(String(rowItem.modelData.id),
-                                                                        String(rowItem.modelData.quant))
+                                            Rectangle {
+                                                id: useButton
+                                                visible: rowItem.modelData.active !== true
+                                                Layout.preferredHeight: 28
+                                                implicitWidth: useLabel.implicitWidth + 20
+                                                radius: 8
+                                                color: useHover.hovered ? dlg.theme.accentSoft
+                                                                        : dlg.theme.panel2
+                                                border.color: dlg.theme.line
+
+                                                Text {
+                                                    id: useLabel
+                                                    anchors.centerIn: parent
+                                                    text: qsTr("Использовать")
+                                                    color: dlg.theme.text
+                                                    font.pixelSize: 11
+                                                    font.bold: true
+                                                }
+
+                                                HoverHandler { id: useHover }
+
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: dlg.requestApply(String(rowItem.modelData.path))
+                                                }
+                                            }
+
+                                            Rectangle {
+                                                id: trashButton
+                                                Layout.preferredWidth: 28
+                                                Layout.preferredHeight: 28
+                                                radius: 8
+                                                color: trashHover.hovered ? dlg.theme.panel2
+                                                                          : "transparent"
+
+                                                // корзина: крышка, ручка и корпус
+                                                Item {
+                                                    anchors.centerIn: parent
+                                                    width: 15
+                                                    height: 15
+
+                                                    readonly property color glyphColor: trashHover.hovered
+                                                                                       ? dlg.theme.danger
+                                                                                       : dlg.theme.faint
+
+                                                    Rectangle {
+                                                        x: 0
+                                                        y: 3
+                                                        width: 15
+                                                        height: 1.4
+                                                        radius: 0.7
+                                                        color: parent.glyphColor
+                                                    }
+
+                                                    Rectangle {
+                                                        x: 5
+                                                        y: 1
+                                                        width: 5
+                                                        height: 1.4
+                                                        radius: 0.7
+                                                        color: parent.glyphColor
+                                                    }
+
+                                                    Rectangle {
+                                                        x: 1.5
+                                                        y: 5.5
+                                                        width: 12
+                                                        height: 9
+                                                        radius: 1.5
+                                                        color: "transparent"
+                                                        border.width: 1.2
+                                                        border.color: parent.glyphColor
+                                                    }
+                                                }
+
+                                                HoverHandler { id: trashHover }
+
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: SttModels.remove(String(rowItem.modelData.id),
+                                                                                String(rowItem.modelData.quant))
+                                                }
+
+                                                ToolTip.visible: trashHover.hovered
+                                                ToolTip.delay: 500
+                                                ToolTip.text: qsTr("Удалить модель")
+                                            }
                                         }
-
-                                        ToolTip.visible: trashHover.hovered
-                                        ToolTip.delay: 500
-                                        ToolTip.text: qsTr("Удалить модель")
                                     }
 
-                                    Rectangle {
-                                        id: downloadButton
-                                        visible: !rowItem.isDownloading
-                                                 && rowItem.modelData.installed !== true
-                                        Layout.preferredHeight: 28
-                                        implicitWidth: downloadLabel.implicitWidth + 22
-                                        radius: 8
-                                        color: downloadHover.hovered ? dlg.theme.accentSoft
-                                                                     : dlg.theme.panel2
-                                        border.color: dlg.theme.line
+                                    // Не установлена или идёт загрузка.
+                                    RowLayout {
+                                        visible: rowItem.modelData.installed !== true
+                                                 || rowItem.isDownloading
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        spacing: 6
 
-                                        Text {
-                                            id: downloadLabel
-                                            anchors.centerIn: parent
-                                            text: rowItem.modelData.hasPartial === true
-                                                  ? qsTr("Продолжить") : qsTr("Скачать")
-                                            color: dlg.theme.text
-                                            font.pixelSize: 11
-                                            font.bold: true
+                                        Rectangle {
+                                            id: cancelButton
+                                            visible: rowItem.isDownloading
+                                            Layout.preferredHeight: 28
+                                            implicitWidth: cancelLabel.implicitWidth + 20
+                                            radius: 8
+                                            color: cancelHover.hovered ? dlg.theme.panel : "transparent"
+                                            border.color: dlg.theme.line
+
+                                            Text {
+                                                id: cancelLabel
+                                                anchors.centerIn: parent
+                                                text: qsTr("Отмена")
+                                                color: dlg.theme.dim
+                                                font.pixelSize: 11
+                                                font.bold: true
+                                            }
+
+                                            HoverHandler { id: cancelHover }
+
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: SttModels.cancel(String(rowItem.modelData.id))
+                                            }
                                         }
 
-                                        HoverHandler { id: downloadHover }
+                                        Rectangle {
+                                            id: downloadButton
+                                            visible: !rowItem.isDownloading
+                                            Layout.preferredHeight: 28
+                                            implicitWidth: downloadLabel.implicitWidth + 22
+                                            radius: 8
+                                            color: downloadHover.hovered ? dlg.theme.accentSoft
+                                                                         : dlg.theme.panel2
+                                            border.color: dlg.theme.line
 
-                                        MouseArea {
-                                            anchors.fill: parent
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: SttModels.download(String(rowItem.modelData.id),
-                                                                          String(rowItem.modelData.quant))
+                                            Text {
+                                                id: downloadLabel
+                                                anchors.centerIn: parent
+                                                text: rowItem.modelData.corrupted === true
+                                                      ? qsTr("Скачать заново")
+                                                      : (rowItem.modelData.hasPartial === true
+                                                         ? qsTr("Продолжить") : qsTr("Скачать"))
+                                                color: dlg.theme.text
+                                                font.pixelSize: 11
+                                                font.bold: true
+                                            }
+
+                                            HoverHandler { id: downloadHover }
+
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: SttModels.download(String(rowItem.modelData.id),
+                                                                              String(rowItem.modelData.quant))
+                                            }
                                         }
                                     }
                                 }
@@ -1345,7 +1623,65 @@ Item {
                         elide: Text.ElideRight
                     }
 
+                    // Тост о результате прогона.
+                    Text {
+                        visible: dlg.toast.length > 0
+                        text: dlg.toast
+                        color: dlg.theme.dim
+                        font.pixelSize: 11
+                        elide: Text.ElideRight
+
+                        Timer {
+                            id: toastTimer
+                            interval: 6000
+                            onTriggered: dlg.toast = ""
+                        }
+                    }
+
                     Item { Layout.fillWidth: true }
+
+                    // «Доперевести»: видна всегда, подпись со счётчиком.
+                    Rectangle {
+                        id: translateButton
+                        readonly property bool canTranslate: dlg.untranslated > 0
+                                                           && !dlg.translating
+                        implicitWidth: translateLabel.implicitWidth + 24
+                        implicitHeight: 28
+                        radius: 8
+                        color: canTranslate && translateHover.hovered ? dlg.theme.accentSoft
+                                                                      : "transparent"
+                        border.color: dlg.theme.line
+                        opacity: canTranslate ? 1.0 : 0.55
+
+                        Text {
+                            id: translateLabel
+                            anchors.centerIn: parent
+                            text: qsTr("Доперевести") + (dlg.untranslated > 0
+                                                         ? " (" + dlg.untranslated + ")" : "")
+                            color: translateButton.canTranslate ? dlg.theme.text
+                                                                : dlg.theme.faint
+                            font.pixelSize: 11
+                            font.bold: true
+                        }
+
+                        HoverHandler { id: translateHover }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            enabled: translateButton.canTranslate
+                            cursorShape: translateButton.canTranslate
+                                         ? Qt.PointingHandCursor : Qt.ArrowCursor
+                            onClicked: dlg.openTranslateDialog()
+                        }
+
+                        ToolTip.visible: translateHover.hovered
+                        ToolTip.delay: 500
+                        ToolTip.text: dlg.untranslated > 0
+                                      ? qsTr("Перевести недостающие описания через выбранный профиль")
+                                      : (dlg.translationLang === "en"
+                                         ? qsTr("Описания уже на английском")
+                                         : qsTr("Все описания переведены"))
+                    }
 
                     Rectangle {
                         implicitWidth: closeLabel.implicitWidth + 34
@@ -1451,6 +1787,229 @@ Item {
                     }
                 }
             }
+            // ---- мини-диалог «Доперевести» ----
+            Rectangle {
+                anchors.fill: parent
+                color: "#00000066"
+                visible: dlg.translateOpen
+                z: 10
+
+                MouseArea { anchors.fill: parent }
+
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: Math.min(460, parent.width - 48)
+                    height: translateContent.implicitHeight + 32
+                    radius: 12
+                    color: dlg.theme.panel
+                    border.color: dlg.theme.line
+                    z: 1
+
+                    ColumnLayout {
+                        id: translateContent
+                        anchors.fill: parent
+                        anchors.margins: 16
+                        spacing: 10
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: qsTr("Доперевести описания")
+                            color: dlg.theme.text
+                            font.pixelSize: 14
+                            font.bold: true
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            visible: dlg.textProfileModel.length > 0
+                            text: dlg.untranslated > 0
+                                  ? qsTr("Перевести %1 описаний").arg(dlg.untranslated)
+                                  : qsTr("Все описания переведены")
+                            color: dlg.theme.dim
+                            font.pixelSize: 11
+                        }
+
+                        ThemedCombo {
+                            id: translateProfileCombo
+                            Layout.fillWidth: true
+                            visible: dlg.textProfileModel.length > 0 && !dlg.translating
+                            theme: dlg.theme
+                            model: dlg.textProfileModel.map(function (profile) {
+                                return profile.label
+                            })
+                            labels: model
+                            onActivated: (index) => dlg.textProfileIndex = index
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            visible: dlg.textProfileModel.length === 0
+                            text: qsTr("Нет профилей перевода. Добавьте в «Тексте» (например, Lingva или LibreTranslate)")
+                            color: dlg.theme.dim
+                            font.pixelSize: 12
+                            wrapMode: Text.WordWrap
+                        }
+
+                        // Прогресс: 12 / 73 и полоса.
+                        RowLayout {
+                            Layout.fillWidth: true
+                            visible: dlg.translating
+                            spacing: 10
+
+                            Text {
+                                text: dlg.translateDone + " / " + dlg.translateTotal
+                                color: dlg.theme.text
+                                font.pixelSize: 11
+                                font.bold: true
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 4
+                                radius: 2
+                                color: dlg.theme.line
+
+                                Rectangle {
+                                    width: parent.width * (dlg.translateTotal > 0
+                                                           ? Math.min(1, dlg.translateDone / dlg.translateTotal)
+                                                           : 0)
+                                    height: parent.height
+                                    radius: 2
+                                    color: dlg.theme.accent
+                                }
+                            }
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            visible: dlg.translateError.length > 0
+                            text: dlg.translateError
+                            color: dlg.theme.warn
+                            font.pixelSize: 11
+                            wrapMode: Text.WordWrap
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            Item { Layout.fillWidth: true }
+
+                            // Нет профилей — переход в раздел «Текст».
+                            Rectangle {
+                                visible: dlg.textProfileModel.length === 0
+                                implicitWidth: openTextLabel.implicitWidth + 24
+                                implicitHeight: 30
+                                radius: 8
+                                color: openTextHover.hovered ? dlg.theme.accent : dlg.theme.panel2
+                                border.color: dlg.theme.line
+
+                                Text {
+                                    id: openTextLabel
+                                    anchors.centerIn: parent
+                                    text: qsTr("Текст")
+                                    color: dlg.theme.text
+                                    font.pixelSize: 11
+                                    font.bold: true
+                                }
+
+                                HoverHandler { id: openTextHover }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        dlg.translateOpen = false
+                                        dlg.openTextSettingsRequested()
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                visible: dlg.textProfileModel.length > 0 && !dlg.translating
+                                         && dlg.untranslated > 0
+                                implicitWidth: startTranslateLabel.implicitWidth + 24
+                                implicitHeight: 30
+                                radius: 8
+                                color: startTranslateHover.hovered ? Qt.lighter(dlg.theme.accent, 1.1)
+                                                                   : dlg.theme.accent
+
+                                Text {
+                                    id: startTranslateLabel
+                                    anchors.centerIn: parent
+                                    text: qsTr("Перевести")
+                                    color: "#ffffff"
+                                    font.pixelSize: 11
+                                    font.bold: true
+                                }
+
+                                HoverHandler { id: startTranslateHover }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: dlg.startTranslation()
+                                }
+                            }
+
+                            Rectangle {
+                                visible: dlg.translating
+                                implicitWidth: cancelTranslateLabel.implicitWidth + 24
+                                implicitHeight: 30
+                                radius: 8
+                                color: cancelTranslateHover.hovered ? dlg.theme.panel2 : "transparent"
+                                border.color: dlg.theme.line
+
+                                Text {
+                                    id: cancelTranslateLabel
+                                    anchors.centerIn: parent
+                                    text: qsTr("Отменить")
+                                    color: dlg.theme.dim
+                                    font.pixelSize: 11
+                                    font.bold: true
+                                }
+
+                                HoverHandler { id: cancelTranslateHover }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: SttModels.cancelTranslation()
+                                }
+                            }
+
+                            Rectangle {
+                                implicitWidth: closeTranslateLabel.implicitWidth + 24
+                                implicitHeight: 30
+                                radius: 8
+                                color: closeTranslateHover.hovered ? dlg.theme.panel2 : "transparent"
+                                border.color: dlg.theme.line
+
+                                Text {
+                                    id: closeTranslateLabel
+                                    anchors.centerIn: parent
+                                    text: qsTr("Закрыть")
+                                    color: dlg.theme.dim
+                                    font.pixelSize: 11
+                                }
+
+                                HoverHandler { id: closeTranslateHover }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        if (dlg.translating)
+                                            SttModels.cancelTranslation()
+                                        dlg.translateOpen = false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
         }
     }
 }

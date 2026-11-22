@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sttmodels.h"
 
+#include "configstore.h"
+#include "languages.h"
+#include "translator.h"
+
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -12,11 +16,14 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRegularExpression>
+#include <QSet>
 #include <QStandardPaths>
 #include <QStorageInfo>
+#include <QTimer>
 #include <QUrl>
 
 #include <algorithm>
+#include <cmath>
 
 namespace {
 
@@ -47,10 +54,25 @@ bool isRussianCode(const QString &code)
     return primarySubtag(code) == QLatin1String("ru");
 }
 
-// «A−» и «—» — типографика макета: минус U+2212, длинное тире.
+// «—», «?» и «−» — типографика Handy: длинное тире, вопросительный знак для
+// языка без замера, настоящий минус U+2212 в подгрейде (A−, а не A-).
 const QString kNoGrade = QStringLiteral("\u2014");
-const QString kAMinus = QStringLiteral("A\u2212");
-const QString kCMinus = QStringLiteral("C+");
+const QString kNoMeasurement = QStringLiteral("?");
+const QString kMinus = QStringLiteral("\u2212");
+
+// Полоски скорости: сколько порогов обработки 30-секундной диктовки пройдено.
+int speedLevelForWait(double wait)
+{
+    static const double cutoffs[] = {1.5, 3.0, 5.0, 10.0, 20.0};
+    if (!(wait > 0.0))
+        return 0;
+    int level = 0;
+    for (double cutoff : cutoffs) {
+        if (wait < cutoff)
+            ++level;
+    }
+    return level;
+}
 
 } // namespace
 
@@ -204,47 +226,62 @@ QString SttModels::pathFor(const QString &id, const QString &quant) const
 
 bool SttModels::isInstalled(const QString &id, const QString &quant) const
 {
-    const QString path = pathFor(id, quant);
-    if (path.isEmpty())
+    const ModelInfo *model = modelById(id.trimmed());
+    if (model == nullptr)
         return false;
-    const QFileInfo info(path);
-    return info.isFile() && info.size() > 0;
+    const QString resolved = resolveQuant(*model, quant);
+    if (resolved.isEmpty())
+        return false;
+    const QFileInfo info(QDir(directory()).filePath(model->id + QLatin1Char('-') + resolved
+                                                     + QStringLiteral(".gguf")));
+    if (!info.isFile() || info.size() <= 0)
+        return false;
+    // Файл другого размера — недокачанный/битый: установленной не считаем,
+    // чтобы «Скачать» заменил его заново.
+    const qint64 expected = model->files.value(resolved).size;
+    return expected <= 0 || info.size() == expected;
 }
 
 QString SttModels::gradeForWer(double wer)
 {
     if (wer < 0)
         return kNoGrade;
-    if (wer < 5.0)
-        return QStringLiteral("A");
-    if (wer < 6.0)
-        return kAMinus;
-    if (wer < 7.5)
-        return QStringLiteral("B+");
-    if (wer < 10.0)
-        return QStringLiteral("B");
-    if (wer < 15.0)
-        return QStringLiteral("B\u2212");
-    if (wer < 25.0)
-        return kCMinus;
-    return QStringLiteral("C");
+
+    // Порт 1:1 из @handy-computer/models 0.2.3 (recommendations.js):
+    // потолки A 5 %, B 10 %, C 20 %, D 30 %; подгрейд — шаг ∛2 от потолка.
+    constexpr double step = 1.2599210498948732; // std::cbrt(2)
+    if (wer >= 30.0)
+        return QStringLiteral("F");
+    if (wer >= 20.0)
+        return QStringLiteral("D");
+
+    struct Band {
+        const char *letter;
+        double ceiling;
+    };
+    static const Band bands[] = {{"A", 5.0}, {"B", 10.0}, {"C", 20.0}};
+    for (const Band &band : bands) {
+        if (wer >= band.ceiling)
+            continue;
+        const QString letter = QString::fromLatin1(band.letter);
+        if (wer < band.ceiling / (step * step))
+            return letter + QLatin1Char('+');
+        if (wer < band.ceiling / step)
+            return letter;
+        return letter + kMinus;
+    }
+    return kNoGrade;
 }
 
-QString SttModels::gradeForRtf(double rtf)
+double SttModels::waitSecondsFor(const ModelInfo &model)
 {
-    if (rtf < 0)
-        return kNoGrade;
-    if (rtf >= 25.0)
-        return QStringLiteral("A");
-    if (rtf >= 15.0)
-        return kAMinus;
-    if (rtf >= 8.0)
-        return QStringLiteral("B+");
-    if (rtf >= 3.0)
-        return QStringLiteral("B");
-    if (rtf >= 1.5)
-        return kCMinus;
-    return QStringLiteral("C");
+    // Как Handy: xrt = ускоренный прогон, иначе CPU; эталон — 30 с диктовки.
+    double xrt = model.speedGpu;
+    if (!(xrt > 0.0))
+        xrt = model.speedCpu;
+    if (!(xrt > 0.0))
+        return 0.0;
+    return 30.0 / xrt;
 }
 
 QVariantList SttModels::catalog() const
@@ -261,7 +298,11 @@ QVariantList SttModels::catalog() const
         const QString partPath = path + QStringLiteral(".part");
         const QFileInfo info(path);
         const QFileInfo partInfo(partPath);
-        const bool installed = info.isFile() && info.size() > 0;
+        const qint64 actualSize = info.isFile() ? info.size() : 0;
+        // Файл на месте, но размер не как в каталоге — битый (прерванная
+        // загрузка, обрезанный файл): показываем «повреждена», не «установлена».
+        const bool corrupted = actualSize > 0 && file.size > 0 && actualSize != file.size;
+        const bool installed = actualSize > 0 && !corrupted;
         const Progress progress = m_progress.value(model.id);
         const double werRu = model.wer.contains(QStringLiteral("ru"))
                                  ? model.wer.value(QStringLiteral("ru")).toDouble()
@@ -281,6 +322,11 @@ QVariantList SttModels::catalog() const
         item.insert(QStringLiteral("name"), model.name);
         item.insert(QStringLiteral("description"), model.description);
         item.insert(QStringLiteral("descriptionRu"), model.descriptionRu);
+        bool machineDescription = false;
+        const QString displayDescription =
+            translatedDescription(model, translationTargetCode(), &machineDescription);
+        item.insert(QStringLiteral("displayDescription"), displayDescription);
+        item.insert(QStringLiteral("descriptionMachine"), machineDescription);
         item.insert(QStringLiteral("repository"), model.repository);
         item.insert(QStringLiteral("revision"), model.revision);
         item.insert(QStringLiteral("license"), model.license);
@@ -293,7 +339,11 @@ QVariantList SttModels::catalog() const
         item.insert(QStringLiteral("files"), files);
 
         item.insert(QStringLiteral("installed"), installed);
+        item.insert(QStringLiteral("corrupted"), corrupted);
         item.insert(QStringLiteral("path"), installed ? path : QString());
+        // Путь, куда файл должен лечь, — даже если он не установлен/битый:
+        // по нему диалог находит имя модели для подзаголовка «Сейчас: …».
+        item.insert(QStringLiteral("targetPath"), path);
         item.insert(QStringLiteral("sizeBytes"), installed ? info.size() : 0);
         item.insert(QStringLiteral("expectedBytes"), file.size);
         item.insert(QStringLiteral("downloading"), progress.downloading);
@@ -321,8 +371,9 @@ QVariantList SttModels::catalog() const
             std::any_of(model.languages.cbegin(), model.languages.cend(),
                         [](const QString &code) { return isRussianCode(code); });
         item.insert(QStringLiteral("hasRussian"), hasRussian);
-        item.insert(QStringLiteral("gradeAccuracy"), gradeForWer(werRu));
-        item.insert(QStringLiteral("gradeSpeed"), gradeForRtf(model.speedGpu));
+        const double wait = waitSecondsFor(model);
+        item.insert(QStringLiteral("waitSeconds"), wait);
+        item.insert(QStringLiteral("speedLevel"), speedLevelForWait(wait));
 
         // WER по языкам: таблица колонок показывает точность для своего языка.
         QVariantMap werByLang;
@@ -336,13 +387,27 @@ QVariantList SttModels::catalog() const
 
 QString SttModels::accuracyGrade(const QString &id, const QString &lang) const
 {
-    return gradeForWer(werFor(id, lang));
+    const ModelInfo *model = modelById(id.trimmed());
+    if (model == nullptr)
+        return kNoGrade;
+    // Язык не поддерживается — «—»; поддерживается, но замера нет — «?».
+    if (!supportsLanguage(id, lang))
+        return kNoGrade;
+    const double wer = werFor(id, lang);
+    if (wer < 0)
+        return kNoMeasurement;
+    return gradeForWer(wer);
 }
 
-QString SttModels::speedGrade(const QString &id) const
+double SttModels::waitSeconds(const QString &id) const
 {
     const ModelInfo *model = modelById(id.trimmed());
-    return model != nullptr ? gradeForRtf(model->speedGpu) : kNoGrade;
+    return model != nullptr ? waitSecondsFor(*model) : 0.0;
+}
+
+int SttModels::speedLevel(const QString &id) const
+{
+    return speedLevelForWait(waitSeconds(id));
 }
 
 bool SttModels::supportsLanguage(const QString &id, const QString &lang) const
@@ -378,6 +443,382 @@ double SttModels::werFor(const QString &id, const QString &lang) const
             return it.value().toDouble();
     }
     return -1.0;
+}
+
+void SttModels::setTranslationContext(Translator *translator, ConfigStore *config)
+{
+    m_translator = translator;
+    m_config = config;
+    if (m_config == nullptr)
+        return;
+    // Старые записи (без языка в ключе) и тексты, которых больше нет в каталоге,
+    // на старте вычищаем — кэш не растёт бесконечно.
+    pruneTranslations();
+    connect(m_config, &ConfigStore::changed, this, [this](const QString &key) {
+        if (key == QLatin1String("sttModels.translations")) {
+            m_translationsLoaded = false;
+            return;
+        }
+        // Смена языка интерфейса меняет целевой язык: переводов для него нет.
+        if (key == QLatin1String("ui.language")) {
+            m_translationsLoaded = false;
+            emit catalogChanged();
+        }
+    });
+}
+
+QVariantMap SttModels::translationsMap() const
+{
+    if (m_config == nullptr)
+        return {};
+    if (!m_translationsLoaded) {
+        m_translationsCache = m_config->value(QStringLiteral("sttModels.translations"),
+                                              QVariantMap{}).toMap();
+        m_translationsLoaded = true;
+    }
+    return m_translationsCache;
+}
+
+QString SttModels::textHash(const QString &lang, const QString &text)
+{
+    // Язык входит в ключ: после смены языка интерфейса старые переводы не
+    // подхватываются, а остаются в кэше под своим языком.
+    const QByteArray data = (lang + QLatin1Char('\n') + text).toUtf8();
+    return QString::fromLatin1(QCryptographicHash::hash(data, QCryptographicHash::Sha1).toHex());
+}
+
+void SttModels::saveTranslation(const QString &hash, const QString &text)
+{
+    if (m_config == nullptr)
+        return;
+    QVariantMap map = translationsMap();
+    map.insert(hash, text);
+    m_config->setValue(QStringLiteral("sttModels.translations"), map);
+    m_translationsCache = map;
+    m_translationsLoaded = true;
+}
+
+void SttModels::pruneTranslations()
+{
+    if (m_config == nullptr)
+        return;
+    QVariantMap cache = translationsMap();
+    if (cache.isEmpty())
+        return;
+    loadCatalog();
+    // Валидны только ключи для реальных английских описаний и языков из таблицы.
+    QSet<QString> valid;
+    const QVariantList languages = languageTable();
+    for (const ModelInfo &model : m_models) {
+        if (model.description.isEmpty())
+            continue;
+        for (const QVariant &language : languages) {
+            const QString code =
+                primarySubtag(language.toMap().value(QStringLiteral("code")).toString());
+            valid.insert(textHash(code, model.description));
+        }
+    }
+    bool dropped = false;
+    for (auto it = cache.begin(); it != cache.end();) {
+        if (valid.contains(it.key())) {
+            ++it;
+            continue;
+        }
+        it = cache.erase(it);
+        dropped = true;
+    }
+    if (dropped)
+        m_config->setValue(QStringLiteral("sttModels.translations"), cache);
+    m_translationsCache = cache;
+    m_translationsLoaded = true;
+}
+
+QString SttModels::translationTargetCode() const
+{
+    if (m_config == nullptr)
+        return QStringLiteral("ru");
+    QString code = m_config->value(QStringLiteral("ui.language"), QStringLiteral("system"))
+                       .toString().trimmed().toLower();
+    if (code.isEmpty() || code == QLatin1String("system")) {
+        code = QLocale::system().uiLanguages().value(0)
+                   .section(QLatin1Char('-'), 0, 0).toLower();
+    }
+    for (const QVariant &language : languageTable()) {
+        const QString knownCode = language.toMap().value(QStringLiteral("code")).toString();
+        if (primarySubtag(knownCode) == primarySubtag(code))
+            return primarySubtag(knownCode);
+    }
+    return QStringLiteral("ru");
+}
+
+QString SttModels::translatedDescription(const ModelInfo &model, const QString &target,
+                                         bool *machine) const
+{
+    if (machine != nullptr)
+        *machine = false;
+    // Описания в каталоге — английские (исходник Handy): для en показываем как есть
+    // и русские ручные оверрайды не подмешиваем.
+    if (primarySubtag(target) == QLatin1String("en"))
+        return model.description;
+    // Ручные оверрайды и предпереведённое из JSON — всегда первые.
+    if (!model.descriptionRu.isEmpty())
+        return model.descriptionRu;
+    if (m_config != nullptr && !model.description.isEmpty()) {
+        const QString key = textHash(target, model.description);
+        const QString text = translationsMap().value(key).toString().trimmed();
+        if (!text.isEmpty()) {
+            if (machine != nullptr)
+                *machine = true;
+            return text;
+        }
+    }
+    return model.description;
+}
+
+QString SttModels::translationTarget() const
+{
+    return translationTargetCode();
+}
+
+int SttModels::untranslatedCount() const
+{
+    loadCatalog();
+    const bool hasCache = m_config != nullptr;
+    if (!hasCache)
+        return 0;
+    const QString target = translationTargetCode();
+    // Язык интерфейса совпадает с языком исходника — переводить нечего.
+    if (primarySubtag(target) == QLatin1String("en"))
+        return 0;
+    const QVariantMap cache = translationsMap();
+    int count = 0;
+    for (const ModelInfo &model : m_models) {
+        if (!model.descriptionRu.isEmpty() || model.description.trimmed().isEmpty())
+            continue;
+        if (!cache.value(textHash(target, model.description)).toString().trimmed().isEmpty())
+            continue;
+        ++count;
+    }
+    return count;
+}
+
+QString SttModels::sanitizeTranslation(const QString &raw, const QString &source)
+{
+    QString text = raw;
+    text.replace(QLatin1Char('\r'), QLatin1Char(' '));
+    text.replace(QLatin1Char('\n'), QLatin1Char(' '));
+    text = text.simplified();
+    static const QStringList prefixes = {
+        QStringLiteral("Вот перевод:"), QStringLiteral("Перевод:"),
+        QStringLiteral("Here is the translation:"), QStringLiteral("Translation:")};
+    for (const QString &prefix : prefixes) {
+        if (text.startsWith(prefix, Qt::CaseInsensitive)) {
+            text = text.mid(prefix.size()).trimmed();
+            break;
+        }
+    }
+    static const QString quotes = QStringLiteral("\"'«»“”„‚");
+    while (!text.isEmpty() && quotes.contains(text.front()))
+        text.remove(0, 1);
+    while (!text.isEmpty() && quotes.contains(text.back()))
+        text.chop(1);
+    text = text.trimmed();
+    if (text.isEmpty())
+        return QString();
+    // Ответ, совпавший с исходником, не считаем переводом.
+    if (text.compare(source.trimmed(), Qt::CaseInsensitive) == 0)
+        return QString();
+    return text;
+}
+
+void SttModels::translateMissing(const QString &profileId)
+{
+    if (m_translating)
+        return;
+
+    const auto failSoon = [this](const QString &error) {
+        QTimer::singleShot(0, this, [this, error]() {
+            emit translateFinished(false, 0, 0, error);
+        });
+    };
+    if (m_translator == nullptr || m_config == nullptr) {
+        failSoon(tr("перевод недоступен"));
+        return;
+    }
+
+    const QVariantList profiles =
+        m_config->value(QStringLiteral("text.profiles"), QVariantList{}).toList();
+    QVariantMap profile;
+    if (!profileId.isEmpty()) {
+        for (const QVariant &value : profiles) {
+            const QVariantMap map = value.toMap();
+            if (map.value(QStringLiteral("id")).toString() == profileId) {
+                profile = map;
+                break;
+            }
+        }
+    }
+    if (profile.isEmpty()) {
+        const QString activeId =
+            m_config->value(QStringLiteral("text.activeId"), QString()).toString();
+        for (const QVariant &value : profiles) {
+            const QVariantMap map = value.toMap();
+            if (map.value(QStringLiteral("id")).toString() == activeId) {
+                profile = map;
+                break;
+            }
+        }
+    }
+    if (profile.isEmpty() && !profiles.isEmpty())
+        profile = profiles.constFirst().toMap();
+    if (profile.isEmpty()) {
+        failSoon(tr("нет профиля перевода"));
+        return;
+    }
+
+    const QString providerId = profile.value(QStringLiteral("providerId")).toString();
+    QVariantMap provider;
+    const QVariantList providers =
+        m_config->value(QStringLiteral("providers.profiles"), QVariantList{}).toList();
+    for (const QVariant &value : providers) {
+        const QVariantMap map = value.toMap();
+        if (map.value(QStringLiteral("id")).toString() == providerId) {
+            provider = map;
+            break;
+        }
+    }
+    if (provider.isEmpty()) {
+        failSoon(tr("провайдер не найден: %1").arg(providerId));
+        return;
+    }
+
+    m_trProviderId = providerId;
+    m_trType = provider.value(QStringLiteral("type")).toString();
+    m_trUrl = provider.value(QStringLiteral("url")).toString().trimmed();
+    m_trModel = profile.value(QStringLiteral("model")).toString().trimmed();
+    if (m_trModel.isEmpty())
+        m_trModel = provider.value(QStringLiteral("model")).toString().trimmed();
+    if (m_trUrl.isEmpty()) {
+        failSoon(tr("URL провайдера не задан"));
+        return;
+    }
+    m_trTarget = translationTargetCode();
+    if (primarySubtag(m_trTarget) == QLatin1String("en")) {
+        QTimer::singleShot(0, this, [this]() {
+            emit translateFinished(true, 0, 0, tr("описания уже на английском"));
+        });
+        return;
+    }
+    m_trTimeout = qBound(1, profile.value(QStringLiteral("timeout"), 120).toInt(), 3600);
+    m_trDisableReasoning = profile.value(QStringLiteral("disableReasoning"), true).toBool();
+
+    loadCatalog();
+    m_translationQueue.clear();
+    const QVariantMap cache = translationsMap();
+    for (const ModelInfo &model : m_models) {
+        // Ручной перевод из JSON не перезаписываем.
+        if (!model.descriptionRu.isEmpty() || model.description.trimmed().isEmpty())
+            continue;
+        const QString hash = textHash(m_trTarget, model.description);
+        if (!cache.value(hash).toString().trimmed().isEmpty())
+            continue;
+        m_translationQueue.append(TranslationJob{model.id, model.description, hash});
+    }
+    m_translationTotal = m_translationQueue.size();
+    m_translationDone = 0;
+    m_translationTranslated = 0;
+    m_translationFailed = 0;
+    m_translationError.clear();
+    if (m_translationTotal == 0) {
+        QTimer::singleShot(0, this, [this]() { emit translateFinished(true, 0, 0, QString()); });
+        return;
+    }
+
+    m_translating = true;
+    connect(m_translator, &Translator::finished, this, &SttModels::onTranslationReply,
+            Qt::UniqueConnection);
+    emit translateProgress(0, m_translationTotal);
+    startNextTranslation();
+}
+
+void SttModels::startNextTranslation()
+{
+    if (!m_translating)
+        return;
+    if (m_translationQueue.isEmpty()) {
+        pruneTranslations();
+        finishTranslation(true, QString());
+        return;
+    }
+    m_translationCurrent = m_translationQueue.takeFirst();
+
+    QString languageName = QStringLiteral("русский");
+    if (m_trTarget != QLatin1String("ru")) {
+        for (const QVariant &language : languageTable()) {
+            const QVariantMap map = language.toMap();
+            if (primarySubtag(map.value(QStringLiteral("code")).toString()) == m_trTarget) {
+                languageName = map.value(QStringLiteral("name")).toString();
+                break;
+            }
+        }
+    }
+    const QString prompt = QStringLiteral(
+        "Переведи описание модели на %1. Ответь только переводом, одной строкой, "
+        "без пояснений и кавычек.\n\n%2").arg(languageName, m_translationCurrent.description);
+
+    m_translationRequestId = m_translator->translate(
+        m_trProviderId, m_trType, m_trUrl, m_trModel, prompt,
+        m_translationCurrent.description, m_trTarget, m_trDisableReasoning,
+        m_trTimeout, 0.0, QString());
+}
+
+void SttModels::onTranslationReply(const QString &id, bool ok, const QString &text,
+                                   const QString &error)
+{
+    if (!m_translating || id != m_translationRequestId)
+        return;
+    m_translationRequestId.clear();
+
+    bool accepted = false;
+    if (ok) {
+        const QString clean = sanitizeTranslation(text, m_translationCurrent.description);
+        if (!clean.isEmpty()) {
+            saveTranslation(m_translationCurrent.hash, clean);
+            ++m_translationTranslated;
+            accepted = true;
+        } else {
+            qWarning("SttModels: пустой перевод для %s", qPrintable(m_translationCurrent.id));
+        }
+    } else {
+        qWarning("SttModels: перевод %s: %s", qPrintable(m_translationCurrent.id),
+                 qPrintable(error));
+    }
+    if (!accepted)
+        ++m_translationFailed;
+    ++m_translationDone;
+    emit translateProgress(m_translationDone, m_translationTotal);
+    startNextTranslation();
+}
+
+void SttModels::finishTranslation(bool ok, const QString &error)
+{
+    m_translating = false;
+    m_translationRequestId.clear();
+    m_translationQueue.clear();
+    m_translationError = error;
+    pruneTranslations();
+    emit translateFinished(ok, m_translationTranslated, m_translationFailed, error);
+    emit catalogChanged();
+}
+
+void SttModels::cancelTranslation()
+{
+    if (!m_translating)
+        return;
+    if (m_translator != nullptr && !m_translationRequestId.isEmpty())
+        m_translator->abort(m_translationRequestId);
+    m_translationRequestId.clear();
+    finishTranslation(false, tr("перевод отменён"));
 }
 
 void SttModels::download(const QString &rawId, const QString &quant)
@@ -776,12 +1217,19 @@ QString SttModels::formatNumber(double value, int digits) const
 
 QString SttModels::formatBytes(qint64 bytes) const
 {
-    // Десятичные единицы, как в макете и на Hugging Face (272 МБ, а не 259):
-    // МБ до 1 ГБ, дальше — ГБ с одной цифрой после запятой в локали приложения.
+    // Порт formatModelSize из Handy (src/lib/utils/format.ts): sizeMb — целое,
+    // усечение bytes / (1024*1024) (в бэкенде u64, без округления). До 1 ГиБ —
+    // МБ (до 100 — один знак, дальше целые), от 1 ГиБ — ГБ с одним знаком
+    // (от 10 ГиБ — без знаков). Подписи «МБ»/«ГБ» локализуются (в en — MB/GB).
     if (bytes <= 0)
-        return tr("%1 МБ").arg(formatNumber(0, 0));
-    constexpr double mb = 1000.0 * 1000.0;
-    if (bytes >= 1000000000LL)
-        return tr("%1 ГБ").arg(formatNumber(static_cast<double>(bytes) / (1000.0 * mb), 1));
-    return tr("%1 МБ").arg(formatNumber(static_cast<double>(bytes) / mb, 0));
+        return kNoGrade; // «—»: размер неизвестен
+    constexpr qint64 mib = 1024LL * 1024;
+    const qint64 mb = bytes / mib;
+    if (mb >= 1024) {
+        const double gb = static_cast<double>(mb) / 1024.0;
+        const int digits = gb >= 10.0 ? 0 : 1;
+        return tr("%1 ГБ").arg(formatNumber(gb, digits));
+    }
+    const int digits = mb >= 100 ? 0 : 1;
+    return tr("%1 МБ").arg(formatNumber(static_cast<double>(mb), digits));
 }

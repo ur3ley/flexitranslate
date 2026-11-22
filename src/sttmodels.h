@@ -28,9 +28,11 @@
 #include <QVariantMap>
 #include <QVector>
 
+class ConfigStore;
 class QFile;
 class QNetworkAccessManager;
 class QNetworkReply;
+class Translator;
 
 class SttModels : public QObject
 {
@@ -55,9 +57,9 @@ public:
     //   installed, path, sizeBytes (фактический на диске),
     //   expectedBytes (размер файла по каталогу),
     //   downloading, queued, progress (0..1), downloadedBytes, totalBytes,
-    //   partialBytes (есть .part — можно продолжить), error,
-    //   gradeAccuracy / gradeSpeed (A|A−|B+|B|B−|C+|C|—),
-    //   werRu, speedGpu, speedCpu, hasRussian.
+    //   partialBytes (есть .part — можно продолжить), error, corrupted,
+    //   speedLevel (0..5 полосок скорости), waitSeconds (30 с диктовки, с),
+    //   werRu, speedGpu, speedCpu, hasRussian, wer (lang → %).
     Q_INVOKABLE QVariantList catalog() const;
 
     // Путь к файлу модели <id>-<quant>.gguf; пустой quant — квант из каталога.
@@ -75,17 +77,35 @@ public:
     // симлинки не трогает. Возвращает false, если удалить не удалось.
     Q_INVOKABLE bool remove(const QString &id, const QString &quant = QString());
 
-    // Оценка точности для конкретного языка (WER FLEURS по общей шкале).
-    // Язык сравнивается по основному подтегу («ru», «ru-RU», «ru_RU» — одно и
-    // то же); нет данных для языка — «—».
+    // Оценка точности для языка — алгоритм Handy (@handy-computer/models):
+    // потолки A 5 %, B 10 %, C 20 %, D 30 %, модификатор ± по шагу ∛2.
+    // Модель не знает язык — «—»; знает, но замера нет — «?».
     Q_INVOKABLE QString accuracyGrade(const QString &id, const QString &lang) const;
-    // Оценка скорости по RTF GPU (общая для всех языков).
-    Q_INVOKABLE QString speedGrade(const QString &id) const;
+    // Скорость без буквы: 5 полосок, сколько порогов [1,5; 3; 5; 10; 20] с
+    // проходит эталонная 30-секундная диктовка (0 — нет данных).
+    Q_INVOKABLE int speedLevel(const QString &id) const;
+    // Время обработки 30 с аудио (секунды), 0 — данных нет.
+    Q_INVOKABLE double waitSeconds(const QString &id) const;
     // Понимает ли модель язык: список languages каталога или ключ WER, с учётом
     // кодов с регионом (ru/ru-RU/ru_RU).
     Q_INVOKABLE bool supportsLanguage(const QString &id, const QString &lang) const;
     // WER (%) для языка; < 0 — данных нет (оценка «—», тултип «нет данных»).
     Q_INVOKABLE double werFor(const QString &id, const QString &lang) const;
+
+    // Кэш переводов описаний (sttModels.translations, БД через ConfigStore) и
+    // ручной прогон через текстовый профиль. Указатели приходят из main.cpp
+    // рядом с Secrets: оба синглтона живут дольше SttModels.
+    void setTranslationContext(Translator *translator, ConfigStore *config);
+
+    // Целевой язык переводов (нормализованный ui.language, иначе en).
+    Q_INVOKABLE QString translationTarget() const;
+    // Сколько моделей без перевода (descriptionRu из JSON + кэш по хэшу
+    // «язык\nтекст»). Для en — 0: описания каталога уже английские.
+    Q_INVOKABLE int untranslatedCount() const;
+    // Перевести недостающие описания последовательно (один запрос за раз).
+    // profileId — id профиля text.profiles; пусто — активный/первый.
+    Q_INVOKABLE void translateMissing(const QString &profileId);
+    Q_INVOKABLE void cancelTranslation();
 
     // Занято моделями (сумма *.gguf в каталоге) и свободно на разделе.
     Q_INVOKABLE qint64 installedBytes() const;
@@ -102,6 +122,11 @@ signals:
     void downloadFinished(const QString &id, bool ok, const QString &error);
     void modelRemoved(const QString &id);
     void catalogChanged();
+    // done из total (при отмене — сколько успели).
+    void translateProgress(int done, int total);
+    // ok=false: отмена/нет профиля/ошибка запуска; translated/failed — счётчики,
+    // error — текст для UI (пусто при успехе).
+    void translateFinished(bool ok, int translated, int failed, const QString &error);
 
 private:
     struct FileEntry {
@@ -149,7 +174,26 @@ private:
     QString resolveQuant(const ModelInfo &model, const QString &quant) const;
     bool ensureDirectory() const;
     static QString gradeForWer(double wer);
-    static QString gradeForRtf(double rtf);
+    static double waitSecondsFor(const ModelInfo &model);
+
+    struct TranslationJob {
+        QString id;
+        QString description;
+        QString hash;
+    };
+
+    QString translatedDescription(const ModelInfo &model, const QString &target,
+                                  bool *machine) const;
+    QVariantMap translationsMap() const;
+    void saveTranslation(const QString &hash, const QString &text);
+    static QString textHash(const QString &lang, const QString &text);
+    static QString sanitizeTranslation(const QString &raw, const QString &source);
+    QString translationTargetCode() const;
+    void pruneTranslations();
+    void startNextTranslation();
+    void onTranslationReply(const QString &id, bool ok, const QString &text,
+                            const QString &error);
+    void finishTranslation(bool ok, const QString &error);
 
     void startNext();
     void startRequest(bool allowResume);
@@ -178,4 +222,27 @@ private:
     qint64 m_rangeStart = 0; // с какого байта начат текущий запрос (0 — с нуля)
     qint64 m_lastProgressMs = 0;
     bool m_cancelRequested = false;
+
+    // Кэш переводов и последовательный прогон (см. translateMissing).
+    Translator *m_translator = nullptr;
+    ConfigStore *m_config = nullptr;
+    bool m_translating = false;
+    QVector<TranslationJob> m_translationQueue;
+    TranslationJob m_translationCurrent;
+    int m_translationTotal = 0;
+    int m_translationDone = 0;
+    int m_translationTranslated = 0;
+    int m_translationFailed = 0;
+    QString m_translationRequestId;
+    QString m_translationError;
+    mutable QVariantMap m_translationsCache; // кэш sttModels.translations
+    mutable bool m_translationsLoaded = false;
+    // Параметры выбранного текстового профиля на весь прогон.
+    QString m_trProviderId;
+    QString m_trType;
+    QString m_trUrl;
+    QString m_trModel;
+    QString m_trTarget;
+    int m_trTimeout = 120;
+    bool m_trDisableReasoning = true;
 };

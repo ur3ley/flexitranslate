@@ -2061,14 +2061,48 @@ Window {
         return out
     }
 
-    readonly property var audioSttProfiles: {
+    // Все профили распознавания (любого типа) — для диалога моделей и статусов.
+    readonly property var audioSttAllProfiles: {
         sw.audioRevision
         return sw.profilesOfCategory("stt")
+    }
+
+    // Профили STT активного режима (audio.sttEngine): только они участвуют в
+    // выборе движка и показываются чипами. Чужие по типу — не используются.
+    readonly property var audioSttProfiles: {
+        sw.audioRevision
+        const all = sw.audioSttAllProfiles
+        const external = sw.sttEngine() === "external"
+        const out = []
+        for (let i = 0; i < all.length; ++i) {
+            const type = String(all[i].type)
+            const fits = external
+                ? (type === "handy" || type === "whispercpp")
+                : type === "transcribecpp"
+            if (fits)
+                out.push(all[i])
+        }
+        return out
     }
 
     readonly property var audioTtsProfiles: {
         sw.audioRevision
         return sw.profilesOfCategory("tts")
+    }
+
+    // Режим движка распознавания: builtin (встроенный, по умолчанию) | external.
+    function sttEngine() {
+        sw.audioRevision
+        const mode = String(Config.value("audio.sttEngine", "builtin")).toLowerCase()
+        return mode === "external" ? "external" : "builtin"
+    }
+
+    function setSttEngine(mode) {
+        const value = String(mode) === "external" ? "external" : "builtin"
+        if (sw.sttEngine() === value)
+            return
+        // audioRevision обновится по сигналу Config.changed("audio.sttEngine").
+        Config.setValue("audio.sttEngine", value)
     }
 
     // Профиль для работы: сохранённый в ключе, иначе первый профиль категории,
@@ -2084,7 +2118,31 @@ Window {
 
     function audioSttId() {
         sw.audioRevision
-        return sw.audioProfileId(sw.audioSttProfiles, "audio.sttProviderId")
+        const list = sw.audioSttProfiles  // уже только профили активного режима
+        const saved = String(Config.value("audio.sttProviderId", ""))
+        const external = sw.sttEngine() === "external"
+        // То же правило, что в главном окне (qml/Main.qml, sttProvider()):
+        // сохранённый id подходящего типа, иначе (встроенный) первый с файлом
+        // модели, иначе первый профиль режима (он покажет «модель не выбрана»).
+        let first = ""
+        let firstWithModel = ""
+        for (let i = 0; i < list.length; ++i) {
+            const id = String(list[i].id)
+            if (first.length === 0)
+                first = id
+            if (!external && firstWithModel.length === 0) {
+                const path = String(list[i].model).trim()
+                if (path.length > 0 && Files.isFile("file://" + path))
+                    firstWithModel = id
+            }
+        }
+        for (let i = 0; i < list.length; ++i) {
+            if (String(list[i].id) === saved)
+                return saved
+        }
+        if (firstWithModel.length > 0)
+            return firstWithModel
+        return first
     }
 
     function audioTtsId() {
@@ -2098,6 +2156,85 @@ Window {
                 return profiles[i]
         }
         return null
+    }
+
+    // Короткое имя модели по пути файла: …/gigaam-v3-e2e-ctc-Q8_0.gguf →
+    // gigaam-v3-e2e-ctc-Q8_0. Пустой путь — пустая строка.
+    function sttModelLabel(profile) {
+        if (profile === null || profile === undefined)
+            return ""
+        const path = String(profile.model).trim()
+        if (path.length === 0)
+            return ""
+        let name = path.split("/").pop()
+        if (name.toLowerCase().endsWith(".gguf"))
+            name = name.slice(0, -5)
+        return name
+    }
+
+    // Имена внешних профилей STT для приглушённой строки «не используются».
+    // Профилей нет — типовые имена, чтобы строка не была пустой.
+    function sttExternalEngineNames() {
+        const all = sw.audioSttAllProfiles
+        const names = []
+        for (let i = 0; i < all.length; ++i) {
+            const type = String(all[i].type)
+            if (type !== "handy" && type !== "whispercpp")
+                continue
+            const name = String(all[i].name).trim()
+            if (name.length > 0 && names.indexOf(name) < 0)
+                names.push(name)
+        }
+        return names.length > 0 ? names.join(", ") : qsTr("Handy, Whisper.cpp")
+    }
+
+    // Встроенный профиль, который работал бы в режиме builtin: по правилам
+    // выбора (сохранённый id → первый с файлом модели → первый transcribecpp).
+    function sttBuiltinProfile() {
+        const all = sw.audioSttAllProfiles
+        const saved = String(Config.value("audio.sttProviderId", ""))
+        let first = null
+        let withModel = null
+        for (let i = 0; i < all.length; ++i) {
+            if (String(all[i].type) !== "transcribecpp")
+                continue
+            if (first === null)
+                first = all[i]
+            if (withModel === null) {
+                const path = String(all[i].model).trim()
+                if (path.length > 0 && Files.isFile("file://" + path))
+                    withModel = all[i]
+            }
+        }
+        for (let i = 0; i < all.length; ++i) {
+            if (String(all[i].type) === "transcribecpp"
+                    && String(all[i].id) === saved)
+                return all[i]
+        }
+        return withModel !== null ? withModel : first
+    }
+
+    // Строка «Встроенный движок: Transcribe · GigaAM … — не используется».
+    function sttBuiltinSummary() {
+        const p = sw.sttBuiltinProfile()
+        if (p === null)
+            return qsTr("Встроенный движок не добавлен")
+        const model = sw.sttModelLabel(p)
+        const title = model.length > 0
+            ? qsTr("%1 · %2").arg(String(p.name)).arg(model)
+            : String(p.name)
+        return qsTr("Встроенный движок: %1 — не используется").arg(title)
+    }
+
+    // Встроенный профиль выбран, но файла модели нет: в разделе «Аудио» это
+    // предупреждение с кнопкой «Открыть модели…», а не красная точка статуса.
+    function sttBuiltinModelMissing() {
+        const id = sw.audioSttId()
+        const p = sw.audioProfile(sw.audioSttAllProfiles, id)
+        if (p === null || String(p.type) !== "transcribecpp")
+            return false
+        const path = String(p.model).trim()
+        return path.length === 0 || !Files.isFile("file://" + path)
     }
 
     // Правка поля профиля STT из диалога «Настройки распознавания» (lang,
@@ -2149,6 +2286,50 @@ Window {
         if (ui.length === 0 || ui === "c")
             ui = "en"
         return ui === "en" ? ["en"] : [ui, "en"]
+    }
+
+    // Активный профиль STT (по audio.sttProviderId): диалог моделей показывает
+    // в подзаголовке, что используется сейчас. null — профиля STT нет.
+    function sttActiveProfile() {
+        const id = sw.audioSttId()
+        const list = sw.providerProfiles
+        for (let i = 0; i < list.length; ++i) {
+            if (String(list[i].id) === id)
+                return list[i]
+        }
+        return null
+    }
+
+    // Кнопка «Создать локальный профиль» в диалоге моделей: профиль
+    // transcribecpp без модели — дальше в нём выбирают скачанную модель.
+    function createSttLocalProfile() {
+        const list = sw.readProviderProfiles()
+        let id = "transcribe"
+        let suffix = 1
+        while (sw.profileIndexById(id) >= 0) {
+            suffix += 1
+            id = "transcribe-" + suffix
+        }
+        list.push({
+            id: id,
+            name: qsTr("Transcribe"),
+            type: "transcribecpp",
+            url: sw.providerDefaultUrl("transcribecpp"),
+            timeout: 300,
+            apiKey: "",
+            hasApiKey: false,
+            model: "",
+            path: sw.providerDefaultPath("transcribecpp"),
+            voice: "",
+            lang: "",
+            modelLang: "auto"
+        })
+        sw.saveProviderProfiles(list)
+        Config.setValue("audio.sttProviderId", id)
+        sw.providerSelectedId = id
+        sw.syncProviderForm()
+        sw.providerRevision++
+        sw.audioRevision++
     }
 
     // Путь модели активного профиля transcribecpp — для пометки «активная».
@@ -2243,16 +2424,46 @@ Window {
     }
 
     // Подсказка чипа: имя профиля, статус проверки и пометка активного.
+    // У профиля STT своего providerId нет (профиль и есть провайдер), поэтому
+    // статус берётся по id самого профиля — так видно «модель не выбрана»
+    // вместо пустой строки.
     function audioProfileTooltip(id, stt) {
-        const list = stt ? sw.audioSttProfiles : sw.audioTtsProfiles
+        const list = stt ? sw.audioSttAllProfiles : sw.audioTtsProfiles
         const p = sw.audioProfile(list, id)
         if (p === null)
             return ""
         let tip = String(p.name)
-        if (sw.profileIndexById(String(p.providerId)) >= 0)
+        if (stt) {
+            tip += "\n" + (sw.sttModelMissing(p)
+                           ? qsTr("модель не выбрана")
+                           : sw.providerStatusText(String(p.id)))
+        } else if (sw.profileIndexById(String(p.providerId)) >= 0) {
             tip += "\n" + sw.providerStatusText(String(p.providerId))
+        }
         tip += "\n" + qsTr("Активный профиль раздела")
         return tip
+    }
+
+    // Локальный STT без файла модели: профиль есть, но не настроен —
+    // это не «недоступен» (красная точка), а «модель не выбрана» (серая).
+    function sttModelMissing(profile) {
+        if (profile === null || profile === undefined)
+            return false
+        if (String(profile.type) !== "transcribecpp")
+            return false
+        const path = String(profile.model).trim()
+        return path.length === 0 || !Files.isFile("file://" + path)
+    }
+
+    // Точка профиля STT: серая без модели, иначе цвет статуса проверки.
+    function sttDotColor(profileId) {
+        sw.providerStatusRevision
+        const p = sw.audioProfile(sw.audioSttAllProfiles, profileId)
+        if (p === null)
+            return ""
+        if (sw.sttModelMissing(p))
+            return th.faint
+        return sw.statusColor(sw.statusEntry(String(profileId)).state)
     }
 
     // Подпись «Голос · Язык» выбранного профиля озвучки: у qt-tts голос и
@@ -2415,6 +2626,10 @@ Window {
                                           : qsTr("Недоступен")
         if (entry.state === "checking")
             return qsTr("Проверка…")
+        // idle с пояснением (локальный STT без модели): показываем причину,
+        // иначе «Не проверялся» выглядит как незапущенная проверка.
+        if (entry.error.length > 0)
+            return entry.error
         return qsTr("Не проверялся")
     }
 
@@ -2918,6 +3133,11 @@ Window {
         }
         function onFinished(id, online, items, error) {
             sw.setProviderStatus(id, online ? "online" : "offline", items, error)
+        }
+        // Локальный STT без модели: не ошибка проверки — серая точка и
+        // пояснение в тултипе (статус остаётся idle, а не offline).
+        function onIdle(id, note) {
+            sw.setProviderStatus(id, "idle", [], note)
         }
     }
 
@@ -5069,11 +5289,95 @@ Window {
                         AudioBlock {
                             title: qsTr("РАСПОЗНАВАНИЕ РЕЧИ")
 
+                            // Режим движка: два сегмента (пишут audio.sttEngine).
+                            // Встроенный — по умолчанию и работает без внешних
+                            // программ; внешний — любой установленный CLI.
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 10
+
+                                Text {
+                                    text: qsTr("Движок распознавания")
+                                    color: th.dim
+                                    font.pixelSize: 12
+                                }
+
+                                Rectangle {
+                                    implicitHeight: 32
+                                    implicitWidth: engineSegmentsRow.implicitWidth + 4
+                                    radius: 10
+                                    color: th.panel2
+                                    border.color: th.line
+
+                                    RowLayout {
+                                        id: engineSegmentsRow
+                                        anchors.centerIn: parent
+                                        spacing: 2
+
+                                        Repeater {
+                                            model: [
+                                                { engine: "builtin",
+                                                  label: qsTr("Встроенный движок") },
+                                                { engine: "external",
+                                                  label: qsTr("Внешний CLI") }
+                                            ]
+
+                                            delegate: Rectangle {
+                                                id: engineSegment
+                                                required property var modelData
+                                                readonly property bool current:
+                                                    sw.sttEngine() === modelData.engine
+
+                                                implicitHeight: 28
+                                                implicitWidth: segmentLabel.implicitWidth + 24
+                                                radius: 8
+                                                color: engineSegment.current ? th.accentSoft
+                                                                             : "transparent"
+                                                border.color: engineSegment.current
+                                                              ? th.accent : "transparent"
+
+                                                Text {
+                                                    id: segmentLabel
+                                                    anchors.centerIn: parent
+                                                    text: engineSegment.modelData.label
+                                                    color: engineSegment.current ? th.accent
+                                                                                 : th.dim
+                                                    font.pixelSize: 12
+                                                    font.bold: engineSegment.current
+                                                }
+
+                                                HoverHandler { id: segmentHover }
+
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: sw.setSttEngine(
+                                                                   engineSegment.modelData.engine)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Item {
+                                    Layout.fillWidth: true
+                                }
+
+                                HoverHandler { id: engineModeHover }
+                                HintTip {
+                                    hoverSource: engineModeHover
+                                    text: qsTr("Встроенный — распознавание внутри приложения "
+                                               + "(модели скачиваются в «Моделях»). Внешний — любой "
+                                               + "установленный CLI (например, Handy).")
+                                }
+                            }
+
+                            // ---- режим «встроенный»: профили transcribecpp ----
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 8
+                                visible: sw.sttEngine() === "builtin"
 
-                                // два и больше профилей — бар чипов с точками статуса
                                 ProfileBar {
                                     Layout.fillWidth: true
                                     visible: sw.audioSttProfiles.length > 1
@@ -5083,13 +5387,13 @@ Window {
                                     idRole: "id"
                                     labelRole: "name"
                                     activeMarkId: sw.audioSttId()
-                                    statusColorFor: (id) => sw.statusColor(sw.statusEntry(id).state)
+                                    statusColorFor: (id) => sw.sttDotColor(id)
                                     tooltipFor: (id) => sw.audioProfileTooltip(id, true)
                                     statusRevision: sw.providerStatusRevision
                                     onActivated: (id) => Config.setValue("audio.sttProviderId", id)
                                 }
 
-                                // один профиль — строка «точка + имя», без бара
+                                // один профиль — строка «точка + имя + модель»
                                 RowLayout {
                                     Layout.fillWidth: true
                                     visible: sw.audioSttProfiles.length === 1
@@ -5099,8 +5403,100 @@ Window {
                                         Layout.preferredWidth: 8
                                         Layout.preferredHeight: 8
                                         radius: 4
-                                        color: sw.statusColor(
-                                                   sw.statusEntry(sw.audioSttId()).state)
+                                        color: sw.sttDotColor(sw.audioSttId())
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: {
+                                            const p = sw.audioProfile(sw.audioSttProfiles,
+                                                                      sw.audioSttId())
+                                            if (p === null)
+                                                return ""
+                                            const model = sw.sttModelLabel(p)
+                                            return model.length > 0
+                                                ? qsTr("%1 · %2").arg(String(p.name)).arg(model)
+                                                : String(p.name)
+                                        }
+                                        color: th.text
+                                        font.pixelSize: 13
+                                        elide: Text.ElideRight
+                                    }
+                                }
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    visible: sw.audioSttProfiles.length === 0
+                                    text: qsTr("Встроенного движка нет — создайте его в «Моделях».")
+                                    color: th.faint
+                                    font.pixelSize: 12
+                                    wrapMode: Text.WordWrap
+                                }
+
+                                FormButton {
+                                    label: qsTr("Модели…")
+                                    onClicked: sw.sttModelsOpen = true
+                                }
+
+                                FormButton {
+                                    visible: sw.audioSttProfiles.length > 0
+                                    label: qsTr("Настройки…")
+                                    onClicked: sw.openSttDialog(sw.audioSttId())
+                                }
+                            }
+
+                            // модель не выбрана: та же подсказка, что в главном окне
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                visible: sw.sttEngine() === "builtin" && sw.sttBuiltinModelMissing()
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Модель не выбрана — откройте «Аудио → Распознавание "
+                                               + "речи → Модели»")
+                                    color: th.warn
+                                    font.pixelSize: 12
+                                    wrapMode: Text.WordWrap
+                                }
+
+                                FormButton {
+                                    label: qsTr("Открыть модели…")
+                                    onClicked: sw.sttModelsOpen = true
+                                }
+                            }
+
+                            // ---- режим «внешний CLI»: профили handy/whispercpp ----
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                visible: sw.sttEngine() === "external"
+
+                                ProfileBar {
+                                    Layout.fillWidth: true
+                                    visible: sw.audioSttProfiles.length > 1
+                                    theme: th
+                                    items: sw.audioSttProfiles
+                                    currentId: sw.audioSttId()
+                                    idRole: "id"
+                                    labelRole: "name"
+                                    activeMarkId: sw.audioSttId()
+                                    statusColorFor: (id) => sw.sttDotColor(id)
+                                    tooltipFor: (id) => sw.audioProfileTooltip(id, true)
+                                    statusRevision: sw.providerStatusRevision
+                                    onActivated: (id) => Config.setValue("audio.sttProviderId", id)
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    visible: sw.audioSttProfiles.length === 1
+                                    spacing: 8
+
+                                    Rectangle {
+                                        Layout.preferredWidth: 8
+                                        Layout.preferredHeight: 8
+                                        radius: 4
+                                        color: sw.sttDotColor(sw.audioSttId())
                                     }
 
                                     Text {
@@ -5116,20 +5512,13 @@ Window {
                                     }
                                 }
 
-                                // профилей нет: подсказка и переход в «Провайдеры»
                                 Text {
                                     Layout.fillWidth: true
                                     visible: sw.audioSttProfiles.length === 0
-                                    text: qsTr("Провайдера распознавания нет — добавьте его во вкладке «Провайдеры».")
+                                    text: qsTr("Внешних движков нет. Добавьте в «Провайдеры»")
                                     color: th.faint
                                     font.pixelSize: 12
                                     wrapMode: Text.WordWrap
-                                }
-
-                                FormButton {
-                                    visible: sw.audioSttProfiles.length > 0
-                                    label: qsTr("Модели…")
-                                    onClicked: sw.sttModelsOpen = true
                                 }
 
                                 FormButton {
@@ -5145,9 +5534,36 @@ Window {
                                 }
                             }
 
+                            // неактивная часть видна, но приглушена: так понятно,
+                            // что именно не используется в текущем режиме
                             Text {
                                 Layout.fillWidth: true
-                                text: qsTr("Модель и языки — в настройках провайдера; «Модели…» — каталог с загрузкой и удалением.")
+                                visible: sw.sttEngine() === "builtin"
+                                text: qsTr("Внешние движки: %1 — не используются")
+                                          .arg(sw.sttExternalEngineNames())
+                                color: th.faint
+                                font.pixelSize: 11
+                                opacity: 0.5
+                                wrapMode: Text.WordWrap
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                visible: sw.sttEngine() === "external"
+                                text: sw.sttBuiltinSummary()
+                                color: th.faint
+                                font.pixelSize: 11
+                                opacity: 0.5
+                                wrapMode: Text.WordWrap
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: sw.sttEngine() === "builtin"
+                                    ? qsTr("Модель и языки — в настройках провайдера; "
+                                           + "«Модели…» — каталог с загрузкой и удалением.")
+                                    : qsTr("Модели внешнего CLI управляются им самим — "
+                                           + "каталог моделей в этом режиме не используется.")
                                 color: th.faint
                                 font.pixelSize: 11
                                 wrapMode: Text.WordWrap
@@ -6791,6 +7207,11 @@ Window {
             return sw.sttModelLanguages()
         }
         languageTable: sw.languageTable
+        activeProfile: {
+            sw.providerRevision
+            sw.audioRevision
+            return sw.sttActiveProfile()
+        }
         hasTargetProfile: {
             sw.providerRevision
             sw.audioRevision
@@ -6798,6 +7219,12 @@ Window {
         }
 
         onApplyRequested: (path) => sw.applySttModelPath(path)
+        onCreateProfileRequested: sw.createSttLocalProfile()
+        // «Текст» из мини-диалога перевода: закрыть модели и открыть раздел.
+        onOpenTextSettingsRequested: {
+            sw.sttModelsOpen = false
+            sw.section = 2
+        }
         onClosed: sw.sttModelsOpen = false
     }
 
