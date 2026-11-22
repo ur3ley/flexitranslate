@@ -2,6 +2,22 @@
 
 ## Change Log
 
+### 2026-11-22 — Сборка: переносимые бинарники (обход CachyOS-ового x86-64-v4)
+- Проблема: на ноутбуке (i7-9750H, максимум x86-64-v3) бинарь падал с
+  `CPU ISA level is lower than required`. В ELF стояло требование `x86-64-v4`, хотя код
+  собирался без `-march=native`.
+- Причина: **crt-объекты CachyOS-овой glibc** (`/usr/lib/Scrt1.o`, `crt1.o`) собраны с
+  `-march=x86-64-v4` и штампуют это требование в любой бинарь — GCC и clang одинаково.
+  `GGML_NATIVE=OFF` тут ни при чём.
+- `scripts/make-dist.sh`: сборка под `-march=x86-64-v2 -mtune=generic`, проверка
+  `objdump -d | grep zmm` (AVX-512 быть не должно), снятие ложной ELF-метки
+  (`objcopy --remove-section .note.gnu.property`), упаковка `tar.zst` + `update.sh`.
+- `packaging/update.sh`, `packaging/ОБНОВЛЕНИЕ.md` — шаблоны для архива обновления;
+  `docs/BUILD.md` — сборка, опции CMake, переносимость, диагностика.
+- Проверено: чистая сборка под v2 — 0 инструкций AVX-512; ELF-нота без `x86-64-v4`;
+  упакованный бинарь проходит `--stt-test` → `STT-OK`.
+
+
 ### 2026-11-22 — Модели STT: оценки и размеры как в Handy, «Доперевести»
 - Оценки точности — **порт алгоритма Handy** (`@handy-computer/models` 0.2.3,
   `recommendations.js`): потолки `A 5 % / B 10 % / C 20 % / D 30 %`, подгрейд по `∛2`
