@@ -2120,6 +2120,37 @@ Window {
     }
 
     // ---------- менеджер моделей STT (qml/SttModelsDialog.qml) ----------
+    // Языковые колонки таблицы моделей: языки профиля STT, выбранного в
+    // audio.sttProviderId, в порядке профиля (поле lang, строка «ru,en»).
+    // У профиля языков нет — язык интерфейса и английский: колонки не
+    // «русский по умолчанию», а то, на чём реально работает приложение.
+    function sttModelLanguages() {
+        const id = sw.audioSttId()
+        const list = sw.providerProfiles
+        const out = []
+        for (let i = 0; i < list.length; ++i) {
+            if (String(list[i].id) !== id)
+                continue
+            const parts = String(list[i].lang).split(",")
+            for (let k = 0; k < parts.length; ++k) {
+                const code = parts[k].trim().toLowerCase()
+                if (code.length === 0 || out.indexOf(code) >= 0)
+                    continue
+                out.push(code)
+            }
+            break
+        }
+        if (out.length > 0)
+            return out
+
+        let ui = String(Config.value("ui.language", "system")).toLowerCase()
+        if (ui === "system" || ui.length === 0)
+            ui = String(Qt.uiLanguage).split("-")[0].toLowerCase()
+        if (ui.length === 0 || ui === "c")
+            ui = "en"
+        return ui === "en" ? ["en"] : [ui, "en"]
+    }
+
     // Путь модели активного профиля transcribecpp — для пометки «активная».
     function sttActiveModelPath() {
         const id = sw.audioSttId()
@@ -6754,6 +6785,12 @@ Window {
             sw.audioRevision
             return sw.sttActiveModelPath()
         }
+        languageCodes: {
+            sw.providerRevision
+            sw.audioRevision
+            return sw.sttModelLanguages()
+        }
+        languageTable: sw.languageTable
         hasTargetProfile: {
             sw.providerRevision
             sw.audioRevision

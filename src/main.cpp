@@ -1729,7 +1729,19 @@ int main(int argc, char *argv[])
                     QCoreApplication::exit(1);
                     return;
                 }
-                window->resize(960, 720);
+                // Dev: FLT_GRAB_MODELS_SIZE=880x720 — снимок на минимальной
+                // ширине окна настроек (проверка адаптивной ширины диалога).
+                int grabWidth = 960;
+                int grabHeight = 720;
+                const QString sizeSpec = qEnvironmentVariable("FLT_GRAB_MODELS_SIZE");
+                if (sizeSpec.contains(QLatin1Char('x'))) {
+                    const QStringList parts = sizeSpec.split(QLatin1Char('x'));
+                    if (parts.size() == 2 && parts.at(0).toInt() > 0 && parts.at(1).toInt() > 0) {
+                        grabWidth = parts.at(0).toInt();
+                        grabHeight = parts.at(1).toInt();
+                    }
+                }
+                window->resize(grabWidth, grabHeight);
                 window->setProperty("section", 4);
                 window->setProperty("sttModelsOpen", true);
                 // Dev: FLT_GRAB_MODELS_DOWNLOAD=<id> запускает загрузку перед

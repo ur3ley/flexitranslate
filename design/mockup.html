@@ -396,7 +396,7 @@
     background:var(--scrim);backdrop-filter:blur(2px);
   }
   .stt-dialog{
-    width:900px;max-width:100%;height:640px;max-height:calc(100vh - 48px);
+    width:880px;max-width:100%;height:640px;max-height:calc(100vh - 48px);
     display:flex;flex-direction:column;min-height:0;
     background:var(--panel);border:1px solid var(--line);border-radius:16px;
     box-shadow:var(--shadow);overflow:hidden;
@@ -436,6 +436,12 @@
   .stt-sect .label{font-size:10px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--text-faint)}
   .stt-sect .n{font-size:10px;font-family:var(--mono);color:var(--text-faint)}
   .stt-sect .rule{flex:1;height:1px;background:var(--line-soft)}
+  .stt-subsect{display:flex;align-items:center;gap:7px;padding:2px 10px 0 10px}
+  .stt-subsect .sub-label{
+    font-size:9.5px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;
+    color:var(--text-dim);
+  }
+  .stt-subsect .n{font-size:9.5px;font-family:var(--mono);color:var(--text-faint)}
 
   .mrow{
     display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:center;gap:10px;
@@ -492,6 +498,55 @@
   .sz{width:88px;flex:none;color:var(--text-dim);font-variant-numeric:tabular-nums}
   .meta-val{color:var(--text-dim);font-variant-numeric:tabular-nums}
   .lic{font-family:var(--mono);font-size:9.5px;color:var(--text-faint);letter-spacing:.01em}
+
+  /* ===== Таблица моделей: общая сетка заголовка и строк =====
+     --nlang — число языковых колонок (языки профиля STT, максимум 4).
+     Колонки фиксированной ширины, поэтому грейды стоят строго друг под другом. */
+  .mhead,.mrow{
+    /* --nlang — число языковых колонок: 1..4 (языки профиля STT, порядок профиля).
+       Языки задаются данными, а не вёрсткой: у другого пользователя будет DE/UK/ES.
+       Третья колонка — фиксированная под-колонка бейджей: у всех строк под имя
+       одна и та же ширина, поэтому имена обрезаются одинаково. */
+    --nlang:2;
+    --langw:52px;
+    grid-template-columns:18px minmax(180px,1fr) 120px repeat(var(--nlang),var(--langw)) 90px 90px 130px;
+  }
+  /* Больше 4 языков: 4 колонки по 44 px + чип «+N»; всё сжимается, чтобы
+     влезть в окно настроек 880 px без горизонтальной прокрутки. */
+  .many .mhead,.many .mrow{
+    --nlang:4;
+    --langw:44px;
+    grid-template-columns:18px minmax(100px,1fr) 88px repeat(4,44px) 40px 80px 80px 124px;
+  }
+  .badgecol{display:flex;flex-wrap:wrap;gap:4px;align-content:center;justify-content:flex-start;min-width:0}
+  .badgecol .tagbadge{margin:0}
+  .langmore{
+    display:inline-flex;align-items:center;justify-content:center;height:17px;padding:0 6px;
+    border-radius:5px;border:1px solid var(--line);background:var(--panel-2);
+    font-family:var(--mono);font-size:9.5px;font-weight:600;color:var(--text-faint);cursor:help;
+  }
+  .mhead{
+    display:grid;align-items:center;gap:10px;margin:0 8px;padding:5px 10px 4px;
+    border:1px solid transparent;border-bottom:1px solid var(--line-soft);
+  }
+  .mh{
+    font-size:9.5px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;
+    color:var(--text-faint);white-space:nowrap;
+  }
+  .mh.c{text-align:center}
+  .mh.r{display:flex;justify-content:flex-end;align-items:center}
+  .mcol{display:flex;align-items:center;justify-content:center;min-width:0}
+  .mcol.speed{justify-content:flex-start;gap:5px}
+  .mcol.size{flex-direction:column;align-items:flex-start;line-height:1.3}
+  .mcol.size .sz{width:auto;font-size:11.5px;color:var(--text-dim)}
+  .mcol.size .lic{font-size:9px}
+  .mcol .extra{font-family:var(--mono);font-size:9px;color:var(--text-faint);margin-left:4px}
+  .szline{display:flex;align-items:baseline}
+  .mcol .grade{width:30px}
+  .mcol.has-tip{cursor:help}
+  .mcol .tipbox{top:calc(100% + 4px);z-index:60}
+  .mrow .row-actions{justify-self:end}
+  .grade.acc.none{color:var(--text-faint);opacity:.75;font-weight:600}
 
   /* ===== Тултипы (метрики, подсказки, шкала грейдов) ===== */
   .has-tip{position:relative}
@@ -1228,10 +1283,34 @@
 
             <div class="stt-filters">
               <button class="fchip active">Все</button>
-              <button class="fchip">Для русского</button>
+              <button class="fchip has-tip">Для моих языков<span class="tipbox up">
+                <span class="tip-title">Ваши языки: русский, English</span>
+                <span class="tip-line">Модель проходит, если понимает хотя бы один из выбранных языков профиля STT</span>
+              </span></button>
               <button class="fchip">Только быстрые</button>
               <button class="fchip">Уже установлены</button>
             </div>
+          </div>
+
+          <!-- Языковые колонки строятся из языков профиля STT (поле lang) в их
+               порядке; здесь пример: выбраны русский и английский. Без языков в
+               профиле — колонки по языку интерфейса и английскому. Больше четырёх
+               языков — четыре колонки по 44 px + чип «+N» (класс .many). -->
+          <div class="mhead" role="row">
+            <span></span>
+            <span></span>
+            <span></span>
+            <span class="mh c" role="columnheader">RU</span>
+            <span class="mh c" role="columnheader">EN</span>
+            <span class="mh" role="columnheader">Скорость</span>
+            <span class="mh" role="columnheader">Размер</span>
+            <span class="mh r">
+              <button class="scale-help has-tip" aria-label="Как считаются грейды">?<span class="tipbox up">
+                <span class="tip-title">Грейды моделей</span>
+                <span class="tip-line"><b>Точность</b> — WER на FLEURS для языка в колонке: A &lt; 5 %; A− 5,0–5,9; B+ 6,0–7,4; B 7,5–9,9; B− 10–14,9; C+ 15–24,9; C ≥ 25</span>
+                <span class="tip-line"><b>Скорость</b> — ×RTF на GPU: A ≥ 25; A− 15–24,9; B+ 8–14,9; B 3–7,9; C+ 1,5–2,9; C &lt; 1,5</span>
+              </span></button>
+            </span>
           </div>
 
           <div class="stt-list">
@@ -1242,78 +1321,78 @@
               <span class="rule"></span>
             </div>
 
-            <!-- состояние: установлена, активная -->
             <div class="mrow active">
               <span class="radio on" title="Активная модель"></span>
               <div class="mrow-main">
                 <div class="mrow-name">
                   <b>Parakeet Ultra</b>
-                  <span class="tagbadge">Рекомендуемая</span>
-                  <span class="langs"><span class="lc">RU</span><span class="lc">EN</span><span class="lc">+23</span></span>
                 </div>
                 <div class="mrow-desc">25 европейских языков, быстрая и на CPU, и на GPU</div>
-                <div class="mrow-meta">
-                  <div class="metrics has-tip" tabindex="0">
-                    <span class="grade acc">A−</span>
-                    <span class="grade spd">A−</span>
-                    <span class="bars"><i class="on"></i><i class="on"></i><i class="on"></i><i class="half"></i></span>
-                  </div>
-                  <span class="sep">·</span>
-                  <span class="sz">740 МБ</span>
-                  <span class="sep">·</span>
-                  <span class="lic">CC-BY-4.0</span>
-                </div>
               </div>
-              <div class="row-actions">
-                <button class="trash" title="Удалить модель">
+              
+              <div class="badgecol">
+                <span class="tagbadge">Рекомендуемая</span>
+              </div>
+              <div class="mcol has-tip" tabindex="0">
+                <span class="grade acc">A−</span>
+                <span class="tipbox"><b>Точность для русского:</b> 5,63 % ошибок · <span class="tip-dim">FLEURS</span></span>
+              </div>
+              <div class="mcol has-tip" tabindex="0">
+                <span class="grade acc">A</span>
+                <span class="tipbox"><b>Точность для английского:</b> 4,26 % ошибок · <span class="tip-dim">FLEURS</span></span>
+              </div>
+              <div class="mcol speed has-tip" tabindex="0">
+                <span class="grade spd">A−</span>
+                <span class="bars"><i class="on"></i><i class="on"></i><i class="on"></i><i class="half"></i></span>
+                <span class="tipbox"><b>Скорость:</b> ×23 на GPU, ×13,3 на CPU</span>
+              </div>
+              <div class="mcol size"><div class="szline"><span class="sz">740 МБ</span><span class="extra">+23</span></div><span class="lic">CC-BY-4.0</span></div>
+              <div class="row-actions"><button class="trash" title="Удалить модель">
                   <svg class="icon" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
-                </button>
-              </div>
-              <!-- раскрытый тултип: справа от строки, поверх пустого места -->
-              <div class="tipbox row-tip show">
-                <div class="tip-line"><b>Точность:</b> 5,63 % ошибок · <span class="tip-dim">FLEURS, RU</span></div>
-                <div class="tip-line"><b>Скорость:</b> ×23 на GPU, ×13 на CPU</div>
-              </div>
+                </button></div>
             </div>
 
             <div class="stt-sect">
               <span class="label">Доступные</span>
-              <span class="n">5</span>
+              <span class="n">6</span>
               <span class="rule"></span>
             </div>
 
-            <!-- состояние: не установлена -->
+            <div class="stt-subsect">
+              <span class="sub-label">Для ваших языков</span>
+              <span class="n">5</span>
+            </div>
+
             <div class="mrow">
               <svg class="icon dl-glyph" viewBox="0 0 24 24"><path d="M12 4v10M8 10l4 4 4-4M5 19h14"/></svg>
               <div class="mrow-main">
                 <div class="mrow-name">
                   <b>GigaAM v3 E2E-CTC</b>
-                  <span class="tagbadge warm">Для русского</span>
-                  <span class="langs"><span class="lc">RU</span></span>
                 </div>
                 <div class="mrow-desc">Только русский: самая высокая скорость на CPU среди точных моделей</div>
-                <div class="mrow-meta">
-                  <div class="metrics has-tip" tabindex="0">
-                    <span class="grade acc">A−</span>
-                    <span class="grade spd">A</span>
-                    <span class="bars"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span>
-                    <div class="tipbox">
-                      <div class="tip-line"><b>Точность:</b> 5,53 % ошибок · <span class="tip-dim">FLEURS, RU</span></div>
-                      <div class="tip-line"><b>Скорость:</b> ×35 на GPU, ×11,5 на CPU</div>
-                    </div>
-                  </div>
-                  <span class="sep">·</span>
-                  <span class="sz">272 МБ</span>
-                  <span class="sep">·</span>
-                  <span class="lic">MIT</span>
-                </div>
               </div>
-              <div class="row-actions">
-                <button class="btn dl">
+              
+              <div class="badgecol">
+                <span class="tagbadge warm">Для русского</span>
+              </div>
+              <div class="mcol has-tip" tabindex="0">
+                <span class="grade acc">A−</span>
+                <span class="tipbox"><b>Точность для русского:</b> 5,53 % ошибок · <span class="tip-dim">FLEURS</span></span>
+              </div>
+              <div class="mcol has-tip" tabindex="0">
+                <span class="grade acc none">—</span>
+                <span class="tipbox"><b>Модель не поддерживает английский</b><br><span class="tip-dim">В каталоге и на FLEURS английского нет</span></span>
+              </div>
+              <div class="mcol speed has-tip" tabindex="0">
+                <span class="grade spd">A</span>
+                <span class="bars"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span>
+                <span class="tipbox"><b>Скорость:</b> ×35,4 на GPU, ×11,5 на CPU</span>
+              </div>
+              <div class="mcol size"><div class="szline"><span class="sz">272 МБ</span></div><span class="lic">MIT</span></div>
+              <div class="row-actions"><button class="btn dl">
                   <svg class="icon" viewBox="0 0 24 24"><path d="M12 4v10M8 10l4 4 4-4M5 19h14"/></svg>
                   Скачать
-                </button>
-              </div>
+                </button></div>
             </div>
 
             <div class="mrow">
@@ -1321,31 +1400,29 @@
               <div class="mrow-main">
                 <div class="mrow-name">
                   <b>Whisper Large v3</b>
-                  <span class="langs"><span class="lc">RU</span><span class="lc">EN</span><span class="lc">+98</span></span>
                 </div>
                 <div class="mrow-desc">Самая низкая ошибка на 100 языках, но заметно медленнее остальных</div>
-                <div class="mrow-meta">
-                  <div class="metrics has-tip" tabindex="0">
-                    <span class="grade acc">A</span>
-                    <span class="grade spd">C+</span>
-                    <span class="bars"><i class="on"></i><i class="half"></i></span>
-                    <div class="tipbox">
-                      <div class="tip-line"><b>Точность:</b> 4,96 % ошибок · <span class="tip-dim">FLEURS, RU</span></div>
-                      <div class="tip-line"><b>Скорость:</b> ×2,0 на GPU, ×1,0 на CPU</div>
-                    </div>
-                  </div>
-                  <span class="sep">·</span>
-                  <span class="sz">1 669 МБ</span>
-                  <span class="sep">·</span>
-                  <span class="lic">Apache-2.0</span>
-                </div>
               </div>
-              <div class="row-actions">
-                <button class="btn dl">
+              
+              <div class="badgecol"></div>
+              <div class="mcol has-tip" tabindex="0">
+                <span class="grade acc">A</span>
+                <span class="tipbox"><b>Точность для русского:</b> 4,96 % ошибок · <span class="tip-dim">FLEURS</span></span>
+              </div>
+              <div class="mcol has-tip" tabindex="0">
+                <span class="grade acc">A</span>
+                <span class="tipbox"><b>Точность для английского:</b> 4,03 % ошибок · <span class="tip-dim">FLEURS</span></span>
+              </div>
+              <div class="mcol speed has-tip" tabindex="0">
+                <span class="grade spd">C+</span>
+                <span class="bars"><i class="on"></i><i class="half"></i><i></i><i></i></span>
+                <span class="tipbox"><b>Скорость:</b> ×2,0 на GPU, ×1,0 на CPU</span>
+              </div>
+              <div class="mcol size"><div class="szline"><span class="sz">1 669 МБ</span><span class="extra">+98</span></div><span class="lic">Apache-2.0</span></div>
+              <div class="row-actions"><button class="btn dl">
                   <svg class="icon" viewBox="0 0 24 24"><path d="M12 4v10M8 10l4 4 4-4M5 19h14"/></svg>
                   Скачать
-                </button>
-              </div>
+                </button></div>
             </div>
 
             <div class="mrow">
@@ -1353,31 +1430,29 @@
               <div class="mrow-main">
                 <div class="mrow-name">
                   <b>Whisper Large v3 Turbo</b>
-                  <span class="langs"><span class="lc">RU</span><span class="lc">EN</span><span class="lc">+98</span></span>
                 </div>
                 <div class="mrow-desc">Почти точность Large v3, но втрое быстрее и вдвое легче</div>
-                <div class="mrow-meta">
-                  <div class="metrics has-tip" tabindex="0">
-                    <span class="grade acc">A−</span>
-                    <span class="grade spd">B</span>
-                    <span class="bars"><i class="on"></i><i class="on"></i></span>
-                    <div class="tipbox">
-                      <div class="tip-line"><b>Точность:</b> 5,93 % ошибок · <span class="tip-dim">FLEURS, RU</span></div>
-                      <div class="tip-line"><b>Скорость:</b> ×3,1 на GPU, ×1,4 на CPU</div>
-                    </div>
-                  </div>
-                  <span class="sep">·</span>
-                  <span class="sz">886 МБ</span>
-                  <span class="sep">·</span>
-                  <span class="lic">Apache-2.0</span>
-                </div>
               </div>
-              <div class="row-actions">
-                <button class="btn dl">
+              
+              <div class="badgecol"></div>
+              <div class="mcol has-tip" tabindex="0">
+                <span class="grade acc">A−</span>
+                <span class="tipbox"><b>Точность для русского:</b> 5,93 % ошибок · <span class="tip-dim">FLEURS</span></span>
+              </div>
+              <div class="mcol has-tip" tabindex="0">
+                <span class="grade acc">A</span>
+                <span class="tipbox"><b>Точность для английского:</b> 4,38 % ошибок · <span class="tip-dim">FLEURS</span></span>
+              </div>
+              <div class="mcol speed has-tip" tabindex="0">
+                <span class="grade spd">B</span>
+                <span class="bars"><i class="on"></i><i class="on"></i><i></i><i></i></span>
+                <span class="tipbox"><b>Скорость:</b> ×3,1 на GPU, ×1,4 на CPU</span>
+              </div>
+              <div class="mcol size"><div class="szline"><span class="sz">886 МБ</span><span class="extra">+98</span></div><span class="lic">Apache-2.0</span></div>
+              <div class="row-actions"><button class="btn dl">
                   <svg class="icon" viewBox="0 0 24 24"><path d="M12 4v10M8 10l4 4 4-4M5 19h14"/></svg>
                   Скачать
-                </button>
-              </div>
+                </button></div>
             </div>
 
             <div class="mrow">
@@ -1385,53 +1460,99 @@
               <div class="mrow-main">
                 <div class="mrow-name">
                   <b>Canary 1B v2</b>
-                  <span class="langs"><span class="lc">RU</span><span class="lc">EN</span><span class="lc">+23</span></span>
                 </div>
                 <div class="mrow-desc">25 языков NVIDIA: крепка на шумных записях, но тяжёлая</div>
-                <div class="mrow-meta">
-                  <div class="metrics has-tip" tabindex="0">
-                    <span class="grade acc">B</span>
-                    <span class="grade spd">B+</span>
-                    <span class="bars"><i class="on"></i><i class="on"></i><i class="on"></i></span>
-                    <div class="tipbox">
-                      <div class="tip-line"><b>Точность:</b> 7,83 % ошибок · <span class="tip-dim">FLEURS, RU</span></div>
-                      <div class="tip-line"><b>Скорость:</b> ×14,1 на GPU, ×8,3 на CPU</div>
-                    </div>
-                  </div>
-                  <span class="sep">·</span>
-                  <span class="sz">1 144 МБ</span>
-                  <span class="sep">·</span>
-                  <span class="lic">CC-BY-4.0</span>
-                </div>
               </div>
-              <div class="row-actions">
-                <button class="btn dl">
+              
+              <div class="badgecol"></div>
+              <div class="mcol has-tip" tabindex="0">
+                <span class="grade acc">B</span>
+                <span class="tipbox"><b>Точность для русского:</b> 7,83 % ошибок · <span class="tip-dim">FLEURS</span></span>
+              </div>
+              <div class="mcol has-tip" tabindex="0">
+                <span class="grade acc">A</span>
+                <span class="tipbox"><b>Точность для английского:</b> 4,47 % ошибок · <span class="tip-dim">FLEURS</span></span>
+              </div>
+              <div class="mcol speed has-tip" tabindex="0">
+                <span class="grade spd">B+</span>
+                <span class="bars"><i class="on"></i><i class="on"></i><i class="on"></i><i></i></span>
+                <span class="tipbox"><b>Скорость:</b> ×14,1 на GPU, ×8,3 на CPU</span>
+              </div>
+              <div class="mcol size"><div class="szline"><span class="sz">1 144 МБ</span><span class="extra">+23</span></div><span class="lic">CC-BY-4.0</span></div>
+              <div class="row-actions"><button class="btn dl">
                   <svg class="icon" viewBox="0 0 24 24"><path d="M12 4v10M8 10l4 4 4-4M5 19h14"/></svg>
                   Скачать
-                </button>
-              </div>
+                </button></div>
             </div>
 
-            <!-- состояние: идёт загрузка -->
             <div class="mrow">
               <span class="ring" style="--p:48" title="Загрузка 48 %"></span>
               <div class="mrow-main">
                 <div class="mrow-name">
                   <b>Qwen3-ASR 0.6B</b>
-                  <span class="tagbadge">Точнее</span>
-                  <span class="langs"><span class="lc">RU</span><span class="lc">EN</span><span class="lc">+28</span></span>
                 </div>
                 <div class="mrow-desc">30 языков, компактная и устойчива к фоновому шуму</div>
-                <div class="mrow-meta">
+                <div class="mrow-meta" style="gap:8px;margin-top:2px">
                   <span class="prog"><i style="width:48%"></i></span>
                   <span class="meta-val">412 / 850 МБ</span>
                   <span class="sep">·</span>
                   <span>48 % · осталось ~2 мин</span>
                 </div>
               </div>
-              <div class="row-actions">
-                <button class="btn cancel">Отмена</button>
+              
+              <div class="badgecol">
+                <span class="tagbadge">Точнее</span>
               </div>
+              <div class="mcol has-tip" tabindex="0">
+                <span class="grade acc">B−</span>
+                <span class="tipbox"><b>Точность для русского:</b> 10,3 % ошибок · <span class="tip-dim">FLEURS</span></span>
+              </div>
+              <div class="mcol has-tip" tabindex="0">
+                <span class="grade acc">A</span>
+                <span class="tipbox"><b>Точность для английского:</b> 4,23 % ошибок · <span class="tip-dim">FLEURS</span></span>
+              </div>
+              <div class="mcol speed has-tip" tabindex="0">
+                <span class="grade spd">B+</span>
+                <span class="bars"><i class="on"></i><i class="on"></i><i class="on"></i><i></i></span>
+                <span class="tipbox"><b>Скорость:</b> ×9,7 на GPU, ×5,3 на CPU</span>
+              </div>
+              <div class="mcol size"><div class="szline"><span class="sz">850 МБ</span><span class="extra">+28</span></div><span class="lic">Apache-2.0</span></div>
+              <div class="row-actions"><button class="btn cancel">Отмена</button></div>
+            </div>
+
+            <div class="stt-subsect">
+              <span class="sub-label">Остальные</span>
+              <span class="n">1</span>
+            </div>
+
+            <div class="mrow">
+              <svg class="icon dl-glyph" viewBox="0 0 24 24"><path d="M12 4v10M8 10l4 4 4-4M5 19h14"/></svg>
+              <div class="mrow-main">
+                <div class="mrow-name">
+                  <b>Parakeet CTC 0.6B</b>
+                </div>
+                <div class="mrow-desc">Только английский: быстрая, но русскую речь не распознаёт</div>
+              </div>
+              
+              <div class="badgecol"></div>
+              <div class="mcol has-tip" tabindex="0">
+                <span class="grade acc none">—</span>
+                <span class="tipbox"><b>Модель не поддерживает русский</b><br><span class="tip-dim">В каталоге и на FLEURS русского нет</span></span>
+              </div>
+              <div class="mcol has-tip" tabindex="0">
+                <span class="grade acc">A−</span>
+                <span class="tipbox"><b>Точность для английского:</b> 5,53 % ошибок · <span class="tip-dim">FLEURS</span></span>
+              </div>
+              <div class="mcol speed has-tip" tabindex="0">
+                <span class="grade spd">A</span>
+                <span class="bars"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span>
+                <span class="tipbox"><b>Скорость:</b> ×28,6 на GPU, ×15,2 на CPU</span>
+              </div>
+              <div class="mcol size"><div class="szline"><span class="sz">722 МБ</span></div><span class="lic">CC-BY-4.0</span></div>
+              <div class="row-actions"><button class="btn dl">
+                  <svg class="icon" viewBox="0 0 24 24"><path d="M12 4v10M8 10l4 4 4-4M5 19h14"/></svg>
+                  Скачать
+                </button></div>
             </div>
 
           </div>
@@ -1441,11 +1562,6 @@
               <svg class="icon" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7" ry="2.5"/><path d="M5 6v12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V6"/></svg>
               <span>Занято: <b>1,0 ГБ</b> из <b>8,5 ГБ</b> доступно</span>
               <span class="disk-bar"><i style="width:12%"></i></span>
-              <button class="scale-help has-tip" aria-label="Как считаются грейды">?<span class="tipbox up">
-                <span class="tip-title">Грейды моделей</span>
-                <span class="tip-line"><b>Точность</b> — WER на FLEURS (RU): A &lt; 5 %; A− 5,0–5,9; B+ 6,0–7,4; B 7,5–9,9; B− 10–14,9; C+ 15–24,9; C ≥ 25</span>
-                <span class="tip-line"><b>Скорость</b> — ×RTF на GPU: A ≥ 25; A− 15–24,9; B+ 8–14,9; B 3–7,9; C+ 1,5–2,9; C &lt; 1,5</span>
-              </span></button>
             </div>
             <div class="grow"></div>
             <button class="btn primary" id="stt-close">Закрыть</button>

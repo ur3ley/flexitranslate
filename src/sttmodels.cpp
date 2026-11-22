@@ -27,12 +27,24 @@ bool validToken(const QString &token)
     return pattern.match(token).hasMatch();
 }
 
+// «ru-RU»/«ru_RU» → «ru»: регион не делает из языка другой язык.
+QString primarySubtag(const QString &code)
+{
+    const QString lower = code.trimmed().toLower();
+    int end = lower.size();
+    const int dash = lower.indexOf(QLatin1Char('-'));
+    if (dash >= 0)
+        end = qMin(end, dash);
+    const int underscore = lower.indexOf(QLatin1Char('_'));
+    if (underscore >= 0)
+        end = qMin(end, underscore);
+    return lower.left(end);
+}
+
 // «ru», «ru-RU», «ru_RU» — модель понимает русский (у Nemotron коды с регионом).
 bool isRussianCode(const QString &code)
 {
-    const QString lower = code.toLower();
-    return lower == QLatin1String("ru") || lower.startsWith(QLatin1String("ru-"))
-           || lower.startsWith(QLatin1String("ru_"));
+    return primarySubtag(code) == QLatin1String("ru");
 }
 
 // «A−» и «—» — типографика макета: минус U+2212, длинное тире.
@@ -199,7 +211,7 @@ bool SttModels::isInstalled(const QString &id, const QString &quant) const
     return info.isFile() && info.size() > 0;
 }
 
-QString SttModels::accuracyGrade(double wer)
+QString SttModels::gradeForWer(double wer)
 {
     if (wer < 0)
         return kNoGrade;
@@ -218,7 +230,7 @@ QString SttModels::accuracyGrade(double wer)
     return QStringLiteral("C");
 }
 
-QString SttModels::speedGrade(double rtf)
+QString SttModels::gradeForRtf(double rtf)
 {
     if (rtf < 0)
         return kNoGrade;
@@ -309,11 +321,63 @@ QVariantList SttModels::catalog() const
             std::any_of(model.languages.cbegin(), model.languages.cend(),
                         [](const QString &code) { return isRussianCode(code); });
         item.insert(QStringLiteral("hasRussian"), hasRussian);
-        item.insert(QStringLiteral("gradeAccuracy"), accuracyGrade(werRu));
-        item.insert(QStringLiteral("gradeSpeed"), speedGrade(model.speedGpu));
+        item.insert(QStringLiteral("gradeAccuracy"), gradeForWer(werRu));
+        item.insert(QStringLiteral("gradeSpeed"), gradeForRtf(model.speedGpu));
+
+        // WER по языкам: таблица колонок показывает точность для своего языка.
+        QVariantMap werByLang;
+        for (auto it = model.wer.constBegin(); it != model.wer.constEnd(); ++it)
+            werByLang.insert(it.key(), it.value());
+        item.insert(QStringLiteral("wer"), werByLang);
         out.append(item);
     }
     return out;
+}
+
+QString SttModels::accuracyGrade(const QString &id, const QString &lang) const
+{
+    return gradeForWer(werFor(id, lang));
+}
+
+QString SttModels::speedGrade(const QString &id) const
+{
+    const ModelInfo *model = modelById(id.trimmed());
+    return model != nullptr ? gradeForRtf(model->speedGpu) : kNoGrade;
+}
+
+bool SttModels::supportsLanguage(const QString &id, const QString &lang) const
+{
+    const ModelInfo *model = modelById(id.trimmed());
+    if (model == nullptr)
+        return false;
+    const QString wanted = primarySubtag(lang);
+    if (wanted.isEmpty())
+        return false;
+    for (const QString &code : model->languages) {
+        if (primarySubtag(code) == wanted)
+            return true;
+    }
+    // Бывает, что WER для языка посчитан, а список языков неполный.
+    for (auto it = model->wer.constBegin(); it != model->wer.constEnd(); ++it) {
+        if (primarySubtag(it.key()) == wanted)
+            return true;
+    }
+    return false;
+}
+
+double SttModels::werFor(const QString &id, const QString &lang) const
+{
+    const ModelInfo *model = modelById(id.trimmed());
+    if (model == nullptr)
+        return -1.0;
+    const QString wanted = primarySubtag(lang);
+    if (wanted.isEmpty())
+        return -1.0;
+    for (auto it = model->wer.constBegin(); it != model->wer.constEnd(); ++it) {
+        if (primarySubtag(it.key()) == wanted)
+            return it.value().toDouble();
+    }
+    return -1.0;
 }
 
 void SttModels::download(const QString &rawId, const QString &quant)

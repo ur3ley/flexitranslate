@@ -25,6 +25,37 @@ Item {
     property string activeModelPath: ""
     // Есть ли профиль transcribecpp, к которому можно применить модель.
     property bool hasTargetProfile: false
+    // Языковые колонки: коды языков профиля STT в порядке профиля (поле lang).
+    // Пусто — окно настроек уже подставило [язык интерфейса, "en"].
+    property var languageCodes: []
+    // Config.languages: короткий код и нативное название для шапки и тултипов.
+    property var languageTable: []
+
+    // Скрываем не больше четырёх колонок; остальные — чип «+N» в шапке.
+    readonly property var shownLanguages: languageCodes.slice(0, 4)
+    readonly property var moreLanguages: languageCodes.slice(4)
+    readonly property bool hasMoreLanguages: moreLanguages.length > 0
+    readonly property int languageColumnWidth: hasMoreLanguages ? 44 : 52
+    readonly property int moreColumnWidth: hasMoreLanguages ? 40 : 0
+    // Бейджи («Рекомендуемая», «Для русского») — отдельная под-колонка сразу
+    // после имени: у всех строк одна и та же ширина под имя, поэтому имена
+    // обрезаются одинаково. При 4+ языках всё сжимается, чтобы влезть в 880 px.
+    readonly property bool compactColumns: hasMoreLanguages
+    readonly property int badgeColumnWidth: compactColumns ? 88 : 120
+    readonly property int speedColumnWidth: compactColumns ? 80 : 90
+    readonly property int sizeColumnWidth: compactColumns ? 80 : 90
+    readonly property int actionColumnWidth: compactColumns ? 124 : 130
+    // Ширина колонки имени: остаток после фиксированных колонок и отступов.
+    // Вычисляем, а не отдаём Layout.fillWidth: иначе шапка и строки получают
+    // разную «резину» и грейды уезжают на десяток пикселей.
+    readonly property real nameColumnWidth: {
+        const extra = hasMoreLanguages ? moreColumnWidth : 0
+        const fixed = 20 + badgeColumnWidth + speedColumnWidth + sizeColumnWidth
+                      + actionColumnWidth + extra
+                      + shownLanguages.length * languageColumnWidth
+        const gaps = (shownLanguages.length + (hasMoreLanguages ? 1 : 0) + 5) * 10
+        return Math.max(80, card.width - 58 - fixed - gaps)
+    }
 
     signal applyRequested(string path)
     signal closed()
@@ -35,7 +66,7 @@ Item {
 
     // ---------- состояние ----------
     property string query: ""
-    property string filter: "all" // all | ru | fast | installed
+    property string filter: "all" // all | mine | fast | installed
     property var rows: []
     property real diskUsed: 0
     property real diskFree: 0
@@ -78,40 +109,78 @@ Item {
         return SttModels.formatNumber(number, digits === undefined ? 1 : digits)
     }
 
-    // Тултип метрик: точные значения вместо грейдов.
-    function metricTip(model) {
-        if (String(model.gradeAccuracy) === "\u2014") {
-            return qsTr("Точность: нет данных WER для русского\nСкорость: ×%1 на GPU, ×%2 на CPU")
-                .arg(dlg.factor(model.speedGpu)).arg(dlg.factor(model.speedCpu))
-        }
-        return qsTr("Точность: %1 % ошибок (FLEURS, RU)\nСкорость: ×%2 на GPU, ×%3 на CPU")
-            .arg(dlg.factor(model.werRu, 2))
-            .arg(dlg.factor(model.speedGpu))
-            .arg(dlg.factor(model.speedCpu))
+    // Короткий код колонки: «ru» → «RU», «fil-PH» → «FIL» (как в макете).
+    function langShort(code) {
+        const primary = String(code).split("-")[0].split("_")[0]
+        return primary.slice(0, 3).toUpperCase()
     }
 
-    // Языковые чипы строки: RU и EN первыми (по ним чаще всего выбирают),
-    // затем остальные коды и «+N».
-    function languageChips(model) {
-        const langs = (model.languages || []).map(function (code) {
-            return String(code).toLowerCase()
-        })
-        const ordered = []
-        const preferred = ["ru", "en"]
-        for (let p = 0; p < preferred.length; ++p) {
-            if (langs.indexOf(preferred[p]) >= 0)
-                ordered.push(preferred[p])
+    // Нативное название языка для тултипов шапки («Русский», «Deutsch»).
+    function langName(code) {
+        const wanted = String(code).toLowerCase()
+        for (let i = 0; i < dlg.languageTable.length; ++i) {
+            if (String(dlg.languageTable[i].code).toLowerCase() === wanted)
+                return String(dlg.languageTable[i].name)
         }
-        for (let i = 0; i < langs.length; ++i) {
-            if (ordered.indexOf(langs[i]) < 0)
-                ordered.push(langs[i])
+        const primary = wanted.split("-")[0].split("_")[0]
+        for (let i = 0; i < dlg.languageTable.length; ++i) {
+            if (String(dlg.languageTable[i].code).toLowerCase() === primary)
+                return String(dlg.languageTable[i].name)
         }
+        return dlg.langShort(code)
+    }
+
+    // Список названий скрытых языков для тултипа чипа «+N».
+    function moreLanguageNames() {
+        const names = []
+        for (let i = 0; i < dlg.moreLanguages.length; ++i)
+            names.push(dlg.langName(dlg.moreLanguages[i]))
+        return names.join(", ")
+    }
+
+    function selectedLanguageNames() {
+        const names = []
+        for (let i = 0; i < dlg.languageCodes.length; ++i)
+            names.push(dlg.langName(dlg.languageCodes[i]))
+        return names.join(", ")
+    }
+
+    // Тултип грейда точности: для своего языка либо «модель не поддерживает».
+    function accuracyTip(id, code) {
+        const name = dlg.langName(code)
+        if (!SttModels.supportsLanguage(String(id), code))
+            return qsTr("Модель не поддерживает язык «%1»").arg(name)
+        const wer = Number(SttModels.werFor(String(id), code))
+        if (!(wer >= 0))
+            return qsTr("Точность для языка «%1»: нет данных FLEURS").arg(name)
+        return qsTr("Точность для языка «%1»: %2 % ошибок (FLEURS)")
+            .arg(name).arg(SttModels.formatNumber(wer, 2))
+    }
+
+    // Тултип скорости: RTF вместо грейда.
+    function speedTip(model) {
+        return qsTr("Скорость: ×%1 на GPU, ×%2 на CPU")
+            .arg(dlg.factor(model.speedGpu)).arg(dlg.factor(model.speedCpu))
+    }
+
+    // Грейды точности по языковым колонкам — в порядке профиля.
+    function gradesFor(model) {
         const out = []
-        for (let i = 0; i < ordered.length && i < 2; ++i)
-            out.push(ordered[i].toUpperCase())
-        if (ordered.length > 2)
-            out.push("+" + (ordered.length - 2))
+        for (let i = 0; i < dlg.shownLanguages.length; ++i)
+            out.push(SttModels.accuracyGrade(String(model.id), dlg.shownLanguages[i]))
         return out
+    }
+
+    // Понимает ли модель хотя бы один из выбранных языков.
+    function knowsAny(model) {
+        const codes = dlg.languageCodes
+        if (codes.length === 0)
+            return model.hasRussian === true
+        for (let i = 0; i < codes.length; ++i) {
+            if (SttModels.supportsLanguage(String(model.id), codes[i]))
+                return true
+        }
+        return false
     }
 
     function matchesQuery(model) {
@@ -126,8 +195,8 @@ Item {
     }
 
     function matchesFilter(model) {
-        if (dlg.filter === "ru")
-            return model.hasRussian === true
+        if (dlg.filter === "mine")
+            return dlg.knowsAny(model)
         if (dlg.filter === "fast")
             return model.gradeSpeed === "A" || model.gradeSpeed === "A\u2212"
         if (dlg.filter === "installed")
@@ -138,7 +207,8 @@ Item {
     function buildRows() {
         const all = SttModels.catalog()
         const installed = []
-        const available = []
+        const mine = []
+        const rest = []
         for (let i = 0; i < all.length; ++i) {
             const model = all[i]
             if (!dlg.matchesQuery(model) || !dlg.matchesFilter(model))
@@ -147,38 +217,60 @@ Item {
                 kind: "model",
                 active: model.installed === true && dlg.activeModelPath.length > 0
                         && String(model.path) === dlg.activeModelPath,
-                bars: dlg.barsFor(model.gradeSpeed)
+                bars: dlg.barsFor(model.gradeSpeed),
+                knowsMine: dlg.knowsAny(model),
+                grades: dlg.gradesFor(model),
+                // Прочие языки модели — вторая строка колонки «Размер».
+                otherLangs: Math.max(0, (model.languages || []).length
+                                        - dlg.shownLanguages.length)
             })
             if (model.installed === true)
                 installed.push(row)
+            else if (row.knowsMine)
+                mine.push(row)
             else
-                available.push(row)
+                rest.push(row)
+        }
+
+        const compare = function (left, right) {
+            const leftRecommended = dlg.isRecommended(left.id) ? 0 : 1
+            const rightRecommended = dlg.isRecommended(right.id) ? 0 : 1
+            if (leftRecommended !== rightRecommended)
+                return leftRecommended - rightRecommended
+            // Точность — по первому языку профиля (порядок колонок).
+            const rank = dlg.accuracyRank(String(left.grades[0]))
+                       - dlg.accuracyRank(String(right.grades[0]))
+            if (rank !== 0)
+                return rank
+            return String(left.name).localeCompare(String(right.name))
         }
 
         installed.sort(function (left, right) {
             if (left.active !== right.active)
                 return left.active ? -1 : 1
-            return String(left.name).localeCompare(String(right.name))
+            return compare(left, right)
         })
-        available.sort(function (left, right) {
-            const leftRecommended = dlg.isRecommended(left.id) ? 0 : 1
-            const rightRecommended = dlg.isRecommended(right.id) ? 0 : 1
-            if (leftRecommended !== rightRecommended)
-                return leftRecommended - rightRecommended
-            const rank = dlg.accuracyRank(left.gradeAccuracy) - dlg.accuracyRank(right.gradeAccuracy)
-            if (rank !== 0)
-                return rank
-            return String(left.name).localeCompare(String(right.name))
-        })
+        mine.sort(compare)
+        rest.sort(compare)
 
         const out = []
         if (installed.length > 0) {
             out.push({ kind: "section", title: qsTr("НА ЭТОМ КОМПЬЮТЕРЕ"), count: installed.length })
             Array.prototype.push.apply(out, installed)
         }
-        if (available.length > 0) {
-            out.push({ kind: "section", title: qsTr("ДОСТУПНЫЕ"), count: available.length })
-            Array.prototype.push.apply(out, available)
+        if (mine.length > 0 || rest.length > 0) {
+            out.push({ kind: "section", title: qsTr("ДОСТУПНЫЕ"),
+                       count: mine.length + rest.length })
+            if (mine.length > 0) {
+                // Первая группа — модели, которые понимают ваши языки (Handy-стиль).
+                out.push({ kind: "label", title: qsTr("ДЛЯ ВАШИХ ЯЗЫКОВ"), count: mine.length })
+                Array.prototype.push.apply(out, mine)
+            }
+            if (rest.length > 0) {
+                if (mine.length > 0)
+                    out.push({ kind: "label", title: qsTr("ОСТАЛЬНЫЕ"), count: rest.length })
+                Array.prototype.push.apply(out, rest)
+            }
         }
         return out
     }
@@ -241,6 +333,12 @@ Item {
     // Поиск фильтрует список по мере ввода (73 модели — перестройка дешёвая).
     onQueryChanged: dlg.refreshRows()
 
+    // Языки профиля изменились — грейды и группы в колонках надо пересчитать.
+    onLanguageCodesChanged: {
+        if (dlg.open)
+            dlg.refreshRows()
+    }
+
     onOpenChanged: {
         if (dlg.open) {
             dlg.query = ""
@@ -296,8 +394,10 @@ Item {
         Rectangle {
             id: card
             anchors.centerIn: parent
-            width: Math.min(900, dlg.width - 32)
-            height: Math.min(640, dlg.height - 32)
+            // Окно настроек — от 880 px: 880 максимум и 12 px с каждой стороны,
+            // чтобы диалог не упирался в края на минимальной ширине.
+            width: Math.min(880, dlg.width - 24)
+            height: Math.min(640, dlg.height - 24)
             radius: 14
             color: dlg.theme.panel
             border.color: dlg.theme.line
@@ -453,7 +553,7 @@ Item {
                     Repeater {
                         model: [
                             { key: "all", label: qsTr("Все") },
-                            { key: "ru", label: qsTr("Для русского") },
+                            { key: "mine", label: qsTr("Для моих языков") },
                             { key: "fast", label: qsTr("Только быстрые") },
                             { key: "installed", label: qsTr("Уже установлены") }
                         ]
@@ -479,6 +579,8 @@ Item {
                                 font.pixelSize: 11
                             }
 
+                            HoverHandler { id: filterHover }
+
                             MouseArea {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
@@ -487,10 +589,145 @@ Item {
                                     dlg.refreshRows()
                                 }
                             }
+
+                            // «Для моих языков» — хотя бы один язык профиля STT.
+                            ToolTip.visible: filterChip.modelData.key === "mine"
+                                             && filterHover.hovered
+                            ToolTip.delay: 400
+                            ToolTip.text: qsTr("Модели, которые понимают хотя бы один из ваших языков: %1")
+                                .arg(dlg.selectedLanguageNames())
                         }
                     }
 
                     Item { Layout.fillWidth: true }
+                }
+
+                // ---- шапка таблицы ----
+                // Колонки фиксированной ширины: грейды стоят строго друг под
+                // другом. Шапка прижата к правому краю (как и фиксированные
+                // колонки строки), поэтому ширина резиновой колонки имени на
+                // выравнивание не влияет. Шапка не скроллится со списком.
+                Item {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 22
+
+                    RowLayout {
+                        anchors.right: parent.right
+                        // rowBg.rightMargin 2 + внутренний отступ строки 10.
+                        anchors.rightMargin: 12
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 10
+
+                        // Пустая ячейка под бейджи: держит шапку на одной сетке
+                        // со строками, даже если бейджей нет.
+                        Item {
+                            Layout.preferredWidth: dlg.badgeColumnWidth
+                            Layout.preferredHeight: 1
+                        }
+
+                        Repeater {
+                            model: dlg.shownLanguages
+
+                            delegate: Item {
+                                id: langHead
+                                required property string modelData
+
+                                Layout.preferredWidth: dlg.languageColumnWidth
+                                Layout.preferredHeight: 18
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: dlg.langShort(langHead.modelData)
+                                    color: dlg.theme.faint
+                                    font.pixelSize: 9
+                                    font.letterSpacing: 1
+                                }
+
+                                HoverHandler { id: langHeadHover }
+
+                                // Полное название языка — в тултипе шапки.
+                                ToolTip.visible: langHeadHover.hovered
+                                ToolTip.delay: 400
+                                ToolTip.text: qsTr("Язык колонки: %1").arg(dlg.langName(langHead.modelData))
+                            }
+                        }
+
+                        // Языки профиля сверх четырёх — чип «+N» с полным списком.
+                        Item {
+                            visible: dlg.hasMoreLanguages
+                            Layout.preferredWidth: dlg.moreColumnWidth
+                            Layout.preferredHeight: 18
+
+                            Rectangle {
+                                anchors.centerIn: parent
+                                height: 17
+                                implicitWidth: moreLabel.implicitWidth + 10
+                                radius: 5
+                                color: dlg.theme.panel2
+                                border.color: dlg.theme.line
+
+                                Text {
+                                    id: moreLabel
+                                    anchors.centerIn: parent
+                                    text: "+" + dlg.moreLanguages.length
+                                    color: dlg.theme.faint
+                                    font.pixelSize: 9
+                                    font.bold: true
+                                }
+                            }
+
+                            HoverHandler { id: moreHover }
+                            ToolTip.visible: moreHover.hovered
+                            ToolTip.delay: 400
+                            ToolTip.text: dlg.moreLanguageNames()
+                        }
+
+                        Text {
+                            Layout.preferredWidth: dlg.speedColumnWidth
+                            text: qsTr("СКОРОСТЬ")
+                            color: dlg.theme.faint
+                            font.pixelSize: 9
+                            font.letterSpacing: 1
+                        }
+
+                        Text {
+                            Layout.preferredWidth: dlg.sizeColumnWidth
+                            text: qsTr("РАЗМЕР")
+                            color: dlg.theme.faint
+                            font.pixelSize: 9
+                            font.letterSpacing: 1
+                        }
+
+                        Item {
+                            Layout.preferredWidth: dlg.actionColumnWidth
+                            Layout.preferredHeight: 20
+
+                            Rectangle {
+                                id: scaleHelp
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 20
+                                height: 20
+                                radius: 10
+                                color: scaleHover.hovered ? dlg.theme.panel2 : "transparent"
+                                border.color: dlg.theme.line
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "?"
+                                    color: dlg.theme.dim
+                                    font.pixelSize: 11
+                                    font.bold: true
+                                }
+
+                                HoverHandler { id: scaleHover }
+
+                                ToolTip.visible: scaleHover.hovered
+                                ToolTip.delay: 300
+                                ToolTip.text: qsTr("Грейды моделей\nТочность — WER на FLEURS для языка колонки: A < 5 %; A− 5,0–5,9; B+ 6,0–7,4; B 7,5–9,9; B− 10–14,9; C+ 15–24,9; C ≥ 25.\nСкорость — ×RTF на GPU: A ≥ 25; A− 15–24,9; B+ 8–14,9; B 3–7,9; C+ 1,5–2,9; C < 1,5.")
+                            }
+                        }
+                    }
                 }
 
                 // ---- список ----
@@ -511,11 +748,12 @@ Item {
                         required property int index
 
                         readonly property bool isSection: modelData.kind === "section"
-                        readonly property bool isDownloading: !isSection
+                        readonly property bool isLabel: modelData.kind === "label"
+                        readonly property bool isDownloading: !isSection && !isLabel
                                                              && modelData.downloading === true
 
                         width: modelList.width
-                        height: isSection ? 26 : (isDownloading ? 82 : 64)
+                        height: isSection ? 26 : (isLabel ? 22 : (isDownloading ? 82 : 64))
 
                         // ---- секция ----
                         RowLayout {
@@ -546,10 +784,35 @@ Item {
                             }
                         }
 
+                        // ---- подпись группы внутри «Доступных» ----
+                        RowLayout {
+                            visible: rowItem.isLabel
+                            anchors.fill: parent
+                            anchors.leftMargin: 16
+                            anchors.rightMargin: 6
+                            spacing: 7
+
+                            Text {
+                                text: String(rowItem.modelData.title)
+                                color: dlg.theme.dim
+                                font.pixelSize: 9
+                                font.letterSpacing: 1
+                                font.bold: true
+                            }
+
+                            Text {
+                                text: String(rowItem.modelData.count)
+                                color: dlg.theme.faint
+                                font.pixelSize: 9
+                            }
+
+                            Item { Layout.fillWidth: true }
+                        }
+
                         // ---- строка модели ----
                         Rectangle {
                             id: rowBg
-                            visible: !rowItem.isSection
+                            visible: !rowItem.isSection && !rowItem.isLabel
                             anchors.fill: parent
                             anchors.leftMargin: 2
                             anchors.rightMargin: 2
@@ -576,7 +839,6 @@ Item {
                                 anchors.leftMargin: 12
                                 anchors.rightMargin: 10
                                 spacing: 10
-
                                 // индикатор: радио (установлена) / стрелка (можно скачать)
                                 Item {
                                     Layout.preferredWidth: 20
@@ -614,115 +876,21 @@ Item {
                                 }
 
                                 ColumnLayout {
-                                    Layout.fillWidth: true
-                                    Layout.minimumWidth: 0
+                                    Layout.preferredWidth: dlg.nameColumnWidth
+                                    Layout.minimumWidth: 80
                                     spacing: 2
 
-                                    // имя + бейджи + языки
-                                    RowLayout {
+                                    // Только имя: бейджи вынесены в отдельную
+                                    // фиксированную под-колонку, поэтому у всех
+                                    // строк под имя одна и та же ширина.
+                                    Text {
                                         Layout.fillWidth: true
                                         Layout.minimumWidth: 0
-                                        spacing: 6
-
-                                        Text {
-                                            text: String(rowItem.modelData.name)
-                                            color: dlg.theme.text
-                                            font.pixelSize: 13
-                                            font.bold: true
-                                            elide: Text.ElideRight
-                                            Layout.maximumWidth: 260
-                                        }
-
-                                        Rectangle {
-                                            visible: dlg.isRecommended(rowItem.modelData.id)
-                                            Layout.preferredHeight: 18
-                                            implicitWidth: recommendedLabel.implicitWidth + 12
-                                            radius: 6
-                                            color: dlg.theme.accentSoft
-                                            border.color: dlg.theme.accent
-
-                                            Text {
-                                                id: recommendedLabel
-                                                anchors.centerIn: parent
-                                                text: qsTr("Рекомендуемая")
-                                                color: dlg.theme.accent
-                                                font.pixelSize: 10
-                                                font.bold: true
-                                            }
-                                        }
-
-                                        Rectangle {
-                                            visible: String(rowItem.modelData.family) === "gigaam"
-                                            Layout.preferredHeight: 18
-                                            implicitWidth: ruBadgeLabel.implicitWidth + 12
-                                            radius: 6
-                                            color: dlg.theme.panel2
-                                            border.color: dlg.theme.line
-
-                                            Text {
-                                                id: ruBadgeLabel
-                                                anchors.centerIn: parent
-                                                text: qsTr("Для русского")
-                                                color: dlg.theme.text
-                                                font.pixelSize: 10
-                                            }
-                                        }
-
-                                        Row {
-                                            spacing: 4
-
-                                            Repeater {
-                                                model: dlg.languageChips(rowItem.modelData)
-
-                                                delegate: Rectangle {
-                                                    id: langChip
-                                                    required property string modelData
-
-                                                    height: 17
-                                                    implicitWidth: langChipText.implicitWidth + 10
-                                                    radius: 5
-                                                    color: "transparent"
-                                                    border.color: dlg.theme.line
-
-                                                    Text {
-                                                        id: langChipText
-                                                        anchors.centerIn: parent
-                                                        text: langChip.modelData
-                                                        color: dlg.theme.faint
-                                                        font.pixelSize: 9
-                                                        font.bold: true
-                                                    }
-                                                }
-                                            }
-                                        }
-
-                                        // модель вообще не понимает русский — видно
-                                        // в фильтре «Все», чтобы не выбрать не ту
-                                        Rectangle {
-                                            visible: rowItem.modelData.hasRussian !== true
-                                            Layout.preferredHeight: 17
-                                            implicitWidth: noRuLabel.implicitWidth + 10
-                                            radius: 5
-                                            color: dlg.theme.panel2
-                                            border.color: dlg.theme.line
-
-                                            Text {
-                                                id: noRuLabel
-                                                anchors.centerIn: parent
-                                                text: qsTr("без RU")
-                                                color: dlg.theme.faint
-                                                font.pixelSize: 9
-                                                font.bold: true
-                                            }
-
-                                            ToolTip.visible: noRuHover.hovered
-                                            ToolTip.delay: 500
-                                            ToolTip.text: qsTr("В каталоге нет русского языка — модель не распознаёт русскую речь")
-
-                                            HoverHandler { id: noRuHover }
-                                        }
-
-                                        Item { Layout.fillWidth: true }
+                                        text: String(rowItem.modelData.name)
+                                        color: dlg.theme.text
+                                        font.pixelSize: 13
+                                        font.bold: true
+                                        elide: Text.ElideRight
                                     }
 
                                     // описание — одна строка; русское, если есть
@@ -735,129 +903,6 @@ Item {
                                         color: dlg.theme.faint
                                         font.pixelSize: 11
                                         elide: Text.ElideRight
-                                    }
-
-                                    // метрики / прогресс
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        Layout.minimumWidth: 0
-                                        spacing: 6
-                                        visible: !rowItem.isDownloading
-
-                                        // грейд точности (серый чип) + грейд скорости (контрастный)
-                                        Row {
-                                            id: gradesRow
-                                            spacing: 4
-
-                                            Rectangle {
-                                                id: accuracyChip
-                                                height: 18
-                                                implicitWidth: accuracyLabel.implicitWidth + 12
-                                                radius: 5
-                                                color: dlg.theme.panel2
-                                                border.color: dlg.theme.line
-
-                                                Text {
-                                                    id: accuracyLabel
-                                                    anchors.centerIn: parent
-                                                    text: String(rowItem.modelData.gradeAccuracy)
-                                                    color: dlg.theme.dim
-                                                    font.pixelSize: 10
-                                                    font.bold: true
-                                                }
-                                            }
-
-                                            Rectangle {
-                                                id: speedChipRect
-                                                height: 18
-                                                implicitWidth: speedLabel.implicitWidth + 12
-                                                radius: 5
-                                                color: dlg.theme.text
-                                                border.color: dlg.theme.text
-
-                                                Text {
-                                                    id: speedLabel
-                                                    anchors.centerIn: parent
-                                                    text: String(rowItem.modelData.gradeSpeed)
-                                                    color: dlg.theme.panel
-                                                    font.pixelSize: 10
-                                                    font.bold: true
-                                                }
-                                            }
-
-                                            // столбики скорости: заполнение по уровню
-                                            Row {
-                                                spacing: 2
-                                                anchors.verticalCenter: parent.verticalCenter
-
-                                                Repeater {
-                                                    model: 4
-
-                                                    delegate: Item {
-                                                        id: barItem
-                                                        required property int index
-
-                                                        width: 3
-                                                        height: 12
-
-                                                        Rectangle {
-                                                            anchors.bottom: parent.bottom
-                                                            width: parent.width
-                                                            height: parent.height
-                                                            color: dlg.theme.line
-                                                        }
-
-                                                        Rectangle {
-                                                            anchors.bottom: parent.bottom
-                                                            width: parent.width
-                                                            height: Math.round(parent.height
-                                                                               * Math.max(0, Math.min(1,
-                                                                                   rowItem.modelData.bars - barItem.index)))
-                                                            color: dlg.theme.dim
-                                                        }
-                                                    }
-                                                }
-                                            }
-
-                                            HoverHandler { id: gradeHover }
-                                        }
-
-                                        Text {
-                                            text: "\u00b7"
-                                            color: dlg.theme.faint
-                                            font.pixelSize: 11
-                                        }
-
-                                        Text {
-                                            text: SttModels.formatBytes(rowItem.modelData.installed === true
-                                                                        ? rowItem.modelData.sizeBytes
-                                                                        : rowItem.modelData.expectedBytes)
-                                            color: dlg.theme.dim
-                                            font.pixelSize: 11
-                                        }
-
-                                        Text {
-                                            text: "\u00b7"
-                                            color: dlg.theme.faint
-                                            font.pixelSize: 11
-                                        }
-
-                                        Text {
-                                            text: String(rowItem.modelData.license)
-                                            color: dlg.theme.faint
-                                            font.pixelSize: 11
-                                        }
-
-                                        Text {
-                                            visible: String(rowItem.modelData.error).length > 0
-                                            Layout.fillWidth: true
-                                            text: String(rowItem.modelData.error)
-                                            color: dlg.theme.danger
-                                            font.pixelSize: 11
-                                            elide: Text.ElideRight
-                                        }
-
-                                        Item { Layout.fillWidth: true }
                                     }
 
                                     // прогресс загрузки
@@ -896,10 +941,218 @@ Item {
                                     }
                                 }
 
+                                // ---- бейджи: фиксированная под-колонка ----
+                                // Ширина не зависит от содержимого (пустая у строк
+                                // без бейджей), поэтому таблица не «прыгает».
+                                // Не влезли в одну строку — переносятся на вторую.
+                                Item {
+                                    Layout.preferredWidth: dlg.badgeColumnWidth
+                                    Layout.preferredHeight: 40
+                                    Layout.alignment: Qt.AlignVCenter
+
+                                    Flow {
+                                        width: parent.width
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        spacing: 4
+
+                                        Rectangle {
+                                            visible: dlg.isRecommended(rowItem.modelData.id)
+                                            height: 18
+                                            implicitWidth: recommendedLabel.implicitWidth + 12
+                                            radius: 6
+                                            color: dlg.theme.accentSoft
+                                            border.color: dlg.theme.accent
+
+                                            Text {
+                                                id: recommendedLabel
+                                                anchors.centerIn: parent
+                                                text: qsTr("Рекомендуемая")
+                                                color: dlg.theme.accent
+                                                font.pixelSize: 10
+                                                font.bold: true
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            visible: String(rowItem.modelData.family) === "gigaam"
+                                            height: 18
+                                            implicitWidth: ruBadgeLabel.implicitWidth + 12
+                                            radius: 6
+                                            color: dlg.theme.panel2
+                                            border.color: dlg.theme.line
+
+                                            Text {
+                                                id: ruBadgeLabel
+                                                anchors.centerIn: parent
+                                                text: qsTr("Для русского")
+                                                color: dlg.theme.text
+                                                font.pixelSize: 10
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // ---- колонки языков профиля (порядок профиля) ----
+                                Repeater {
+                                    model: dlg.shownLanguages
+
+                                    delegate: Item {
+                                        id: gradeCell
+                                        required property string modelData
+                                        required property int index
+
+                                        Layout.preferredWidth: dlg.languageColumnWidth
+                                        Layout.preferredHeight: 20
+
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            height: 18
+                                            implicitWidth: gradeLabel.implicitWidth + 12
+                                            radius: 5
+                                            color: dlg.theme.panel2
+                                            border.color: dlg.theme.line
+
+                                            Text {
+                                                id: gradeLabel
+                                                anchors.centerIn: parent
+                                                text: rowItem.modelData.grades
+                                                      && rowItem.modelData.grades[gradeCell.index]
+                                                      ? String(rowItem.modelData.grades[gradeCell.index])
+                                                      : "\u2014"
+                                                color: String(rowItem.modelData.grades
+                                                              && rowItem.modelData.grades[gradeCell.index])
+                                                       === "\u2014"
+                                                       ? dlg.theme.faint : dlg.theme.dim
+                                                font.pixelSize: 10
+                                                font.bold: true
+                                            }
+                                        }
+                                        HoverHandler { id: gradeCellHover }
+
+                                        ToolTip.visible: gradeCellHover.hovered
+                                        ToolTip.delay: 400
+                                        ToolTip.text: dlg.accuracyTip(rowItem.modelData.id,
+                                                                      gradeCell.modelData)
+                                    }
+                                }
+
+                                // место под чип «+N» в шапке
+                                Item {
+                                    visible: dlg.hasMoreLanguages
+                                    Layout.preferredWidth: dlg.moreColumnWidth
+                                    Layout.preferredHeight: 1
+                                }
+
+                                // ---- скорость: грейд + полоски ----
+                                RowLayout {
+                                    Layout.preferredWidth: dlg.speedColumnWidth
+                                    Layout.preferredHeight: 20
+                                    spacing: 4
+
+                                    Rectangle {
+                                        Layout.preferredWidth: 26
+                                        Layout.preferredHeight: 18
+                                        radius: 5
+                                        color: dlg.theme.text
+                                        border.color: dlg.theme.text
+
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: String(rowItem.modelData.gradeSpeed)
+                                            color: dlg.theme.panel
+                                            font.pixelSize: 10
+                                            font.bold: true
+                                        }
+                                    }
+
+                                    Row {
+                                        Layout.alignment: Qt.AlignVCenter
+                                        spacing: 2
+
+                                        Repeater {
+                                            model: 4
+
+                                            delegate: Item {
+                                                id: barItem
+                                                required property int index
+
+                                                width: 3
+                                                height: 12
+
+                                                Rectangle {
+                                                    anchors.bottom: parent.bottom
+                                                    width: parent.width
+                                                    height: parent.height
+                                                    color: dlg.theme.line
+                                                }
+
+                                                Rectangle {
+                                                    anchors.bottom: parent.bottom
+                                                    width: parent.width
+                                                    height: Math.round(parent.height
+                                                                       * Math.max(0, Math.min(1,
+                                                                           rowItem.modelData.bars - barItem.index)))
+                                                    color: dlg.theme.dim
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Item { Layout.fillWidth: true }
+
+                                    HoverHandler { id: speedHover }
+
+                                    ToolTip.visible: speedHover.hovered
+                                    ToolTip.delay: 400
+                                    ToolTip.text: dlg.speedTip(rowItem.modelData)
+                                }
+
+                                // ---- размер и лицензия ----
+                                ColumnLayout {
+                                    Layout.preferredWidth: dlg.sizeColumnWidth
+                                    Layout.preferredHeight: 20
+                                    spacing: 0
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 4
+
+                                        Text {
+                                            text: SttModels.formatBytes(rowItem.modelData.installed === true
+                                                                        ? rowItem.modelData.sizeBytes
+                                                                        : rowItem.modelData.expectedBytes)
+                                            color: dlg.theme.dim
+                                            font.pixelSize: 11
+                                        }
+
+                                        // Языки модели сверх показанных колонок.
+                                        Text {
+                                            visible: rowItem.modelData.otherLangs > 0
+                                            text: "+" + rowItem.modelData.otherLangs
+                                            color: dlg.theme.faint
+                                            font.pixelSize: 9
+                                        }
+
+                                        Item { Layout.fillWidth: true }
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: String(rowItem.modelData.license)
+                                        color: dlg.theme.faint
+                                        font.pixelSize: 9
+                                        elide: Text.ElideRight
+                                    }
+                                }
+
                                 // ---- действия ----
                                 RowLayout {
+                                    Layout.preferredWidth: dlg.actionColumnWidth
+                                    Layout.preferredHeight: 28
                                     Layout.alignment: Qt.AlignVCenter
                                     spacing: 6
+
+                                    Item { Layout.fillWidth: true }
 
                                     Rectangle {
                                         id: cancelButton
@@ -1052,14 +1305,6 @@ Item {
                                     }
                                 }
                             }
-
-                            // Тултип метрик: точные значения вместо грейдов.
-                            ToolTip {
-                                visible: gradeHover.hovered
-                                      && rowItem.modelData.gradeAccuracy !== "\u2014"
-                                delay: 400
-                                text: dlg.metricTip(rowItem.modelData)
-                            }
                         }
                     }
                 }
@@ -1089,29 +1334,6 @@ Item {
                         text: qsTr("из %1 доступно").arg(SttModels.formatBytes(dlg.diskFree))
                         color: dlg.theme.faint
                         font.pixelSize: 11
-                    }
-
-                    Rectangle {
-                        id: scaleHelp
-                        Layout.preferredWidth: 20
-                        Layout.preferredHeight: 20
-                        radius: 10
-                        color: scaleHover.hovered ? dlg.theme.panel2 : "transparent"
-                        border.color: dlg.theme.line
-
-                        Text {
-                            anchors.centerIn: parent
-                            text: "?"
-                            color: dlg.theme.dim
-                            font.pixelSize: 11
-                            font.bold: true
-                        }
-
-                        HoverHandler { id: scaleHover }
-
-                        ToolTip.visible: scaleHover.hovered
-                        ToolTip.delay: 300
-                        ToolTip.text: qsTr("Грейды моделей\nТочность — WER на FLEURS (RU): A < 5 %; A− 5,0–5,9; B+ 6,0–7,4; B 7,5–9,9; B− 10–14,9; C+ 15–24,9; C ≥ 25.\nСкорость — ×RTF на GPU: A ≥ 25; A− 15–24,9; B+ 8–14,9; B 3–7,9; C+ 1,5–2,9; C < 1,5.")
                     }
 
                     Text {

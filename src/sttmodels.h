@@ -75,6 +75,18 @@ public:
     // симлинки не трогает. Возвращает false, если удалить не удалось.
     Q_INVOKABLE bool remove(const QString &id, const QString &quant = QString());
 
+    // Оценка точности для конкретного языка (WER FLEURS по общей шкале).
+    // Язык сравнивается по основному подтегу («ru», «ru-RU», «ru_RU» — одно и
+    // то же); нет данных для языка — «—».
+    Q_INVOKABLE QString accuracyGrade(const QString &id, const QString &lang) const;
+    // Оценка скорости по RTF GPU (общая для всех языков).
+    Q_INVOKABLE QString speedGrade(const QString &id) const;
+    // Понимает ли модель язык: список languages каталога или ключ WER, с учётом
+    // кодов с регионом (ru/ru-RU/ru_RU).
+    Q_INVOKABLE bool supportsLanguage(const QString &id, const QString &lang) const;
+    // WER (%) для языка; < 0 — данных нет (оценка «—», тултип «нет данных»).
+    Q_INVOKABLE double werFor(const QString &id, const QString &lang) const;
+
     // Занято моделями (сумма *.gguf в каталоге) и свободно на разделе.
     Q_INVOKABLE qint64 installedBytes() const;
     Q_INVOKABLE qint64 freeBytes() const;
@@ -136,8 +148,8 @@ private:
     const ModelInfo *modelById(const QString &id) const;
     QString resolveQuant(const ModelInfo &model, const QString &quant) const;
     bool ensureDirectory() const;
-    static QString accuracyGrade(double wer);
-    static QString speedGrade(double rtf);
+    static QString gradeForWer(double wer);
+    static QString gradeForRtf(double rtf);
 
     void startNext();
     void startRequest(bool allowResume);
