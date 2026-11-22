@@ -380,7 +380,8 @@ QString ProviderProbe::resolveExecutable(const QString &name) const
 }
 
 void ProviderProbe::probe(const QString &id, const QString &type, const QString &url,
-                          const QString &path, int timeoutSec, const QString &targetCode)
+                          const QString &path, int timeoutSec, const QString &targetCode,
+                          const QString &model)
 {
     if (id.isEmpty())
         return;
@@ -403,6 +404,31 @@ void ProviderProbe::probe(const QString &id, const QString &type, const QString 
                                   "Движки Qt Speech не найдены (установите speech-dispatcher или flite)"));
             else
                 emit finished(id, true, engines, QString());
+        });
+        return;
+    }
+
+    // Локальный STT-движок: ни сеть, ни бинарь — проверяется файл модели
+    // (.gguf), путь к которому живёт в поле model профиля.
+    if (type == QLatin1String("transcribecpp")) {
+        const QString modelPath = model.trimmed();
+        QTimer::singleShot(0, this, [this, id, generation, modelPath]() {
+            if (m_generation.value(id) != generation)
+                return;
+            if (modelPath.isEmpty()) {
+                emit finished(id, false, {},
+                              QCoreApplication::translate(
+                                  "ProviderProbe", "не задан путь к модели (.gguf) в профиле"));
+                return;
+            }
+            const QFileInfo info(modelPath);
+            if (!info.isFile() || !info.isReadable()) {
+                emit finished(id, false, {},
+                              QCoreApplication::translate(
+                                  "ProviderProbe", "файл модели не найден: %1").arg(modelPath));
+                return;
+            }
+            emit finished(id, true, QStringList{info.absoluteFilePath()}, QString());
         });
         return;
     }

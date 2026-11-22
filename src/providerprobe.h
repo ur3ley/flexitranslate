@@ -62,7 +62,8 @@ public:
     // Secrets по id профиля.
     Q_INVOKABLE void probe(const QString &id, const QString &type, const QString &url,
                            const QString &path, int timeoutSec = 5,
-                           const QString &targetCode = QString());
+                           const QString &targetCode = QString(),
+                           const QString &model = QString());
     Q_INVOKABLE void abort(const QString &id);
     Q_INVOKABLE void clear();
 

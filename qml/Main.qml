@@ -1432,38 +1432,62 @@ ApplicationWindow {
         return ""
     }
 
-    // ---------- расшифровка аудио (STT · Handy) ----------
-    // Профиль выбирается ключом audio.sttProviderId (раздел настроек «Аудио»);
-    // пусто или профиль удалён — первый провайдер типа "handy" (как раньше).
-    // Команда/путь и модель живут в профиле провайдера.
-    function handyProvider() {
+    // ---------- расшифровка аудио (STT) ----------
+    // Два движка: transcribecpp (локальный, в процессе, модель .gguf) и handy
+    // (внешний CLI). Профиль выбирается ключом audio.sttProviderId (раздел
+    // «Аудио»); пусто или профиль удалён — первый transcribecpp, затем первый
+    // handy (прежнее поведение). Команда/путь и модель живут в профиле.
+    function isSttType(type) {
+        return String(type) === "transcribecpp" || String(type) === "handy"
+    }
+
+    function sttProvider() {
         win.providersRevision
         win.audioRevision
         const list = win.readProviderProfiles()
         const wanted = String(Config.value("audio.sttProviderId", ""))
-        let first = null
+        let firstLocal = null
+        let firstHandy = null
         for (let i = 0; i < list.length; ++i) {
-            if (String(list[i].type) !== "handy")
+            const type = String(list[i].type)
+            if (!win.isSttType(type))
                 continue
-            if (first === null)
-                first = list[i]
+            if (type === "transcribecpp" && firstLocal === null)
+                firstLocal = list[i]
+            if (type === "handy" && firstHandy === null)
+                firstHandy = list[i]
             if (wanted.length > 0 && String(list[i].id) === wanted)
                 return list[i]
         }
-        return first
+        return firstLocal !== null ? firstLocal : firstHandy
+    }
+
+    // Первый код языка профиля: у STT lang — массив кодов (чипы диалога).
+    function firstLangCode(value) {
+        if (value === null || value === undefined)
+            return ""
+        if (typeof value === "string")
+            return value.trim()
+        if (value.length !== undefined && value.length > 0)
+            return String(value[0]).trim()
+        return ""
     }
 
     // Готовность расшифровки: пустая строка — можно обрабатывать.
-    // Проверка команды — из probe провайдеров (offline = бинарь не найден).
+    // Проверка — из probe провайдеров (offline = нет модели/бинаря).
     function audioReadiness() {
-        const provider = win.handyProvider()
-        if (provider === null)
-            return qsTr("Нет провайдера „STT · Handy“ — добавьте его во вкладке „Провайдеры“")
+        const provider = win.sttProvider()
+        if (provider === null) {
+            return qsTr("Нет провайдера STT — добавьте «STT · Transcribe (локально)» "
+                        + "или «STT · Handy» во вкладке „Провайдеры“")
+        }
+        const local = String(provider.type) === "transcribecpp"
+        const name = local ? qsTr("Transcribe") : qsTr("Handy")
         const status = win.statusEntry(provider.id)
         if (status.state === "offline") {
             return status.error.length > 0
-                ? qsTr("Handy недоступен: %1").arg(status.error)
-                : qsTr("Handy недоступен — проверьте путь к команде")
+                ? qsTr("%1 недоступен: %2").arg(name).arg(status.error)
+                : qsTr("%1 недоступен — проверьте настройки провайдера").arg(name)
         }
         return ""
     }
@@ -1488,7 +1512,9 @@ ApplicationWindow {
                 url: win.textOf(p.url, ""),
                 timeout: parseInt(p.timeout) || 60,
                 model: win.textOf(p.model, ""),
-                path: win.textOf(p.path, "")
+                path: win.textOf(p.path, ""),
+                // у tesseract — строка ("rus+eng"), у STT — массив кодов
+                lang: p.lang !== undefined && p.lang !== null ? p.lang : ""
             })
         }
         return out
@@ -1555,7 +1581,7 @@ ApplicationWindow {
             win.setProviderStatus(String(p.id), "checking", [], "")
             Providers.probe(String(p.id), String(p.type), String(p.url),
                             String(p.path), parseInt(p.timeout) || 5,
-                            win.probeTargetFor(String(p.id)))
+                            win.probeTargetFor(String(p.id)), String(p.model))
         }
     }
 
@@ -2395,9 +2421,9 @@ ApplicationWindow {
         win.startNextChunk()
     }
 
-    // ---------- расшифровка аудио (Stt · Handy) ----------
-    // Внешний CLI получает уже активную команду/модель из профиля провайдера
-    // "handy"; конвертацию в WAV 16 кГц делает C++. Результат — Stt.finished.
+    // ---------- расшифровка аудио (STT) ----------
+    // Движок выбирается типом провайдера: transcribecpp (локальный, модель
+    // .gguf) или handy (внешний CLI). Декодирование/ресемплинг делает C++.
     function startStt(item) {
         const index = item.fileIndex
         try {
@@ -2405,7 +2431,7 @@ ApplicationWindow {
                 win.failStt(item, qsTr("файл не найден"))
                 return
             }
-            const provider = win.handyProvider()
+            const provider = win.sttProvider()
             const problem = win.audioReadiness()
             if (provider === null || problem.length > 0) {
                 win.failStt(item, problem.length > 0 ? problem : qsTr("Провайдер STT не найден"))
@@ -2414,8 +2440,10 @@ ApplicationWindow {
             const rawTimeout = parseInt(provider.timeout)
             const params = {
                 path: Files.path(win.sourceFiles[index].url),
+                engine: String(provider.type) === "transcribecpp" ? "transcribecpp" : "handy",
                 command: String(provider.path),
                 model: String(provider.model),
+                language: win.firstLangCode(provider.lang),
                 timeoutSec: isNaN(rawTimeout) || rawTimeout <= 0
                             ? 300 : Math.min(3600, Math.max(1, rawTimeout))
             }
@@ -3259,7 +3287,7 @@ ApplicationWindow {
                                 ? qsTr("Добавьте профиль во вкладке „Текст“")
                                 : win.inputKind === "image"
                                   ? qsTr("Профили для изображений — во вкладке «Изображения»")
-                                  : qsTr("Расшифровка — через провайдера „STT · Handy“ (вкладка «Провайдеры»)")
+                                  : qsTr("Расшифровка — профиль STT (вкладка „Провайдеры“)")
                         }
                         color: th.faint
                         font.pixelSize: 12

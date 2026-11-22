@@ -420,6 +420,27 @@ Window {
         }
     }
 
+    // Файл модели локального STT: путь из поля model профиля transcribecpp.
+    // Files.exists/sizeKb — существующий сервис работы с файлами.
+    function sttModelPath() {
+        const p = sw.providerCurrent
+        return p === null ? "" : String(p.model).trim()
+    }
+
+    function sttModelFileMissing() {
+        const path = sw.sttModelPath()
+        return path.length > 0 && !Files.exists("file://" + path)
+    }
+
+    function sttModelFileText() {
+        const path = sw.sttModelPath()
+        if (path.length === 0)
+            return qsTr("Файл не выбран — укажите путь к модели .gguf")
+        if (!Files.exists("file://" + path))
+            return qsTr("Файл не найден: %1").arg(path)
+        return qsTr("Файл найден · %1 МБ").arg((Files.sizeKb("file://" + path) / 1024).toFixed(1))
+    }
+
     // ---------- профили текста ----------
     // Хранение: text.profiles (массив
     // {id,name,providerId,model,to,prompt,timeout,disableReasoning,chunkChars}),
@@ -2289,7 +2310,7 @@ Window {
         sw.setProviderStatus(id, "checking", [], "")
         // C++ зажимает таймаут проверки в 2..10 с; API-ключ проверка берёт из keyring
         Providers.probe(String(p.id), p.type, p.url, p.path, p.timeout,
-                        sw.probeTargetFor(String(p.id)))
+                        sw.probeTargetFor(String(p.id)), String(p.model))
     }
 
     // Целевой язык для проверки провайдера (B-04): у Lingva проверяется
@@ -3264,7 +3285,8 @@ Window {
                                     label: qsTr("Команда/путь")
                                     visible: (sw.providerCategory === "tts"
                                               && sw.providerCurrentType !== "qt-tts")
-                                             || sw.providerCategory === "stt"
+                                             || (sw.providerCategory === "stt"
+                                                 && sw.providerCurrentType !== "transcribecpp")
                                              || sw.providerCategory === "ocr"
                                     TextField {
                                         id: formPath
@@ -3497,10 +3519,14 @@ Window {
                                             id: formModel
                                             Layout.fillWidth: true
                                             // У Handy в --model передаётся id модели каталога
-                                            // приложения, а не файл whisper.cpp.
-                                            placeholderText: sw.providerCurrentType === "handy"
-                                                             ? qsTr("id модели Handy (пусто — выбранная в приложении)")
-                                                             : "ggml-base.bin"
+                                            // приложения, у transcribecpp — путь к файлу .gguf.
+                                            placeholderText: {
+                                                if (sw.providerCurrentType === "transcribecpp")
+                                                    return qsTr("путь к файлу модели .gguf")
+                                                if (sw.providerCurrentType === "handy")
+                                                    return qsTr("id модели Handy (пусто — выбранная в приложении)")
+                                                return "ggml-base.bin"
+                                            }
                                             onEditingFinished: {
                                                 const p = sw.providerCurrent
                                                 if (p !== null)
@@ -3508,7 +3534,25 @@ Window {
                                             }
                                         }
 
-                                        // подсказка типа и кнопка языков профиля
+                                        // Состояние файла модели (transcribecpp): найден/размер.
+                                        Text {
+                                            Layout.fillWidth: true
+                                            visible: sw.providerCurrentType === "transcribecpp"
+                                            text: {
+                                                sw.providerRevision
+                                                sw.providerCurrentId
+                                                return sw.sttModelFileText()
+                                            }
+                                            color: {
+                                                sw.providerRevision
+                                                sw.providerCurrentId
+                                                return sw.sttModelFileMissing() ? th.warn : th.faint
+                                            }
+                                            font.pixelSize: 11
+                                            wrapMode: Text.WordWrap
+                                        }
+
+                                        // подсказка типа и кнопки
                                         RowLayout {
                                             Layout.fillWidth: true
                                             spacing: 8
@@ -3520,6 +3564,12 @@ Window {
                                                 color: th.faint
                                                 font.pixelSize: 11
                                                 wrapMode: Text.WordWrap
+                                            }
+
+                                            FormButton {
+                                                label: qsTr("Выбрать…")
+                                                visible: sw.providerCurrentType === "transcribecpp"
+                                                onClicked: sttModelDialog.open()
                                             }
 
                                             FormButton {
@@ -6558,6 +6608,21 @@ Window {
             if (p === null)
                 return
             sw.updateProviderField(p.id, "tessdata", Files.path(selectedFolder))
+        }
+    }
+
+    // Выбор файла модели локального STT (transcribecpp, *.gguf).
+    FileDialog {
+        id: sttModelDialog
+        parentWindow: sw
+        title: qsTr("Модель распознавания речи")
+        fileMode: FileDialog.OpenFile
+        nameFilters: [qsTr("Модели GGUF (*.gguf)"), qsTr("Все файлы (*)")]
+        onAccepted: {
+            const p = sw.providerCurrent
+            if (p === null)
+                return
+            sw.updateProviderField(p.id, "model", Files.path(selectedFile))
         }
     }
 

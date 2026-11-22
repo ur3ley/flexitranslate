@@ -27,6 +27,8 @@ QVector<ProviderTypeInfo> providerTypes()
          QStringLiteral("whisper.cpp"), QString(), QStringLiteral("whisper-cli"), false},
         {QStringLiteral("handy"), QCoreApplication::translate("SettingsWindow", "STT · Handy (Parakeet)"), QStringLiteral("stt"),
          QStringLiteral("Handy"), QString(), QStringLiteral("handy"), false},
+        {QStringLiteral("transcribecpp"), QCoreApplication::translate("SettingsWindow", "STT · Transcribe (локально)"), QStringLiteral("stt"),
+         QCoreApplication::translate("SettingsWindow", "Transcribe (локально)"), QString(), QString(), false},
         {QStringLiteral("libretranslate"), QCoreApplication::translate("SettingsWindow", "Перевод · LibreTranslate"),
          QStringLiteral("translation"), QStringLiteral("LibreTranslate"),
          QStringLiteral("http://127.0.0.1:5000"), QString(), false},

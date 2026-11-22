@@ -2,6 +2,25 @@
 
 ## Change Log
 
+### 2026-11-22 — STT: локальный движок transcribe.cpp (этап 3)
+- `transcribe.cpp` v0.4.2 (`275cd50`, MIT) — git-субмодуль `third_party/transcribe.cpp`,
+  пин на теге; инструкция по обновлению и лицензии — `third_party/README.md`.
+- CMake: `FLT_STT_LOCAL` (ON/OFF), `FLT_STT_VULKAN=AUTO|ON|OFF` (Vulkan при наличии `glslc` и
+  `spirv-headers`, иначе CPU + предупреждение), статическая сборка (`TRANSCRIBE_BUILD_SHARED=OFF`),
+  `GGML_NATIVE=OFF` (иначе `-march=native` ломает переносимость бинаря).
+- Новый тип провайдера `transcribecpp` («STT · Transcribe (локально)»): модель — путь к `.gguf`,
+  проверка = файл существует и читаем; форма провайдера — поле модели с «Выбрать…» и статусом файла.
+- `Stt`: ветка `engine` (`handy` — CLI, `transcribecpp` — библиотека). Декодирование
+  `QAudioDecoder` сразу в 16 кГц/mono/float (+ windowed-sinc на случай иной частоты), `ffmpeg`
+  остаётся аварийным путём. Кэш модели по пути (mmap), инференс в `QThreadPool(1)` с
+  прерыванием, >30 с — Silero VAD и склейка сегментов, лог `stt-transcribe`.
+- Выбор профиля: `audio.sttProviderId` → первый `transcribecpp` → первый `handy`
+  (в `Main.qml` и `--stt-test`).
+- Замеры (GigaAM v3 E2E-CTC Q8_0, 272 МБ): 2,75 с → 206 мс полного цикла на Vulkan
+  (Radeon 8060S), 55 с → 724 мс (≈76×), 275 с → 4,4 с на CPU (≈62×); текст с пунктуацией.
+- Проверено: wav 16 кГц, wav 44,1 кГц, mp3, flac, ogg, m4a; старый путь `handy` → `STT-OK`;
+  `-DFLT_STT_LOCAL=OFF` собирается и даёт понятную ошибку; `ctest` 1/1; qmllint чист.
+
 ### 2026-11-22 — STT через Handy CLI и раздел «Аудио»
 - `src/stt.*` — синглтон `Stt`: `ffmpeg -ac 1 -ar 16000` → WAV, `handy -f <wav> --json`
   (логи в stderr, результат — JSON в stdout), стадии `convert`/`transcribe`, общий таймаут,

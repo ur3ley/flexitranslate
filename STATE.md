@@ -10,6 +10,21 @@
 
 ## Текущее состояние (2026-11-22)
 
+**STT: локальный движок (этап 3, 2026-11-22).** `transcribe.cpp` v0.4.2 поднят git-субмодулем
+в `third_party/transcribe.cpp` (пин на теге, `third_party/README.md`), CMake: `FLT_STT_LOCAL`
+(ON, `OFF` — сборка без вендора), `FLT_STT_VULKAN=AUTO` (Vulkan только если есть `glslc` +
+`spirv-headers`, иначе CPU с предупреждением), `TRANSCRIBE_BUILD_SHARED=OFF`,
+`GGML_NATIVE=OFF` (иначе бинарь не переносим). Новый тип провайдера `transcribecpp` —
+«STT · Transcribe (локально)»: модель — путь к `.gguf` в поле `model`, probe = файл
+существует. В `Stt` ветка по `engine`: `QAudioDecoder` (Qt Multimedia, сразу 16 кГц/mono/float;
+свой windowed-sinc ресемплер, fallback `ffmpeg` → WAV — только аварийный путь), кэш модели по
+пути (mmap ~2 мс), инференс в `QThreadPool(1)` с abort, длинное аудио (>30 с) — Silero VAD
+(`max_speech_ms=30000`), склейка по сегментам. Модель для проверок:
+`/tmp/opencode/models/gigaam-v3-e2e-ctc-Q8_0.gguf` (272 МБ, MIT, RU WER 5,53 % — с пунктуацией
+и регистром; `gigaam-v3-ctc` без пунктуации). Замеры Vulkan: 2,75 с → 206 мс полного цикла,
+55 с → 724 мс (≈76×); CPU ≈62×. Старый путь `handy` (CLI) сохранён. `-DFLT_STT_LOCAL=OFF`
+даёт понятную ошибку вместо падения.
+
 **STT через Handy + раздел «Аудио» (2026-11-22, 2 коммита).** Аудиофайлы расшифровываются
 внешним CLI Handy (`handy-bin 0.10.1`, модель Parakeet Ultra, 25 языков, RU 5,6 % WER):
 синглтон `Stt` (`src/stt.*`) конвертирует вход в WAV 16 кГц mono через `ffmpeg` и запускает

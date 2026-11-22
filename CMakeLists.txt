@@ -42,6 +42,62 @@ qt_add_executable(flexitranslate
     src/tts.h
 )
 
+# ---------------------------------------------------------------------------
+# Локальный STT-движок transcribe.cpp (ggml, MIT) — этап 3.
+# Субмодуль third_party/transcribe.cpp фиксирован на теге v0.4.2:
+#   git submodule update --init third_party/transcribe.cpp
+# FLT_STT_LOCAL=OFF — сборка без вендора (внешний CLI Handy остаётся рабочим).
+# ---------------------------------------------------------------------------
+option(FLT_STT_LOCAL "Локальный STT-движок transcribe.cpp (ggml)" ON)
+# Vulkan для transcribe.cpp: AUTO — включается только если найден тулчейн
+# сборки (glslc + SPIRV-Headers); при нехватке собираем CPU-бэкенд и
+# предупреждаем, а не падаем. ON/OFF — принудительно.
+set(FLT_STT_VULKAN AUTO CACHE STRING "Vulkan-бэкенд transcribe.cpp (AUTO|ON|OFF)")
+set_property(CACHE FLT_STT_VULKAN PROPERTY STRINGS AUTO ON OFF)
+
+if(FLT_STT_LOCAL)
+    set(FLT_TRANSCRIBE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/transcribe.cpp)
+    if(NOT EXISTS ${FLT_TRANSCRIBE_DIR}/CMakeLists.txt)
+        message(FATAL_ERROR
+            "Нет third_party/transcribe.cpp. Выполните:\n"
+            "  git submodule update --init third_party/transcribe.cpp\n"
+            "или соберите без локального движка: -DFLT_STT_LOCAL=OFF")
+    endif()
+
+    set(_flt_transcribe_vulkan OFF)
+    if(NOT FLT_STT_VULKAN STREQUAL "OFF")
+        find_package(SPIRV-Headers CONFIG QUIET)
+        find_program(FLT_GLSL_COMPILER NAMES glslc)
+        if(SPIRV-Headers_FOUND AND FLT_GLSL_COMPILER)
+            set(_flt_transcribe_vulkan ON)
+        elseif(FLT_STT_VULKAN STREQUAL "ON")
+            message(WARNING
+                "FLT_STT_VULKAN=ON, но тулчейн Vulkan не найден "
+                "(нужны glslc и SPIRV-Headers) — transcribe.cpp собирается с CPU-бэкендом")
+        else()
+            message(STATUS
+                "transcribe.cpp: тулчейн Vulkan не найден (glslc/SPIRV-Headers) — "
+                "CPU-бэкенд (медленнее в 2-5 раз, но работает везде)")
+        endif()
+    endif()
+
+    # Статическая библиотека: один бинарь, без модулей ggml и rpath-возни.
+    # Тесты/примеры/инструменты и install-правила вендора не нужны.
+    set(TRANSCRIBE_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+    set(TRANSCRIBE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(TRANSCRIBE_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(TRANSCRIBE_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+    set(TRANSCRIBE_INSTALL OFF CACHE BOOL "" FORCE)
+    set(TRANSCRIBE_VULKAN ${_flt_transcribe_vulkan} CACHE BOOL "" FORCE)
+    # -march=native по умолчанию у ggml: бинарь перестаёт работать на других CPU.
+    set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+    add_subdirectory(third_party/transcribe.cpp EXCLUDE_FROM_ALL)
+    # Вендор объявляет include как $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/include>,
+    # а субпроектом CMAKE_SOURCE_DIR — наш корень (каталога include там нет),
+    # поэтому настоящий путь добавляем сами — и для сборки самой библиотеки.
+    target_include_directories(transcribe PUBLIC ${FLT_TRANSCRIBE_DIR}/include)
+endif()
+
 # QML вшивается в бинарь: единый исполняемый файл без внешних .qml
 qt_add_resources(flexitranslate "qml"
     PREFIX "/qml"
@@ -94,6 +150,12 @@ target_link_libraries(flexitranslate PRIVATE
     Qt6::TextToSpeech
     Qt6Keychain::Qt6Keychain
 )
+
+if(FLT_STT_LOCAL)
+    # include каталог вендора приходит из самого transcribe (PUBLIC, см. выше).
+    target_link_libraries(flexitranslate PRIVATE transcribe)
+    target_compile_definitions(flexitranslate PRIVATE FLT_HAVE_STT_LOCAL=1)
+endif()
 
 # QML-файлы нужны lupdate для сканирования строк
 target_sources(flexitranslate PRIVATE

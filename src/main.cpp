@@ -572,9 +572,10 @@ int runTtsTest(Tts &tts, const QString &text)
     return code;
 }
 
-// --stt-test PATH: расшифровка аудиофайла внешним CLI Handy. Профиль — по
-// audio.sttProviderId (иначе первый type=="handy"); путь/модель/таймаут — из
-// профиля (настройки → провайдеры). Печать STT-OK/STT-FAIL, код 0/4.
+// --stt-test PATH: расшифровка аудиофайла без UI. Профиль — по
+// audio.sttProviderId (иначе первый transcribecpp, затем первый handy);
+// путь/модель/таймаут — из профиля (настройки → провайдеры). Печать
+// STT-OK/STT-FAIL, код 0/4.
 int runSttTest(ConfigStore &config, Stt &stt, const QString &audioPath)
 {
     const auto fail = [](const QString &error) {
@@ -587,43 +588,63 @@ int runSttTest(ConfigStore &config, Stt &stt, const QString &audioPath)
         return fail(QStringLiteral("аудиофайл не найден"));
 
     // Профиль STT: сначала выбранный в разделе настроек «Аудио»
-    // (audio.sttProviderId), иначе первый провайдер type=="handy" — прежнее
-    // поведение. Команда/модель/таймаут живут в профиле провайдера, как у tesseract.
+    // (audio.sttProviderId), иначе первый локальный transcribecpp, иначе
+    // первый handy — прежнее поведение. Движок определяется типом профиля.
     const QVariantList providers =
         config.value(QStringLiteral("providers.profiles"), QVariantList{}).toList();
     const QString wanted =
         config.value(QStringLiteral("audio.sttProviderId"), QString()).toString();
-    QVariantMap handy;
+    QVariantMap sttProfile;
+    QVariantMap firstLocal;
     QVariantMap firstHandy;
     for (const auto &value : providers) {
         const QVariantMap map = value.toMap();
-        if (map.value(QStringLiteral("type")).toString() != QLatin1String("handy"))
+        const QString type = map.value(QStringLiteral("type")).toString();
+        if (type != QLatin1String("transcribecpp") && type != QLatin1String("handy"))
             continue;
-        if (firstHandy.isEmpty())
+        if (type == QLatin1String("transcribecpp") && firstLocal.isEmpty())
+            firstLocal = map;
+        if (type == QLatin1String("handy") && firstHandy.isEmpty())
             firstHandy = map;
         if (!wanted.isEmpty() && map.value(QStringLiteral("id")).toString() == wanted) {
-            handy = map;
+            sttProfile = map;
             break;
         }
     }
-    if (handy.isEmpty())
-        handy = firstHandy;
-    if (!wanted.isEmpty() && handy.value(QStringLiteral("id")).toString() != wanted) {
-        std::fprintf(stderr, "STT: профиль «%s» не найден — использую первый профиль Handy\n",
-                     qPrintable(wanted));
+    if (sttProfile.isEmpty())
+        sttProfile = firstLocal.isEmpty() ? firstHandy : firstLocal;
+    if (!wanted.isEmpty() && sttProfile.value(QStringLiteral("id")).toString() != wanted) {
+        std::fprintf(stderr, "STT: профиль «%s» не найден — использую «%s»\n",
+                     qPrintable(wanted),
+                     qPrintable(sttProfile.value(QStringLiteral("name")).toString()));
         std::fflush(stderr);
     }
-    if (handy.isEmpty()) {
-        std::fprintf(stderr, "STT: профиль STT · Handy не найден — использую «handy» из PATH\n");
+    if (sttProfile.isEmpty()) {
+        std::fprintf(stderr, "STT: профиль STT не найден — использую «handy» из PATH\n");
         std::fflush(stderr);
     }
 
-    const int timeout = qBound(1, handy.value(QStringLiteral("timeout"), 300).toInt(), 3600);
+    QString engine = sttProfile.value(QStringLiteral("type")).toString();
+    if (engine != QLatin1String("transcribecpp"))
+        engine = QStringLiteral("handy");
+    // Языковая подсказка: в профиле STT lang — массив кодов (чипы диалога).
+    QString language = sttProfile.value(QStringLiteral("language")).toString();
+    if (language.isEmpty()) {
+        const QVariantList langs = sttProfile.value(QStringLiteral("lang")).toList();
+        if (!langs.isEmpty())
+            language = langs.constFirst().toString();
+        else
+            language = sttProfile.value(QStringLiteral("lang")).toString();
+    }
+
+    const int timeout = qBound(1, sttProfile.value(QStringLiteral("timeout"), 300).toInt(), 3600);
 
     QVariantMap params;
     params.insert(QStringLiteral("path"), audioPath);
-    params.insert(QStringLiteral("command"), handy.value(QStringLiteral("path")).toString());
-    params.insert(QStringLiteral("model"), handy.value(QStringLiteral("model")).toString());
+    params.insert(QStringLiteral("engine"), engine);
+    params.insert(QStringLiteral("command"), sttProfile.value(QStringLiteral("path")).toString());
+    params.insert(QStringLiteral("model"), sttProfile.value(QStringLiteral("model")).toString());
+    params.insert(QStringLiteral("language"), language);
     params.insert(QStringLiteral("timeoutSec"), timeout);
 
     int code = 4;
