@@ -12,6 +12,7 @@
 #include <QPalette>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
@@ -87,6 +88,35 @@ void restrictPermissions(const QString &path)
         QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
 }
 
+// Дефолтный список языков профиля локального STT: чипы «Настроек
+// распознавания» и колонки каталога моделей. Миграция существующих баз берёт
+// dictation.lang, если он там есть (см. migrateSttProvider).
+QVariantList defaultSttLanguages()
+{
+    return {QStringLiteral("ru"), QStringLiteral("en")};
+}
+
+// Профиль локального STT (transcribe.cpp, модель .gguf). Есть в дефолтах и
+// создаётся миграцией: вкладка «Аудио» без варианта распознавания выглядела
+// так, будто провайдера нет вовсе. model пустой — модель выбирают в каталоге.
+QVariantMap defaultSttProviderProfile(const QString &id, const QVariantList &langs)
+{
+    return QVariantMap{
+        {QStringLiteral("id"), id},
+        {QStringLiteral("name"), QStringLiteral("Transcribe")},
+        {QStringLiteral("type"), QStringLiteral("transcribecpp")},
+        {QStringLiteral("url"), QString()},
+        {QStringLiteral("timeout"), 300},
+        {QStringLiteral("apiKey"), QString()},
+        {QStringLiteral("hasApiKey"), false},
+        {QStringLiteral("model"), QString()},
+        {QStringLiteral("path"), QString()},
+        {QStringLiteral("voice"), QString()},
+        {QStringLiteral("lang"), langs},
+        {QStringLiteral("modelLang"), QStringLiteral("auto")},
+    };
+}
+
 QVariantList defaultProviderProfiles()
 {
     return {
@@ -123,6 +153,11 @@ QVariantList defaultProviderProfiles()
                     {QStringLiteral("path"), QStringLiteral("")},
                     {QStringLiteral("voice"), QStringLiteral("")},
                     {QStringLiteral("lang"), QStringLiteral("")}},
+        // Локальный STT: профиль есть сразу, модель выбирается в каталоге
+        // «Модели распознавания речи». audio.sttProviderId остаётся пустым —
+        // выбор идёт через fallback (с живым файлом модели), чтобы у старых
+        // баз с Handy диктовка не переключалась молча.
+        defaultSttProviderProfile(QStringLiteral("transcribe"), defaultSttLanguages()),
     };
 }
 
@@ -385,6 +420,10 @@ QVariantMap ConfigStore::defaults()
         // аудио: выбранные профили провайдеров STT/TTS и звуковые устройства.
         // Пустой id — как раньше: первый профиль категории (stt / qt-tts).
         {QStringLiteral("audio.sttProviderId"), QStringLiteral("")},
+        // режим движка распознавания: builtin (transcribecpp, по умолчанию) |
+        // external (внешний CLI: handy, whispercpp). audio.sttProviderId
+        // трактуется по режиму — профиль «чужого» типа не используется.
+        {QStringLiteral("audio.sttEngine"), QStringLiteral("builtin")},
         {QStringLiteral("audio.ttsProviderId"), QStringLiteral("")},
         // пусто — системное устройство по умолчанию
         {QStringLiteral("audio.micDevice"), QStringLiteral("")},
@@ -1071,4 +1110,113 @@ void ConfigStore::migrateTesseractProvider()
     });
     setValue(QStringLiteral("providers.profiles"), profiles);
     setValue(QStringLiteral("tesseract.migrated"), true);
+}
+
+void ConfigStore::migrateSttProvider()
+{
+    // Флаг не нужен: признак выполненной миграции — профиль type=="transcribecpp".
+    // Повторный запуск (и базы, где профиль добавили руками) ничего не меняет.
+    QVariantList profiles =
+        value(QStringLiteral("providers.profiles"), QVariantList{}).toList();
+    for (const QVariant &entry : profiles) {
+        if (entry.toMap().value(QStringLiteral("type")).toString()
+            == QLatin1String("transcribecpp"))
+            return;
+    }
+
+    // Языки профиля: dictation.lang, если он реально задан (одним кодом),
+    // иначе дефолт ru+en. audio.sttProviderId не трогаем: пустой остаётся
+    // пустым — активный профиль выбирает fallback (сначала handy).
+    QVariantList langs;
+    const QString legacyLang =
+        value(QStringLiteral("dictation.lang"), QString()).toString().trimmed();
+    if (!legacyLang.isEmpty() && legacyLang.compare(QLatin1String("auto"),
+                                                    Qt::CaseInsensitive) != 0) {
+        const QStringList parts = legacyLang.split(QLatin1Char('+'), Qt::SkipEmptyParts);
+        for (const QString &part : parts) {
+            const QString code = part.trimmed().toLower();
+            if (!code.isEmpty() && !langs.contains(code))
+                langs.append(code);
+        }
+    }
+    if (langs.isEmpty())
+        langs = defaultSttLanguages();
+
+    // id — "transcribe"; занятость профилями и записями keyring учитываем,
+    // чтобы не затереть чужой id (суффикс -2, -3, …).
+    QStringList taken;
+    for (const QVariant &entry : profiles) {
+        const QString id = entry.toMap().value(QStringLiteral("id")).toString();
+        if (!id.isEmpty())
+            taken << id;
+    }
+    const QVariantList secretIds =
+        value(QStringLiteral("providers.secretIds"), QVariantList{}).toList();
+    for (const QVariant &entry : secretIds) {
+        const QString id = entry.toString();
+        if (!id.isEmpty())
+            taken << id;
+    }
+    QString id = QStringLiteral("transcribe");
+    for (int n = 2; taken.contains(id); ++n)
+        id = QStringLiteral("transcribe-%1").arg(n);
+
+    profiles.append(defaultSttProviderProfile(id, langs));
+    setValue(QStringLiteral("providers.profiles"), profiles);
+}
+
+void ConfigStore::migrateSttEngine()
+{
+    // Флаг отделяет миграцию от осознанного выбора: defaults() записывает
+    // audio.sttEngine="builtin" и новым, и старым базам (seedDefaults), так что
+    // «ключ отсутствует» признаком не является. Один раз выставляем режим по
+    // audio.sttProviderId; дальше пользователь волен переключать его в UI.
+    if (value(QStringLiteral("audio.sttEngineMigrated"), false).toBool())
+        return;
+
+    QString engine = QStringLiteral("builtin");
+    const QVariantList profiles =
+        value(QStringLiteral("providers.profiles"), QVariantList{}).toList();
+    const QString sttId =
+        value(QStringLiteral("audio.sttProviderId"), QString()).toString().trimmed();
+    bool explicitExternal = false;
+    bool explicitBuiltin = false;
+    for (const QVariant &entry : profiles) {
+        const QVariantMap map = entry.toMap();
+        if (map.value(QStringLiteral("id")).toString() != sttId || sttId.isEmpty())
+            break;
+        if (providerTypeIsExternalStt(map.value(QStringLiteral("type")).toString()))
+            explicitExternal = true;
+        else if (map.value(QStringLiteral("type")).toString()
+                 == QLatin1String("transcribecpp"))
+            explicitBuiltin = true;
+        break;
+    }
+
+    if (explicitExternal) {
+        // Явно выбранный внешний CLI — режим "external".
+        engine = QStringLiteral("external");
+    } else if (!explicitBuiltin) {
+        // Явного выбора нет: старые базы до появления переключателя жили на
+        // внешнем CLI (fallback "первый handy"). Если встроенной модели нет, а
+        // внешний профиль есть — сохраняем привычное поведение, выставляя
+        // режим явно, а не молчаливым fallback внутри builtin.
+        bool builtinReady = false;
+        bool externalExists = false;
+        for (const QVariant &entry : profiles) {
+            const QVariantMap map = entry.toMap();
+            const QString type = map.value(QStringLiteral("type")).toString();
+            if (type == QLatin1String("transcribecpp")) {
+                const QString model = map.value(QStringLiteral("model")).toString().trimmed();
+                if (!model.isEmpty() && QFileInfo::exists(model))
+                    builtinReady = true;
+            } else if (providerTypeIsExternalStt(type)) {
+                externalExists = true;
+            }
+        }
+        if (!builtinReady && externalExists)
+            engine = QStringLiteral("external");
+    }
+    setValue(QStringLiteral("audio.sttEngine"), engine);
+    setValue(QStringLiteral("audio.sttEngineMigrated"), true);
 }

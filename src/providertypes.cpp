@@ -58,3 +58,13 @@ bool providerTypeServesAi(const QString &id)
     const ProviderTypeInfo info = providerTypeInfo(id);
     return info.category == QLatin1String("ai") || id == QLatin1String("custom");
 }
+
+bool providerTypeIsLocalStt(const QString &id)
+{
+    return id == QLatin1String("transcribecpp");
+}
+
+bool providerTypeIsExternalStt(const QString &id)
+{
+    return id == QLatin1String("handy") || id == QLatin1String("whispercpp");
+}

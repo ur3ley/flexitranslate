@@ -92,6 +92,24 @@ public:
     // normalizeImageProfiles(), до app.exec(). Идемпотентно.
     void migrateTesseractProvider();
 
+    // Миграция локального STT: если среди profiles нет профиля
+    // type=="transcribecpp" — добавляется «Transcribe» (id "transcribe",
+    // занят — "transcribe-2", …), модель пустая, языки — dictation.lang, если
+    // он задан, иначе ru+en. Флага нет: признак — наличие профиля, поэтому
+    // повторный запуск ничего не добавляет. Существующие профили и
+    // audio.sttProviderId не меняются (выбор — через fallback в UI/CLI).
+    // Вызывать после migrateTesseractProvider(), до app.exec(). Идемпотентно.
+    void migrateSttProvider();
+
+    // Одноразовая миграция ключа audio.sttEngine (режим движка распознавания:
+    // "builtin" | "external"). У новых баз значение уже "builtin" из defaults.
+    // Если audio.sttProviderId указывает на внешний профиль (handy/whispercpp),
+    // выставляется "external" — пользователь выбрал его раньше явно; иначе
+    // "builtin". Признак выполненной миграции — audio.sttEngineMigrated:
+    // дальнейший выбор пользователя (в т.ч. обратно на "builtin") не трогается.
+    // Вызывать после migrateSttProvider(), до app.exec(). Идемпотентно.
+    void migrateSttEngine();
+
 signals:
     void changed(const QString &key);
 

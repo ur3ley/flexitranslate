@@ -409,16 +409,16 @@ void ProviderProbe::probe(const QString &id, const QString &type, const QString 
     }
 
     // Локальный STT-движок: ни сеть, ни бинарь — проверяется файл модели
-    // (.gguf), путь к которому живёт в поле model профиля.
+    // (.gguf), путь к которому живёт в поле model профиля. Модель не выбрана —
+    // это не ошибка проверки: профиль просто не настроен (сигнал idle, серая
+    // точка и подсказка «модель не выбрана»).
     if (type == QLatin1String("transcribecpp")) {
         const QString modelPath = model.trimmed();
         QTimer::singleShot(0, this, [this, id, generation, modelPath]() {
             if (m_generation.value(id) != generation)
                 return;
             if (modelPath.isEmpty()) {
-                emit finished(id, false, {},
-                              QCoreApplication::translate(
-                                  "ProviderProbe", "не задан путь к модели (.gguf) в профиле"));
+                emit idle(id, QCoreApplication::translate("ProviderProbe", "модель не выбрана"));
                 return;
             }
             const QFileInfo info(modelPath);

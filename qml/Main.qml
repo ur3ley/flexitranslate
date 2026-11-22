@@ -1225,14 +1225,34 @@ ApplicationWindow {
         return -1
     }
 
-    // Профили по типу входа: текст — text.profiles, картинки — image.profiles.
-    // У аудио профилей ещё нет (audio.profiles зарезервирован под STT).
+    // Профили по типу входа: текст — text.profiles, картинки — image.profiles,
+    // аудио — профили STT активного режима (audio.sttEngine). У STT профиль сам
+    // себе провайдер: providerId = собственный id (по нему берётся статус).
     function profilesForKind(kind) {
         if (kind === "image")
             return win.imageProfiles
         if (kind === "audio")
-            return []
+            return win.sttBarProfiles()
         return win.textProfiles
+    }
+
+    function sttBarProfiles() {
+        const list = win.sttProfilesForEngine()
+        const out = []
+        for (let i = 0; i < list.length; ++i) {
+            const p = list[i]
+            out.push({
+                id: win.textOf(p.id, "stt" + i),
+                name: win.textOf(p.name, qsTr("Провайдер %1").arg(i + 1)),
+                providerId: win.textOf(p.id, ""),
+                type: win.textOf(p.type, ""),
+                model: win.textOf(p.model, ""),
+                path: win.textOf(p.path, ""),
+                modelLang: win.textOf(p.modelLang, ""),
+                timeout: parseInt(p.timeout) || 300
+            })
+        }
+        return out
     }
 
     // Профили, у которых провайдер задан, существует и не offline.
@@ -1242,6 +1262,11 @@ ApplicationWindow {
         win.providerStatusRevision
         win.providersRevision
         const list = win.profilesForKind(kind)
+        // STT: профиль без модели — не «недоступен», а «модель не выбрана»:
+        // бар должен показывать его и давать кликнуть, иначе из главного окна
+        // некуда деться. Фильтр offline остаётся для текста/картинок.
+        if (kind === "audio")
+            return list
         const out = []
         for (let i = 0; i < list.length; ++i) {
             const pid = String(list[i].providerId)
@@ -1271,6 +1296,11 @@ ApplicationWindow {
         for (let i = 0; i < list.length; ++i) {
             if (String(list[i].id) !== String(id))
                 continue
+            // Встроенный STT без модели — серая точка, а не красная:
+            // это «не настроено», а не «сломалось».
+            if (win.inputKind === "audio" && win.isLocalSttType(list[i].type)
+                    && String(list[i].model).trim().length === 0)
+                return th.faint
             const provider = win.providerById(list[i].providerId)
             if (provider === null)
                 return th.danger
@@ -1310,6 +1340,8 @@ ApplicationWindow {
             return "image.activeId"
         if (kind === "text")
             return "text.activeId"
+        if (kind === "audio")
+            return "audio.sttProviderId"
         return ""
     }
 
@@ -1318,6 +1350,12 @@ ApplicationWindow {
         win.profileRevision
         win.providerStatusRevision
         win.providersRevision
+        if (kind === "audio") {
+            // У STT активный профиль считает sttProvider() по режиму движка:
+            // «первый из списка» тут не годится (нужна проверка файла модели).
+            const provider = win.sttProvider()
+            return provider === null ? "" : String(provider.id)
+        }
         const key = win.activeIdKeyFor(kind)
         if (key.length === 0)
             return ""
@@ -1331,6 +1369,8 @@ ApplicationWindow {
     }
 
     function activeProfileFor(kind) {
+        if (kind === "audio")
+            return win.sttProvider()
         const list = win.visibleProfilesFor(kind)
         const id = win.activeIdFor(kind)
         for (let i = 0; i < list.length; ++i) {
@@ -1393,6 +1433,16 @@ ApplicationWindow {
             if (String(list[i].id) !== String(id))
                 continue
             let tip = String(list[i].name)
+            if (win.inputKind === "audio") {
+                // У STT профиль сам себе движок: подсказываем режим и недостающую
+                // модель вместо «пустого» статуса.
+                tip += "\n" + (String(list[i].type) === "transcribecpp"
+                               ? qsTr("Встроенный движок")
+                               : qsTr("Внешний CLI"))
+                if (win.isLocalSttType(list[i].type)
+                        && String(list[i].model).trim().length === 0)
+                    tip += " · " + qsTr("модель не выбрана")
+            }
             if (win.inputKind === "image") {
                 const provider = win.providerById(list[i].providerId)
                 if (provider !== null) {
@@ -1443,12 +1493,51 @@ ApplicationWindow {
     }
 
     // ---------- расшифровка аудио (STT) ----------
-    // Два движка: transcribecpp (локальный, в процессе, модель .gguf) и handy
-    // (внешний CLI). Профиль выбирается ключом audio.sttProviderId (раздел
-    // «Аудио»); пусто или профиль удалён — первый transcribecpp, затем первый
-    // handy (прежнее поведение). Команда/путь и модель живут в профиле.
-    function isSttType(type) {
-        return String(type) === "transcribecpp" || String(type) === "handy"
+    // Два режима (ключ audio.sttEngine):
+    // - "builtin" (по умолчанию) — только движок transcribecpp (в процессе,
+    //   модель .gguf). Внешние CLI не используются ни при каких обстоятельствах:
+    //   приложение самодостаточно.
+    // - "external" — только внешние CLI (handy, whispercpp).
+    // Внутри режима: audio.sttProviderId, иначе (встроенный) первый профиль с
+    // рабочим файлом модели, иначе первый профиль режима. Между режимами не
+    // переключаемся молча: нет модели — понятная ошибка, а не «нашёлся Handy».
+    function sttEngineMode() {
+        win.audioRevision
+        const mode = String(Config.value("audio.sttEngine", "builtin")).toLowerCase()
+        return mode === "external" ? "external" : "builtin"
+    }
+
+    function isLocalSttType(type) {
+        return String(type) === "transcribecpp"
+    }
+
+    function isExternalSttType(type) {
+        const value = String(type)
+        return value === "handy" || value === "whispercpp"
+    }
+
+    // Файл модели профиля существует (transcribecpp): пустой путь — false.
+    function sttModelReady(provider) {
+        if (provider === null || provider === undefined)
+            return false
+        const path = String(provider.model).trim()
+        return path.length > 0 && Files.isFile("file://" + path)
+    }
+
+    // Профили активного режима — по ним строится бар главного окна и чипы
+    // раздела «Аудио». Чужие по типу профили в режим не попадают.
+    function sttProfilesForEngine() {
+        win.providersRevision
+        win.audioRevision
+        const list = win.readProviderProfiles()
+        const external = win.sttEngineMode() === "external"
+        const out = []
+        for (let i = 0; i < list.length; ++i) {
+            const type = String(list[i].type)
+            if (external ? win.isExternalSttType(type) : win.isLocalSttType(type))
+                out.push(list[i])
+        }
+        return out
     }
 
     function sttProvider() {
@@ -1456,20 +1545,28 @@ ApplicationWindow {
         win.audioRevision
         const list = win.readProviderProfiles()
         const wanted = String(Config.value("audio.sttProviderId", ""))
-        let firstLocal = null
-        let firstHandy = null
+        const external = win.sttEngineMode() === "external"
+        let saved = null           // профиль по audio.sttProviderId (свой тип)
+        let firstWithModel = null  // встроенный: первый transcribecpp с файлом
+        let first = null           // первый профиль режима
         for (let i = 0; i < list.length; ++i) {
             const type = String(list[i].type)
-            if (!win.isSttType(type))
+            const fits = external ? win.isExternalSttType(type)
+                                  : win.isLocalSttType(type)
+            if (!fits)
                 continue
-            if (type === "transcribecpp" && firstLocal === null)
-                firstLocal = list[i]
-            if (type === "handy" && firstHandy === null)
-                firstHandy = list[i]
+            if (first === null)
+                first = list[i]
+            if (!external && firstWithModel === null && win.sttModelReady(list[i]))
+                firstWithModel = list[i]
             if (wanted.length > 0 && String(list[i].id) === wanted)
-                return list[i]
+                saved = list[i]
         }
-        return firstLocal !== null ? firstLocal : firstHandy
+        if (saved !== null)
+            return saved
+        if (firstWithModel !== null)
+            return firstWithModel
+        return first
     }
 
     // Первый код языка профиля: у STT lang — массив кодов (чипы диалога).
@@ -1487,12 +1584,25 @@ ApplicationWindow {
     // Проверка — из probe провайдеров (offline = нет модели/бинаря).
     function audioReadiness() {
         const provider = win.sttProvider()
+        const external = win.sttEngineMode() === "external"
         if (provider === null) {
-            return qsTr("Нет провайдера STT — добавьте «STT · Transcribe (локально)» "
-                        + "или «STT · Handy» во вкладке „Провайдеры“")
+            // Режимы не смешиваются: в «внешнем» нет встроенного, и наоборот.
+            return external
+                ? qsTr("Внешний движок не выбран — добавьте его в „Провайдеры“ "
+                       + "или переключитесь на встроенный")
+                : qsTr("Модель не выбрана — откройте «Аудио → Распознавание "
+                       + "речи → Модели»")
         }
-        const local = String(provider.type) === "transcribecpp"
-        const name = local ? qsTr("Transcribe") : qsTr("Handy")
+        // Встроенный движок без файла модели: подсказка ведёт прямо в каталог
+        // моделей. У внешнего CLI модель — его собственное дело.
+        if (!external) {
+            const path = String(provider.model).trim()
+            if (path.length === 0 || !Files.isFile("file://" + path)) {
+                return qsTr("Модель не выбрана — откройте «Аудио → Распознавание "
+                            + "речи → Модели»")
+            }
+        }
+        const name = String(provider.name)
         const status = win.statusEntry(provider.id)
         if (status.state === "offline") {
             return status.error.length > 0
@@ -3007,6 +3117,11 @@ ApplicationWindow {
         }
         function onFinished(id, online, items, error) {
             win.setProviderStatus(id, online ? "online" : "offline", items, error)
+        }
+        // Локальный STT без модели — не ошибка: статус остаётся idle, пояснение
+        // попадает в подсказку («модель не выбрана»).
+        function onIdle(id, note) {
+            win.setProviderStatus(id, "idle", [], note)
         }
     }
 

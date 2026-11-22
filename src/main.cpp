@@ -43,6 +43,7 @@
 #include "fileservice.h"
 #include "ocr.h"
 #include "providerprobe.h"
+#include "providertypes.h"
 #include "recorder.h"
 #include "requestlog.h"
 #include "silencedetector.h"
@@ -580,46 +581,87 @@ int runTtsTest(Tts &tts, const QString &text)
     return code;
 }
 
-// --stt-test PATH: расшифровка аудиофайла без UI. Профиль — по
-// audio.sttProviderId (иначе первый transcribecpp, затем первый handy);
-// путь/модель/таймаут — из профиля (настройки → провайдеры). Печать
-// STT-OK/STT-FAIL, код 0/4.
-// Профиль STT: сначала выбранный в разделе настроек «Аудио»
-// (audio.sttProviderId), иначе первый локальный transcribecpp, иначе первый
-// handy — прежнее поведение. Движок определяется типом профиля.
+// --stt-test PATH: расшифровка аудиофайла без UI. Профиль — по режиму движка
+// (audio.sttEngine): "builtin" — только transcribecpp (модель в приложении),
+// "external" — только внешние CLI (handy/whispercpp). Внутри режима:
+// audio.sttProviderId, иначе первый профиль с рабочим файлом модели (для
+// встроенного), иначе первый профиль режима. Печать STT-OK/STT-FAIL, код 0/4.
+// Правило выбора общее с QML (qml/Main.qml sttProvider(), qml/SettingsWindow.qml
+// audioSttId()) — режимы не переключаются молча: без Handy встроенный движок
+// работает, без модели встроенный даёт понятную ошибку.
+QString sttEngineMode(ConfigStore &config)
+{
+    const QString mode = config.value(QStringLiteral("audio.sttEngine"),
+                                      QStringLiteral("builtin"))
+                             .toString()
+                             .trimmed()
+                             .toLower();
+    return mode == QLatin1String("external") ? QStringLiteral("external")
+                                             : QStringLiteral("builtin");
+}
+
+// Текст ошибки «встроенный движок без модели» — дословно тот же в QML.
+QString sttModelMissingText()
+{
+    return QStringLiteral("Модель не выбрана — откройте «Аудио → Распознавание речи → Модели»");
+}
+
+// Текст ошибки «внешний режим, а внешних профилей нет».
+QString sttNoExternalEngineText()
+{
+    return QStringLiteral("Внешний движок не выбран — добавьте его в „Провайдеры“ "
+                          "или переключитесь на встроенный");
+}
+
 QVariantMap resolveSttProfile(ConfigStore &config)
 {
+    const QString mode = sttEngineMode(config);
+    const bool external = mode == QLatin1String("external");
     const QVariantList providers =
         config.value(QStringLiteral("providers.profiles"), QVariantList{}).toList();
     const QString wanted =
         config.value(QStringLiteral("audio.sttProviderId"), QString()).toString();
-    QVariantMap sttProfile;
-    QVariantMap firstLocal;
-    QVariantMap firstHandy;
-    for (const auto &value : providers) {
+    // Локальный движок рабочий только с существующим файлом модели (.gguf).
+    const auto hasModel = [](const QVariantMap &map) {
+        const QString path = map.value(QStringLiteral("model")).toString().trimmed();
+        if (path.isEmpty())
+            return false;
+        const QFileInfo info(path);
+        return info.isFile() && info.isReadable();
+    };
+
+    QVariantMap savedProfile;      // профиль по audio.sttProviderId (свой тип)
+    QVariantMap firstWithModel;    // встроенный: первый transcribecpp с файлом
+    QVariantMap firstOfMode;       // первый профиль активного режима
+    for (const QVariant &value : providers) {
         const QVariantMap map = value.toMap();
         const QString type = map.value(QStringLiteral("type")).toString();
-        if (type != QLatin1String("transcribecpp") && type != QLatin1String("handy"))
+        const bool fits = external ? providerTypeIsExternalStt(type)
+                                   : providerTypeIsLocalStt(type);
+        if (!fits)
             continue;
-        if (type == QLatin1String("transcribecpp") && firstLocal.isEmpty())
-            firstLocal = map;
-        if (type == QLatin1String("handy") && firstHandy.isEmpty())
-            firstHandy = map;
-        if (!wanted.isEmpty() && map.value(QStringLiteral("id")).toString() == wanted) {
-            sttProfile = map;
-            break;
-        }
+        if (firstOfMode.isEmpty())
+            firstOfMode = map;
+        if (!external && firstWithModel.isEmpty() && hasModel(map))
+            firstWithModel = map;
+        if (!wanted.isEmpty() && map.value(QStringLiteral("id")).toString() == wanted)
+            savedProfile = map;
     }
-    if (sttProfile.isEmpty())
-        sttProfile = firstLocal.isEmpty() ? firstHandy : firstLocal;
-    if (!wanted.isEmpty() && sttProfile.value(QStringLiteral("id")).toString() != wanted) {
-        std::fprintf(stderr, "STT: профиль «%s» не найден — использую «%s»\n",
-                     qPrintable(wanted),
+
+    QVariantMap sttProfile = !savedProfile.isEmpty() ? savedProfile
+                             : !firstWithModel.isEmpty() ? firstWithModel
+                                                         : firstOfMode;
+    if (!wanted.isEmpty() && !sttProfile.isEmpty()
+        && sttProfile.value(QStringLiteral("id")).toString() != wanted) {
+        std::fprintf(stderr, "STT: профиль «%s» не подходит для режима «%s» — использую «%s»\n",
+                     qPrintable(wanted), qPrintable(mode),
                      qPrintable(sttProfile.value(QStringLiteral("name")).toString()));
         std::fflush(stderr);
     }
     if (sttProfile.isEmpty()) {
-        std::fprintf(stderr, "STT: профиль STT не найден — использую «handy» из PATH\n");
+        std::fprintf(stderr, "STT: %s\n",
+                     external ? qPrintable(sttNoExternalEngineText())
+                              : qPrintable(sttModelMissingText()));
         std::fflush(stderr);
     }
     return sttProfile;
@@ -639,7 +681,12 @@ QVariantMap sttParams(const QVariantMap &sttProfile)
         language.clear();
 
     QVariantMap params;
+    params.insert(QStringLiteral("profileName"),
+                  sttProfile.value(QStringLiteral("name")).toString());
     params.insert(QStringLiteral("engine"), engine);
+    // Только для диагностики CLI (Stt этот ключ не читает).
+    params.insert(QStringLiteral("profileName"),
+                  sttProfile.value(QStringLiteral("name")).toString());
     params.insert(QStringLiteral("command"), sttProfile.value(QStringLiteral("path")).toString());
     params.insert(QStringLiteral("model"), sttProfile.value(QStringLiteral("model")).toString());
     params.insert(QStringLiteral("language"), language);
@@ -659,8 +706,33 @@ int runSttTest(ConfigStore &config, Stt &stt, const QString &audioPath)
     if (audioPath.isEmpty() || !QFileInfo::exists(audioPath))
         return fail(QStringLiteral("аудиофайл не найден"));
 
-    QVariantMap params = sttParams(resolveSttProfile(config));
+    const QVariantMap profile = resolveSttProfile(config);
+    const QString mode = sttEngineMode(config);
+    if (profile.isEmpty()) {
+        return fail(mode == QLatin1String("external") ? sttNoExternalEngineText()
+                                                      : sttModelMissingText());
+    }
+    QVariantMap params = sttParams(profile);
     params.insert(QStringLiteral("path"), audioPath);
+    // Выбранный профиль — в stderr: без UI не видно, какой движок работает
+    // (важно при fallback внутри режима).
+    std::fprintf(stderr, "STT: профиль «%s», движок %s, модель: %s\n",
+                 qPrintable(params.value(QStringLiteral("profileName")).toString()),
+                 qPrintable(params.value(QStringLiteral("engine")).toString()),
+                 qPrintable(params.value(QStringLiteral("model")).toString().isEmpty()
+                                ? QStringLiteral("нет")
+                                : params.value(QStringLiteral("model")).toString()));
+    std::fflush(stderr);
+    // Встроенный движок без модели: подсказка, куда идти, вместо «файл модели
+    // не найден». Профиль мог достаться по fallback (правило 3) — движок
+    // ответил бы «не задан путь», это понятно, но не говорит, что делать.
+    if (params.value(QStringLiteral("engine")).toString()
+        == QLatin1String("transcribecpp")) {
+        const QString modelPath =
+            params.value(QStringLiteral("model")).toString().trimmed();
+        if (modelPath.isEmpty() || !QFileInfo(modelPath).isFile())
+            return fail(sttModelMissingText());
+    }
     const int timeout = params.value(QStringLiteral("timeoutSec"), 300).toInt();
 
     int code = 4;
@@ -719,6 +791,23 @@ int runDictationTest(ConfigStore &config, Stt &stt, Recorder &recorder, int dura
         code = 4;
         loop.quit();
     };
+
+    // Нет профиля активного режима (или встроенного без модели) — падаем до
+    // записи: иначе движок ответит «не задана команда/модель».
+    if (profile.isEmpty()) {
+        fail(sttEngineMode(config) == QLatin1String("external") ? sttNoExternalEngineText()
+                                                                : sttModelMissingText());
+        return code;
+    }
+    if (params.value(QStringLiteral("engine")).toString()
+        == QLatin1String("transcribecpp")) {
+        const QString modelPath =
+            params.value(QStringLiteral("model")).toString().trimmed();
+        if (modelPath.isEmpty() || !QFileInfo(modelPath).isFile()) {
+            fail(sttModelMissingText());
+            return code;
+        }
+    }
 
     QObject::connect(&recorder, &Recorder::errorOccurred, &loop,
                      [&](const QString &message) { fail(message); });
@@ -1385,6 +1474,16 @@ int main(int argc, char *argv[])
     // настроек и главное окно видели готовый профиль.
     config.migrateTesseractProvider();
 
+    // Локальный STT: если профиля transcribecpp нет — добавляется «Transcribe»
+    // без модели (выбирается в каталоге «Модели распознавания речи»). До
+    // app.exec(), чтобы вкладка «Аудио» и главное окно видели профиль сразу.
+    config.migrateSttProvider();
+
+    // Режим движка распознавания (audio.sttEngine): builtin по умолчанию;
+    // external — если audio.sttProviderId явно указывает на внешний CLI.
+    // До app.exec(), чтобы главное окно и «Аудио» видели режим сразу.
+    config.migrateSttEngine();
+
     qmlRegisterSingletonInstance("FlexiTranslate", 1, 0, "Config", &config);
 
     FileService files;
@@ -1457,6 +1556,8 @@ int main(int argc, char *argv[])
     // (ASR-модели), загрузка *.gguf с Hugging Face с проверкой sha256,
     // удаление; диалог «Модели распознавания речи» в окне настроек.
     SttModels sttModels;
+    // Кэш переводов описаний и прогон «Доперевести» — через общий Translator.
+    sttModels.setTranslationContext(&translator, &config);
     qmlRegisterSingletonInstance("FlexiTranslate", 1, 0, "SttModels", &sttModels);
 
     // --translate-test "ТЕКСТ": проверка перевода без UI (Ollama/переводчик).
@@ -1705,6 +1806,23 @@ int main(int argc, char *argv[])
             }
             QCoreApplication::quit();
         });
+        // Dev: FLT_GRAB_SETTINGS_ENGINE=builtin|external — переключить режим
+        // движка распознавания в живом окне (проверка «применяется без
+        // перезапуска»): снимок делается после переключения, в том же процессе.
+        const QString grabEngine =
+            qEnvironmentVariable("FLT_GRAB_SETTINGS_ENGINE").trimmed();
+        if (!grabEngine.isEmpty()) {
+            QTimer::singleShot(400, root, [root, grabEngine]() {
+                QObject *settings = root->property("settingsWindow").value<QObject *>();
+                if (settings == nullptr)
+                    return;
+                const bool ok = QMetaObject::invokeMethod(
+                    settings, "setSttEngine", Q_ARG(QVariant, QVariant(grabEngine)));
+                std::printf("GRAB-SETTINGS-ENGINE %s %s\n",
+                            qPrintable(grabEngine), ok ? "ok" : "FAILED");
+                std::fflush(stdout);
+            });
+        }
     }
 
     // --grab-models ПУТЬ: снимок диалога «Модели распознавания речи» без
@@ -1744,6 +1862,30 @@ int main(int argc, char *argv[])
                 window->resize(grabWidth, grabHeight);
                 window->setProperty("section", 4);
                 window->setProperty("sttModelsOpen", true);
+                // Dev: снимки мини-диалога «Доперевести» и прогона перевода.
+                if (QObject *modelsDialog = window->findChild<QObject *>(
+                        QStringLiteral("sttModelsDialog"))) {
+                    if (qEnvironmentVariableIsSet("FLT_GRAB_MODELS_TRANSLATE_DIALOG")) {
+                        QTimer::singleShot(300, modelsDialog, [modelsDialog]() {
+                            QMetaObject::invokeMethod(modelsDialog, "openTranslateDialog");
+                        });
+                    }
+                }
+                const QString translateProfile =
+                    qEnvironmentVariable("FLT_GRAB_MODELS_TRANSLATE");
+                if (!translateProfile.isEmpty()) {
+                    QTimer::singleShot(600, &sttModels, [&sttModels, translateProfile]() {
+                        sttModels.translateMissing(translateProfile);
+                    });
+                    // Dev: отмена в середине прогона (снимок/проверка кэша).
+                    const int cancelMs =
+                        qEnvironmentVariable("FLT_GRAB_MODELS_TRANSLATE_CANCEL_MS").toInt();
+                    if (cancelMs > 0) {
+                        QTimer::singleShot(cancelMs, &sttModels, [&sttModels]() {
+                            sttModels.cancelTranslation();
+                        });
+                    }
+                }
                 // Dev: FLT_GRAB_MODELS_DOWNLOAD=<id> запускает загрузку перед
                 // снимком — так проверяется вид строки прогресса.
                 const QString downloadId = qEnvironmentVariable("FLT_GRAB_MODELS_DOWNLOAD");

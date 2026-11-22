@@ -30,3 +30,9 @@ ProviderTypeInfo providerTypeInfo(const QString &id);
 // Тип может работать как ИИ-провайдер (перевод/vision): категория "ai" плюс
 // custom — пользовательский OpenAI-совместимый endpoint, который ведёт себя как ИИ.
 bool providerTypeServesAi(const QString &id);
+
+// Движки распознавания речи. Встроенный (in-process, модель .gguf) — только
+// transcribecpp; внешние CLI — handy и whispercpp. audio.sttEngine выбирает,
+// какие из них участвуют в выборе активного профиля.
+bool providerTypeIsLocalStt(const QString &id);
+bool providerTypeIsExternalStt(const QString &id);

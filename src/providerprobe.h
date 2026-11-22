@@ -78,6 +78,9 @@ signals:
     void started(const QString &id);
     // items — модели (ИИ), коды языков (перевод) или найденный путь (TTS/STT).
     void finished(const QString &id, bool online, const QStringList &items, const QString &error);
+    // Проверять нечего: профиль есть, но не настроен (локальный STT без файла
+    // модели). note — короткое пояснение для тултипа («модель не выбрана»).
+    void idle(const QString &id, const QString &note);
 
 private:
     void dropReply(const QString &id);
