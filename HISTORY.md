@@ -2,6 +2,24 @@
 
 ## Change Log
 
+### 2026-11-24 — Установка: версионированная install-зона (~/.local/opt)
+- `deploy/deploy.sh` — идемпотентная установка: сборка → `cmake --install` в
+  `~/.local/opt/flexitranslate/releases/<YYYYMMDD-HHMM>` → переключение `current`
+  (относительный симлинк) → шим `~/.local/bin/flexitranslate` → генерация ярлыка →
+  `update-desktop-database` → самопроверки. Флаги `--no-build`, `--check`,
+  `--rollback [ts]`, `--force`, `--help`; `FLT_KEEP` (по умолчанию 5 релизов).
+- `deploy/flexitranslate.desktop` — эталон ярлыка: `Exec`/`TryExec`/`Icon` в opt,
+  `StartupWMClass=io.github.flexitranslate`; `deploy/README.md` — схема, обновление,
+  откат, нюансы.
+- `src/main.cpp`: `--version`/`-v` и `--help`/`-h` печатаются **до** создания
+  `QApplication` — работают без дисплея и без открытия БД настроек.
+- `CMakeLists.txt`: `-ffile-prefix-map=${CMAKE_SOURCE_DIR}/=` — в бинаре больше нет
+  абсолютных путей исходников (их приносили `__FILE__` из ggml/transcribe.cpp);
+  `FLT_VERSION`/`FLT_GIT_COMMIT`/`FLT_BUILD_DATE` — данные для `--version`.
+- Проверено: `--version` из `env -i`, `desktop-file-validate` (эталон и установленный),
+  `readlink -f` шима → opt, `grep -a ~/projects` по установке = 0 файлов,
+  `/proc/<pid>/exe` при запуске → `releases/<ts>/bin/flexitranslate`, `ctest` 1/1.
+
 ### 2026-11-22 — Сборка: переносимые бинарники (обход CachyOS-ового x86-64-v4)
 - Проблема: на ноутбуке (i7-9750H, максимум x86-64-v3) бинарь падал с
   `CPU ISA level is lower than required`. В ELF стояло требование `x86-64-v4`, хотя код

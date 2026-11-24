@@ -8,7 +8,19 @@
 - **Лицензия**: GPL-3.0-or-later, код с нуля (не форк crow-translate)
 - **Репозиторий**: приватный, `https://github.com/ur3ley/flexitranslate` (`origin`, `main`)
 
-## Текущее состояние (2026-11-22)
+## Текущее состояние (2026-11-24)
+
+**Установка в версионированную install-зону (2026-11-24).** `deploy/deploy.sh` ставит
+релизы в `~/.local/opt/flexitranslate/releases/<YYYYMMDD-HHMM>` и переключает
+относительный симлинк `current`; `~/.local/bin/flexitranslate` — шим
+`../opt/flexitranslate/current/bin/flexitranslate`, ярлык — обычный файл
+`~/.local/share/applications/flexitranslate.desktop` (генерируется из
+`deploy/flexitranslate.desktop`, `Exec`/`Icon` в opt). Флаги `--no-build`, `--check`,
+`--rollback [ts]`, `--force`; `FLT_KEEP` — сколько релизов держать (5).
+В бинаре больше нет путей `~/projects` (`-ffile-prefix-map`), появились `--version` и
+`--help` (до создания `QApplication`). Проверки: `--version` из `env -i`,
+`desktop-file-validate`, `readlink -f` шима → opt, `/proc/<pid>/exe` при старте,
+`ctest` 1/1. Подробности — `deploy/README.md`.
 
 **Переносимые бинарники (2026-11-22).** Бинарь, собранный на этой машине, требовал
 `x86-64-v4` и падал на ноутбуке (`CPU ISA level is lower than required`): crt-объекты

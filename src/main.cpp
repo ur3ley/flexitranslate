@@ -33,6 +33,7 @@
 #include <QTimer>
 #include <QUrl>
 
+#include <cstdio>
 #include <memory>
 #include <QVariantList>
 #include <QVariantMap>
@@ -1360,8 +1361,51 @@ int runFeedbackTest()
     return code;
 }
 
+#ifndef FLT_VERSION
+#define FLT_VERSION "0.0.0"
+#endif
+#ifndef FLT_GIT_COMMIT
+#define FLT_GIT_COMMIT "unknown"
+#endif
+#ifndef FLT_BUILD_DATE
+#define FLT_BUILD_DATE "unknown"
+#endif
+
+// --version/--help обрабатываются до создания QApplication: вывод работает
+// без дисплея и без открытия БД настроек (нужно для проверки установки).
+static int handleVersionAndHelp(int argc, char *argv[])
+{
+    for (int i = 1; i < argc; ++i) {
+        const QLatin1String arg(argv[i]);
+        if (arg == QLatin1String("--version") || arg == QLatin1String("-v")) {
+            std::printf("flexitranslate %s (commit %s, built %s, Qt %s)\n",
+                        FLT_VERSION, FLT_GIT_COMMIT, FLT_BUILD_DATE, qVersion());
+            return 0;
+        }
+        if (arg == QLatin1String("--help") || arg == QLatin1String("-h")) {
+            std::printf("FlexiTranslate %s — офлайн-переводчик (перевод, OCR, диктовка, озвучка)\n"
+                        "\n"
+                        "Использование: flexitranslate [параметры]\n"
+                        "\n"
+                        "  --version, -v        версия сборки, коммит и версия Qt\n"
+                        "  --help, -h           эта справка\n"
+                        "  --selftest           время до первого кадра и RSS, затем выход\n"
+                        "  --set ключ=значение  правка одного параметра настроек\n"
+                        "\n"
+                        "Диагностические ключи (--translate-test, --ocr-test, --stt-test и др.)\n"
+                        "описаны в STATE.md.\n",
+                        FLT_VERSION);
+            return 0;
+        }
+    }
+    return -1;
+}
+
 int main(int argc, char *argv[])
 {
+    if (const int rc = handleVersionAndHelp(argc, argv); rc >= 0)
+        return rc;
+
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("FlexiTranslate"));
     QApplication::setApplicationDisplayName(QStringLiteral("FlexiTranslate"));

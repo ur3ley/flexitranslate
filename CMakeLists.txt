@@ -9,6 +9,11 @@ find_package(Qt6Keychain REQUIRED)
 
 qt_standard_project_setup(REQUIRES 6.6)
 
+# В бинаре не должно оставаться путей каталога исходников: ggml/transcribe.cpp
+# кладут их в __FILE__ для сообщений об ошибках, и установленная копия начинает
+# «ссылаться в ~/projects». Префикс снимаем на этапе компиляции.
+add_compile_options(-ffile-prefix-map=${CMAKE_SOURCE_DIR}/=)
+
 qt_add_executable(flexitranslate
     src/main.cpp
     src/aimodel.h
@@ -200,6 +205,29 @@ qt_add_translations(TARGETS flexitranslate
 )
 
 install(TARGETS flexitranslate RUNTIME DESTINATION bin)
+
+# Версия сборки для --version: коммит и дата на момент конфигурации.
+find_package(Git QUIET)
+set(FLT_GIT_COMMIT "unknown")
+if(Git_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git")
+    execute_process(COMMAND ${GIT_EXECUTABLE} rev-parse --short HEAD
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        OUTPUT_VARIABLE _flt_sha OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    if(_flt_sha)
+        execute_process(COMMAND ${GIT_EXECUTABLE} status --porcelain
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            OUTPUT_VARIABLE _flt_dirty OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+        if(_flt_dirty)
+            string(APPEND _flt_sha "-dirty")
+        endif()
+        set(FLT_GIT_COMMIT "${_flt_sha}")
+    endif()
+endif()
+string(TIMESTAMP FLT_BUILD_DATE "%Y-%m-%d")
+target_compile_definitions(flexitranslate PRIVATE
+    FLT_VERSION="${PROJECT_VERSION}"
+    FLT_GIT_COMMIT="${FLT_GIT_COMMIT}"
+    FLT_BUILD_DATE="${FLT_BUILD_DATE}")
 
 # Регрессионный тест: пункт «Настройки…» в трее должен реально открывать окно.
 # Отдельный XDG_DATA_HOME — чтобы тест не трогал пользовательскую БД.
