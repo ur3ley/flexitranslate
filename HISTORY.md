@@ -2,6 +2,51 @@
 
 ## Change Log
 
+### 2026-11-26 — bugfix: QJSValue/Qt 6.12.1, защита профилей от потери
+- **Причина инцидента** (пропали текстовые профили): после обновления Qt
+  `qt6-base 6.12.0-5 → 6.12.1-1`, `qt6-declarative 6.12.0-4.1 → 6.12.1-1` QML отдаёт
+  JS-массив в `Q_INVOKABLE`-параметр `const QVariant &` как `QJSValue`, а
+  `QJsonDocument::fromVariant(QJSValue)` сериализует его как `null`. Любая запись
+  массива из QML (`Config.setValue("text.profiles", list)`, `image.profiles`,
+  `providers.profiles`, `ui.resultLanguages`) писала `{"v":null}`; профили
+  «исчезали», а `migrateTextProfiles()` при старте создавал дефолтный «Перевод».
+  Проверено минимальным Qt-приложением и симуляцией бага в регрессионном тесте.
+- `src/configstore.cpp/.h`: `ConfigStore::setValue(key, value, source)` —
+  `QJSValue → toVariant()` (`fromQml`); инвариант записи: значение, сериализуемое
+  в `{"v":null}` при не-null входе (QJSValue/неподдерживаемый тип), **не пишется**
+  (`qWarning` с ключом, метатипом, источником; `false`; `changed` не испускается).
+  Честное чтение (`Missing`/`Ok`/`Error`) с логом SQL/JSON-ошибок;
+  `Q_INVOKABLE hasKey()`, `Q_INVOKABLE setProfiles(key, QVariantList, source)` —
+  валидация (непустой строковый уникальный `id`), отказ пустому списку поверх
+  непустого, снимок `<key>.prev`, отказ при нечитаемом значении.
+- `migrateTextProfiles()`/`migrateImageProfiles()`: ключ есть, но не читается —
+  ничего не пишем; `null`/пустой список — восстановление из `<key>.prev`
+  (`loadProfilesForMigration`), только потом дефолт. `normalizeImageProfiles()`
+  не трогает нечитаемое значение.
+- QML (`Main.qml`, `SettingsWindow.qml`): все записи профилей — через
+  `Config.setProfiles(...)` с источником (`main.setResultLanguage`,
+  `settings.updateTextField`/`flushTextForm`/`flushImageForm`, `add*Profile`,
+  `remove*Profile`, `set*Provider`); `false` показывается подсказкой в форме
+  (`textProfilesError`/`imageProfilesError`) и `console.warn`. Удаление последнего
+  профиля запрещено, удаление проверяет единственное совпадение `id`; добавление
+  при `hasKey` и пустом чтении не создаёт новый массив.
+- `src/main.cpp`: один экземпляр на базу — `QLockFile` в
+  `<GenericData>/flexitranslate/flexitranslate.lock`; занят → «FlexiTranslate уже
+  запущен» (stderr + `QMessageBox`, для offscreen только stderr) и выход; CLI/
+  диагностические флаги лок не берут.
+- Тесты: `tests/configstore_test.cpp` (ctest `config-profiles`) — миграция не
+  перезаписывает нечитаемое значение, отказ пустому списку, снимок `.prev`,
+  восстановление из `.prev`, битый `.prev` не используется, QML-маршаллинг массива
+  и объекта через `QQmlEngine` (валидный JSON, не `null`), отказ записи
+  несериализуемого значения. Проверено: сборка, `ctest` 2/2, `qmllint`
+  `SettingsWindow.qml` (0 замечаний), живой прогон с `XDG_DATA_HOME=$(mktemp -d)` —
+  БД после миграции валидна, второй экземпляр блокируется. Документация —
+  `docs/CONFIG.md`.
+- Затронуто окружение: `build/` пересоздан с нуля (старый CMakeCache ссылался на
+  прежний путь `~/projects/flexitranslate`); `build/shots`, `build/test-data`
+  сохранены, ad-hoc node-харнесы `build/test/*.js` (игнорируемая папка) не
+  перенесены.
+
 ### 2026-11-24 — Установка: версионированная install-зона (~/.local/opt)
 - `deploy/deploy.sh` — идемпотентная установка: сборка → `cmake --install` в
   `~/.local/opt/flexitranslate/releases/<YYYYMMDD-HHMM>` → переключение `current`

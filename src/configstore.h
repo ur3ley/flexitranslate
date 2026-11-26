@@ -8,6 +8,7 @@
 #include <QObject>
 #include <QString>
 #include <QVariant>
+#include <QVariantList>
 #include <QVariantMap>
 
 class ConfigStore : public QObject
@@ -21,10 +22,37 @@ public:
     ~ConfigStore() override;
 
     // Ключи точечные: "ui.theme", "translate.model", "providers.ollama.url"
+    // value() намеренно совместим по сигнатуре и возвращает fallback, если ключа
+    // нет ИЛИ значение не читается (SQL/JSON-ошибка). Отличить эти случаи можно
+    // через hasKey() и профильные записи: при ошибке чтения в journald/stderr
+    // уходит qWarning с ключом и префиксом сырого значения.
     Q_INVOKABLE QVariant value(const QString &key, const QVariant &fallback = {}) const;
-    Q_INVOKABLE void setValue(const QString &key, const QVariant &value);
+    // source — для журнала: откуда пришла запись (QML-функция, миграция, CLI).
+    Q_INVOKABLE void setValue(const QString &key, const QVariant &value,
+                              const QString &source = QString());
     Q_INVOKABLE void remove(const QString &key);
     Q_INVOKABLE void reset(const QString &prefix);
+
+    // Есть ли строка в settings (в отличие от value() не путает «нет ключа» с
+    // «значение пустое/битое»). Нужен формам профилей перед созданием нового
+    // массива: пустой список при существующем ключе — это ошибка чтения.
+    Q_INVOKABLE bool hasKey(const QString &key) const;
+
+    // Запись профильного списка (text.profiles / image.profiles и любых похожих).
+    // Параметр именно QVariantList: QML-массив конвертируется в него штатно, без
+    // зависимости от того, как очередная версия Qt маршаллит JS-значения в
+    // QVariant (в Qt 6.12.1 QVariant-параметр получал QJSValue и сериализовался
+    // в null). В отличие от setValue() не даёт потерять данные:
+    //  * валидация: массив словарей, у каждого непустой строковый id, id уникальны —
+    //    иначе отказ (false, qWarning), в БД ничего не пишется;
+    //  * пустой список поверх непустого сохранённого — отказ (false, qWarning);
+    //  * последний непустой снимок сохраняется в <key>.prev (тот же формат
+    //    {"v":...}) — источник для восстановления, если значение потеряется;
+    //  * ошибка чтения текущего значения — тоже отказ: непрочитанное значение
+    //    нельзя затирать (оно может быть восстановимо вручную).
+    // Возвращает true только если запись реально выполнена.
+    Q_INVOKABLE bool setProfiles(const QString &key, const QVariantList &list,
+                                 const QString &source = QString());
 
     // Все ключи с префиксом (для форм и списков провайдеров).
     Q_INVOKABLE QVariantMap prefix(const QString &prefix) const;
@@ -114,10 +142,28 @@ signals:
     void changed(const QString &key);
 
 private:
+    // Результат честного чтения строки: ключа нет | прочитано | ошибка (SQL/JSON).
+    enum class ReadStatus { Missing, Ok, Error };
+    struct ReadResult
+    {
+        ReadStatus status = ReadStatus::Error;
+        QVariant value;
+    };
+
     bool openDatabase();
     void seedDefaults();
+    ReadResult readRaw(const QString &key) const;
+    bool writeValue(const QString &key, const QVariant &value, const QString &source);
     QVariant decode(const QByteArray &json) const;
     QByteArray encode(const QVariant &value) const;
+    // QML отдаёт JS-массив в Q_INVOKABLE-параметр QVariant как QJSValue (Qt
+    // 6.12.1): без разворачивания QJsonDocument пишет {"v":null} — так терялись
+    // профили. Разворачивает QJSValue (рекурсивно, средствами QJSValue).
+    static QVariant fromQml(const QVariant &value);
+    // Профильный список для миграции: false — значение есть, но не читается
+    // (ничего не писать). Пустой список при существующем ключе — попытка
+    // восстановления из <key>.prev; restored=true, если значение вернули в key.
+    bool loadProfilesForMigration(const QString &key, QVariantList *list, bool *restored = nullptr);
     static QVariantMap defaults();
 
     bool m_systemDark = false;

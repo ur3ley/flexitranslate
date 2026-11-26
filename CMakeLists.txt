@@ -4,7 +4,7 @@ project(FlexiTranslate VERSION 0.1.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 6.6 REQUIRED COMPONENTS Core Gui Widgets Sql Network Quick QuickControls2 Svg Multimedia TextToSpeech LinguistTools)
+find_package(Qt6 6.6 REQUIRED COMPONENTS Core Gui Widgets Sql Network Quick QuickControls2 Svg Multimedia TextToSpeech LinguistTools Test)
 find_package(Qt6Keychain REQUIRED)
 
 qt_standard_project_setup(REQUIRES 6.6)
@@ -169,6 +169,7 @@ target_link_libraries(flexitranslate PRIVATE
     Qt6::Sql
     Qt6::Network
     Qt6::Widgets
+    Qt6::Qml
     Qt6::Quick
     Qt6::QuickControls2
     Qt6::Svg
@@ -236,6 +237,34 @@ add_test(NAME tray-settings COMMAND flexitranslate --check-tray-settings)
 set_tests_properties(tray-settings PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-data"
     TIMEOUT 20)
+
+# Тесты ConfigStore (tests/configstore_test.cpp): защита профилей перевода от
+# потери — отказ пустому списку поверх непустого, снимок <key>.prev,
+# восстановление пустого списка, нечитаемое значение не перезаписывается.
+# База — QTemporaryDir внутри теста, пользовательская не затрагивается.
+# providerprobe.cpp в тест не линкуется (сеть/TTS/secrets): из него нужен один
+# символ TesseractData::preferredLanguage — он подставлен в тестовом файле.
+qt_add_executable(flt-config-test
+    tests/configstore_test.cpp
+    src/configstore.cpp
+    src/configstore.h
+    src/languages.cpp
+    src/languages.h
+    src/providertypes.cpp
+    src/providertypes.h
+)
+target_include_directories(flt-config-test PRIVATE src)
+target_link_libraries(flt-config-test PRIVATE
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Qml
+    Qt6::Sql
+    Qt6::Test
+)
+add_test(NAME config-profiles COMMAND flt-config-test)
+set_tests_properties(config-profiles PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 60)
 install(FILES assets/io.github.flexitranslate.desktop
         DESTINATION share/applications)
 

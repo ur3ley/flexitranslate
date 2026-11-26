@@ -3064,7 +3064,10 @@ ApplicationWindow {
             if (String(list[i].to) === target)
                 return
             list[i].to = target
-            Config.setValue("text.profiles", list)
+            // Запись только через setProfiles: пустой список поверх непустого и
+            // нечитаемое значение он не затрёт (см. src/configstore.cpp).
+            if (!Config.setProfiles("text.profiles", list, "main.setResultLanguage"))
+                console.warn("text.profiles: язык результата не сохранён — запись отклонена")
             return
         }
     }

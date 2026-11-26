@@ -229,6 +229,13 @@ Window {
     property point tessdataDragStart: Qt.point(0, 0)
     property point tessdataDragPos: Qt.point(0, 0)
 
+    // Сообщение об отказе записи профиля (пустой список поверх непустого,
+    // нечитаемое/битое значение в БД, невалидный список). Пустая строка —
+    // последняя запись прошла. Ошибку не прячем: иначе правка «сохранилась»
+    // только на экране.
+    property string textProfilesError: ""
+    property string imageProfilesError: ""
+
     // ---------- профили текста ----------
     // Config.value() не реактивен — перечитывание привязано к textRevision
     // (её увеличивает обработчик Config.changed для ключей text.*).
@@ -521,8 +528,19 @@ Window {
         return i >= 0 ? sw.textProfiles[i] : null
     }
 
-    function saveTextProfiles(list) {
-        Config.setValue("text.profiles", list)
+    // Запись профилей — только через Config.setProfiles (src/configstore.cpp):
+    // он отказывает пустому списку поверх непустого, нечитаемому значению и
+    // невалидному массиву, а последний непустой снимок кладёт в
+    // text.profiles.prev. Возвращает false, если запись не выполнена.
+    function saveTextProfiles(list, source) {
+        const where = source === undefined || source.length === 0 ? "settings" : source
+        if (Config.setProfiles("text.profiles", list, where)) {
+            sw.textProfilesError = ""
+            return true
+        }
+        sw.textProfilesError = qsTr("Профили текста не сохранены — изменение отменено. Подробности в журнале приложения.")
+        console.warn("text.profiles: запись отклонена (" + where + ")")
+        return false
     }
 
     // Смена провайдера текстового профиля: model старого провайдера не подходит —
@@ -539,12 +557,12 @@ Window {
                 continue
             list[i].providerId = providerId
             list[i].model = ""
-            sw.saveTextProfiles(list)
+            sw.saveTextProfiles(list, "settings.setTextProvider")
             return
         }
     }
 
-    function updateTextField(id, field, value) {
+    function updateTextField(id, field, value, source) {
         const list = sw.readTextProfiles()
         for (let i = 0; i < list.length; ++i) {
             if (String(list[i].id) !== id)
@@ -552,7 +570,8 @@ Window {
             if (list[i][field] === value)
                 return
             list[i][field] = value
-            sw.saveTextProfiles(list)
+            sw.saveTextProfiles(list, source === undefined || source.length === 0
+                                ? "settings.updateTextField" : source)
             return
         }
     }
@@ -613,28 +632,28 @@ Window {
 
         const name = textFormName.text.trim()
         if (name.length > 0 && name !== String(p.name))
-            sw.updateTextField(p.id, "name", name)
+            sw.updateTextField(p.id, "name", name, "settings.flushTextForm")
 
         const timeout = sw.textIntOf(textFormTimeout.text, 120, 1, 3600)
         if (timeout !== p.timeout)
-            sw.updateTextField(p.id, "timeout", timeout)
+            sw.updateTextField(p.id, "timeout", timeout, "settings.flushTextForm")
 
         const chunk = sw.textIntOf(textFormChunk.text, 6000, 0, 1000000)
         if (chunk !== p.chunkChars)
-            sw.updateTextField(p.id, "chunkChars", chunk)
+            sw.updateTextField(p.id, "chunkChars", chunk, "settings.flushTextForm")
 
         const temperature = sw.textRealOf(textFormTemperature.text, 0, 0, 2)
         if (temperature !== p.temperature)
-            sw.updateTextField(p.id, "temperature", temperature)
+            sw.updateTextField(p.id, "temperature", temperature, "settings.flushTextForm")
 
         const prompt = textFormPrompt.text
         if (prompt !== sw.textPromptOf(p))
-            sw.updateTextField(p.id, "prompt", prompt)
+            sw.updateTextField(p.id, "prompt", prompt, "settings.flushTextForm")
 
         // P-01: режим подачи промпта (auto/system/user).
         const promptMode = sw.promptModes[textFormPromptMode.currentIndex]
         if (promptMode !== undefined && promptMode !== String(p.promptMode))
-            sw.updateTextField(p.id, "promptMode", promptMode)
+            sw.updateTextField(p.id, "promptMode", promptMode, "settings.flushTextForm")
     }
 
     // «Сбросить промпт»: записывает дефолтный шаблон в профиль.
@@ -643,7 +662,7 @@ Window {
         if (p === null)
             return
         const prompt = sw.textDefaultPrompt()
-        sw.updateTextField(p.id, "prompt", prompt)
+        sw.updateTextField(p.id, "prompt", prompt, "settings.resetTextPrompt")
         textFormPrompt.text = prompt
     }
 
@@ -664,6 +683,13 @@ Window {
     }
 
     function addTextProfile(name) {
+        // Ключ есть, а список прочитать не удалось (битое/нечитаемое значение):
+        // новый массив не создаём — иначе он затрёт повреждённые данные.
+        if (Config.hasKey("text.profiles") && sw.readTextProfiles().length === 0) {
+            sw.textProfilesError = qsTr("Не удалось прочитать профили текста — новый профиль не создан.")
+            console.warn("text.profiles: hasKey, но список пуст — запись отменена")
+            return
+        }
         sw.flushTextPrompt()
         const list = sw.readTextProfiles()
         const id = sw.textSlug(name)
@@ -679,26 +705,43 @@ Window {
             disableReasoning: true,
             chunkChars: 6000
         })
+        if (!sw.saveTextProfiles(list, "settings.addTextProfile"))
+            return
         sw.textSelectedId = id
-        sw.saveTextProfiles(list)
         sw.syncTextForm()
         textBar.reveal(id)
     }
 
     function removeTextProfile(id) {
         const list = sw.readTextProfiles()
+        if (list.length <= 1) {
+            sw.textProfilesError = qsTr("Нельзя удалить единственный профиль текста.")
+            return
+        }
+        // Удаление проверяем по факту: id должен найтись ровно один раз, иначе
+        // записывать отфильтрованный список нельзя (потеряли бы чужой профиль).
+        let found = 0
         const rest = []
         for (let i = 0; i < list.length; ++i) {
-            if (String(list[i].id) !== id)
+            if (String(list[i].id) === id)
+                ++found
+            else
                 rest.push(list[i])
+        }
+        if (found !== 1 || rest.length !== list.length - 1) {
+            sw.textProfilesError = qsTr("Профиль не найден — удаление отменено.")
+            console.warn("text.profiles: remove, найдено " + found + " совпадений для " + id)
+            return
         }
         if (sw.textSelectedId === id)
             sw.textSelectedId = rest.length > 0 ? String(rest[0].id) : ""
+        if (!sw.saveTextProfiles(rest, "settings.removeTextProfile"))
+            return
         if (sw.textActiveId === id) {
-            // активный удалён — активным становится первый оставшийся или пусто
-            Config.setValue("text.activeId", rest.length > 0 ? String(rest[0].id) : "")
+            // активный удалён — активным становится первый оставшийся
+            Config.setValue("text.activeId", rest.length > 0 ? String(rest[0].id) : "",
+                            "settings.removeTextProfile")
         }
-        sw.saveTextProfiles(rest)
         sw.syncTextForm()
         textBar.reveal(sw.textCurrentId)
     }
@@ -935,8 +978,15 @@ Window {
     }
 
     function openDeleteTextDialog() {
-        if (sw.textCurrent !== null)
-            sw.modalMode = "delete-text"
+        if (sw.textCurrent === null)
+            return
+        // Единственный профиль удалять нельзя: без профилей перевод не работает,
+        // а миграция создала бы дефолт вместо пользовательского.
+        if (sw.textProfiles.length <= 1) {
+            sw.textProfilesError = qsTr("Нельзя удалить единственный профиль текста.")
+            return
+        }
+        sw.modalMode = "delete-text"
     }
 
     function confirmDeleteTextProfile() {
@@ -1058,8 +1108,17 @@ Window {
         return i >= 0 ? sw.imageProfiles[i] : null
     }
 
-    function saveImageProfiles(list) {
-        Config.setValue("image.profiles", list)
+    // См. saveTextProfiles: запись только через Config.setProfiles, отказ
+    // (false) виден в imageProfilesError, снимок — в image.profiles.prev.
+    function saveImageProfiles(list, source) {
+        const where = source === undefined || source.length === 0 ? "settings" : source
+        if (Config.setProfiles("image.profiles", list, where)) {
+            sw.imageProfilesError = ""
+            return true
+        }
+        sw.imageProfilesError = qsTr("Профили изображений не сохранены — изменение отменено. Подробности в журнале приложения.")
+        console.warn("image.profiles: запись отклонена (" + where + ")")
+        return false
     }
 
     // Смена ИИ-провайдера изображения: model очищается тем же сохранением.
@@ -1075,12 +1134,12 @@ Window {
                 continue
             list[i].providerId = providerId
             list[i].model = ""
-            sw.saveImageProfiles(list)
+            sw.saveImageProfiles(list, "settings.setImageProvider")
             return
         }
     }
 
-    function updateImageField(id, field, value) {
+    function updateImageField(id, field, value, source) {
         const list = sw.readImageProfiles()
         for (let i = 0; i < list.length; ++i) {
             if (String(list[i].id) !== String(id))
@@ -1088,7 +1147,8 @@ Window {
             if (list[i][field] === value)
                 return
             list[i][field] = value
-            sw.saveImageProfiles(list)
+            sw.saveImageProfiles(list, source === undefined || source.length === 0
+                                 ? "settings.updateImageField" : source)
             return
         }
     }
@@ -1380,27 +1440,27 @@ Window {
 
         const name = imageFormName.text.trim()
         if (name.length > 0 && name !== String(p.name))
-            sw.updateImageField(p.id, "name", name)
+            sw.updateImageField(p.id, "name", name, "settings.flushImageForm")
 
         const timeout = sw.imageTimeout(imageFormTimeout.text)
         if (timeout !== p.timeout)
-            sw.updateImageField(p.id, "timeout", timeout)
+            sw.updateImageField(p.id, "timeout", timeout, "settings.flushImageForm")
 
         const temperature = sw.textRealOf(imageFormTemperature.text, 1, 0, 2)
         if (temperature !== p.temperature)
-            sw.updateImageField(p.id, "temperature", temperature)
+            sw.updateImageField(p.id, "temperature", temperature, "settings.flushImageForm")
 
         const maxSide = sw.imageSide(imageFormMaxSide.text)
         if (maxSide !== p.maxSide)
-            sw.updateImageField(p.id, "maxSide", maxSide)
+            sw.updateImageField(p.id, "maxSide", maxSide, "settings.flushImageForm")
 
         const prompt = imageFormPrompt.text
         if (prompt !== sw.imagePromptOf(p))
-            sw.updateImageField(p.id, "prompt", prompt)
+            sw.updateImageField(p.id, "prompt", prompt, "settings.flushImageForm")
 
         const fallbackPrompt = imageFormFallbackPrompt.text
         if (fallbackPrompt !== sw.imageFallbackPromptOf(p))
-            sw.updateImageField(p.id, "fallbackPrompt", fallbackPrompt)
+            sw.updateImageField(p.id, "fallbackPrompt", fallbackPrompt, "settings.flushImageForm")
     }
 
     // slug из имени для id профиля изображений: уникален среди image.profiles
@@ -1419,6 +1479,12 @@ Window {
     }
 
     function addImageProfile(name) {
+        // Ключ есть, а список не прочитался — новый массив не создаём.
+        if (Config.hasKey("image.profiles") && sw.readImageProfiles().length === 0) {
+            sw.imageProfilesError = qsTr("Не удалось прочитать профили изображений — новый профиль не создан.")
+            console.warn("image.profiles: hasKey, но список пуст — запись отменена")
+            return
+        }
         sw.flushImageForm()
         const list = sw.readImageProfiles()
         const id = sw.imageSlug(name)
@@ -1433,26 +1499,41 @@ Window {
             disableReasoning: true,
             timeout: 120
         })
+        if (!sw.saveImageProfiles(list, "settings.addImageProfile"))
+            return
         sw.imageSelectedId = id
-        sw.saveImageProfiles(list)
         sw.syncImageForm()
         imageBar.reveal(id)
     }
 
     function removeImageProfile(id) {
         const list = sw.readImageProfiles()
+        if (list.length <= 1) {
+            sw.imageProfilesError = qsTr("Нельзя удалить единственный профиль изображений.")
+            return
+        }
+        let found = 0
         const rest = []
         for (let i = 0; i < list.length; ++i) {
-            if (String(list[i].id) !== id)
+            if (String(list[i].id) === id)
+                ++found
+            else
                 rest.push(list[i])
+        }
+        if (found !== 1 || rest.length !== list.length - 1) {
+            sw.imageProfilesError = qsTr("Профиль не найден — удаление отменено.")
+            console.warn("image.profiles: remove, найдено " + found + " совпадений для " + id)
+            return
         }
         if (sw.imageSelectedId === id)
             sw.imageSelectedId = rest.length > 0 ? String(rest[0].id) : ""
+        if (!sw.saveImageProfiles(rest, "settings.removeImageProfile"))
+            return
         if (sw.imageActiveId === id) {
-            // активный удалён — активным становится первый оставшийся или пусто
-            Config.setValue("image.activeId", rest.length > 0 ? String(rest[0].id) : "")
+            // активный удалён — активным становится первый оставшийся
+            Config.setValue("image.activeId", rest.length > 0 ? String(rest[0].id) : "",
+                            "settings.removeImageProfile")
         }
-        sw.saveImageProfiles(rest)
         sw.syncImageForm()
         imageBar.reveal(sw.imageCurrentId)
     }
@@ -1472,8 +1553,13 @@ Window {
     }
 
     function openDeleteImageDialog() {
-        if (sw.imageCurrent !== null)
-            sw.modalMode = "delete-image"
+        if (sw.imageCurrent === null)
+            return
+        if (sw.imageProfiles.length <= 1) {
+            sw.imageProfilesError = qsTr("Нельзя удалить единственный профиль изображений.")
+            return
+        }
+        sw.modalMode = "delete-image"
     }
 
     function confirmDeleteImageProfile() {
@@ -4351,6 +4437,15 @@ Window {
 
                         Text {
                             Layout.fillWidth: true
+                            visible: sw.textProfilesError.length > 0
+                            text: sw.textProfilesError
+                            color: th.danger
+                            font.pixelSize: 12
+                            wrapMode: Text.WordWrap
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
                             visible: sw.textProfiles.length === 0
                             text: qsTr("Профилей текста пока нет — нажмите «Добавить…».")
                             color: th.faint
@@ -4828,6 +4923,15 @@ Window {
                                 ToolTip.delay: 500
                                 ToolTip.text: qsTr("Новый профиль изображений")
                             }
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            visible: sw.imageProfilesError.length > 0
+                            text: sw.imageProfilesError
+                            color: th.danger
+                            font.pixelSize: 12
+                            wrapMode: Text.WordWrap
                         }
 
                         Text {

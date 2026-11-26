@@ -8,7 +8,20 @@
 - **Лицензия**: GPL-3.0-or-later, код с нуля (не форк crow-translate)
 - **Репозиторий**: приватный, `https://github.com/ur3ley/flexitranslate` (`origin`, `main`)
 
-## Текущее состояние (2026-11-24)
+## Текущее состояние (2026-11-26)
+
+**Защита профилей от потери (2026-11-26).** Причина инцидента (пропали два текстовых
+профиля) — Qt 6.12.1: QML отдаёт JS-массив в `Q_INVOKABLE`-параметр `const QVariant &`
+как `QJSValue`, и `QJsonDocument::fromVariant` пишет `{"v":null}`; профили исчезали, а
+`migrateTextProfiles()` создавал дефолт. Теперь: `setValue` разворачивает `QJSValue`
+(`fromQml`), запись значения, сериализуемого в `null`, отклоняется (`qWarning`,
+`changed` не испускается); профили пишутся только через
+`Config.setProfiles(key, QVariantList, source)` — валидация, отказ пустому списку поверх
+непустого, снимок `<key>.prev`, восстановление при старте из `.prev`; миграция при
+нечитаемом значении ничего не пишет. Удаление последнего профиля запрещено, ошибки
+записи видны в форме. Обычный запуск GUI берёт `QLockFile`
+(`<GenericData>/flexitranslate/flexitranslate.lock`) — второй экземпляр на ту же базу не
+создаётся. Тесты: `ctest` 2/2 (`config-profiles` — новый). Правила — `docs/CONFIG.md`.
 
 **Установка в версионированную install-зону (2026-11-24).** `deploy/deploy.sh` ставит
 релизы в `~/.local/opt/flexitranslate/releases/<YYYYMMDD-HHMM>` и переключает
@@ -535,6 +548,7 @@ mute, обратная связь, **(6)** стриминговый предпр
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ./run.sh                          # запуск из проекта
+ctest --test-dir build            # tray-settings + config-profiles (профили/ConfigStore)
 cmake --install build --prefix ~/.local   # поставить бинарь/ярлык/иконки
 cmake --build build --target update_translations   # обновить .ts
 ```
@@ -636,7 +650,9 @@ Dev-флаги: `--set ключ=значение`, `--open ПУТЬ` (файлы
 | Путь | Что внутри |
 |------|-----------|
 | `src/main.cpp` | точка входа, трей, переводы, тема виджетов, dev-флаги, `--grab` |
-| `src/configstore.*` | SQLite-настройки, `text.*`/`image.*`/`providers.*`, миграции (QML-синглтон `Config`) |
+| `src/configstore.*` | SQLite-настройки, `text.*`/`image.*`/`providers.*`, миграции, `setProfiles`/`*.prev` (QML-синглтон `Config`) |
+| `tests/configstore_test.cpp` | регрессия профилей: миграция, `.prev`, QML-маршаллинг (`ctest config-profiles`) |
+| `docs/CONFIG.md` | хранение настроек, правила записи, инвариант QML→C++, восстановление профилей |
 | `src/fileservice.*` | чтение/запись файлов, вставка картинки из буфера (QML-синглтон `Files`) |
 | `src/secrets.*` | API-ключи в keyring/KWallet (QML-синглтон `Secrets`) + миграция из БД |
 | `src/providerprobe.*` | проверка провайдеров, tesseract + языки tessdata (QML-синглтон `Providers`) |

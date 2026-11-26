@@ -6,7 +6,9 @@
 #include <QClipboard>
 #include <QCryptographicHash>
 #include <QKeyEvent>
+#include <QLockFile>
 #include <QMimeData>
+#include <QMessageBox>
 #include <QPointer>
 #include <QLocale>
 #include <QTranslator>
@@ -1418,6 +1420,64 @@ int main(int argc, char *argv[])
     // «Basic» — предсказуемая база: всё оформление задаёт наша QML-тема.
     QQuickStyle::setStyle(QStringLiteral("Basic"));
 
+    // Один экземпляр на одну базу настроек. Два процесса на одном SQLite уже
+    // приводили к тому, что окно одного «не видело» профилей, а миграция
+    // второго писала дефолт. Лок — файл рядом с БД (каталог общий с базой,
+    // поэтому разные XDG_DATA_HOME = разные экземпляры, как в тестах).
+    // Диагностические и CLI-режимы (--set, --*-test, --selftest) работают без
+    // UI и на короткой дистанции: им лок не нужен и только мешал бы.
+    const QStringList args = app.arguments();
+    const bool headless = [&args] {
+        static const QLatin1String flags[] = {
+            QLatin1String("--set"),
+            QLatin1String("--selftest"),
+            QLatin1String("--translate-test"),
+            QLatin1String("--ocr-test"),
+            QLatin1String("--tts-test"),
+            QLatin1String("--stt-test"),
+            QLatin1String("--stt-models-test"),
+            QLatin1String("--stt-models-remove"),
+            QLatin1String("--tessdata-download"),
+            QLatin1String("--silence-test"),
+            QLatin1String("--mute-test"),
+            QLatin1String("--feedback-test"),
+            QLatin1String("--dictation-test"),
+        };
+        for (const QString &arg : args) {
+            for (const QLatin1String &flag : flags) {
+                if (arg == flag)
+                    return true;
+            }
+        }
+        return false;
+    }();
+
+    std::unique_ptr<QLockFile> instanceLock;
+    if (!headless) {
+        const QString dataDir =
+            QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
+            + QStringLiteral("/flexitranslate");
+        QDir().mkpath(dataDir);
+        instanceLock = std::make_unique<QLockFile>(
+            dataDir + QStringLiteral("/flexitranslate.lock"));
+        // Живой экземпляр держит лок с актуальным PID: «протухший» лок
+        // (аварийное завершение) QLockFile снимает сам.
+        instanceLock->setStaleLockTime(30000);
+        if (!instanceLock->tryLock(200)) {
+            const QString message = QCoreApplication::translate(
+                "main", "FlexiTranslate уже запущен — второй экземпляр на той же базе "
+                        "настроек не создаётся.");
+            std::fprintf(stderr, "FlexiTranslate: %s\n", qPrintable(message));
+            std::fflush(stderr);
+            if (QGuiApplication::platformName() != QLatin1String("offscreen")) {
+                QMessageBox::information(nullptr,
+                                         QCoreApplication::translate("main", "FlexiTranslate"),
+                                         message);
+            }
+            return 0;
+        }
+    }
+
     // Настройки: SQLite, по строке на параметр (--set ключ=значение правит точечно).
     ConfigStore config;
 
@@ -1813,7 +1873,6 @@ int main(int argc, char *argv[])
     }
 
     // --grab ПУТЬ: сохранить содержимое окна в PNG (для скриншотов без композитора).
-    const QStringList args = app.arguments();
     const int grabIndex = args.indexOf(QStringLiteral("--grab"));
     if (grabIndex >= 0 && grabIndex + 1 < args.size()) {
         const QString path = args.at(grabIndex + 1);

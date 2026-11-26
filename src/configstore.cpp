@@ -8,14 +8,18 @@
 
 #include <QDateTime>
 #include <QCoreApplication>
+#include <QDebug>
 #include <QGuiApplication>
+#include <QJSValue>
 #include <QPalette>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonParseError>
 #include <QJsonValue>
+#include <QSet>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -268,6 +272,48 @@ QVariantMap defaultImageProfile(const QString &providerId)
     };
 }
 
+// Валидация профильного списка перед записью (setProfiles и восстановление из
+// <key>.prev): массив словарей, у каждого непустой строковый id, id уникальны.
+// Пустой список валиден — запрет «пусто поверх непустого» проверяется отдельно.
+bool validProfileList(const QVariantList &list, QString *reason)
+{
+    QSet<QString> ids;
+    for (int i = 0; i < list.size(); ++i) {
+        const QVariant &entry = list.at(i);
+        if (entry.metaType().id() != QMetaType::QVariantMap
+            && !entry.canConvert<QVariantMap>()) {
+            *reason = QStringLiteral("элемент %1 — не словарь").arg(i);
+            return false;
+        }
+        const QVariantMap map = entry.toMap();
+        const QVariant idValue = map.value(QStringLiteral("id"));
+        if (idValue.metaType().id() != QMetaType::QString) {
+            *reason = QStringLiteral("элемент %1: id отсутствует или не строка").arg(i);
+            return false;
+        }
+        const QString id = idValue.toString();
+        if (id.trimmed().isEmpty()) {
+            *reason = QStringLiteral("элемент %1: пустой id").arg(i);
+            return false;
+        }
+        if (ids.contains(id)) {
+            *reason = QStringLiteral("id «%1» повторяется").arg(id);
+            return false;
+        }
+        ids.insert(id);
+    }
+    return true;
+}
+
+// Список id для журнала: «a,b» или «—» для пустого списка.
+QString profileIds(const QVariantList &list)
+{
+    QStringList ids;
+    for (const QVariant &entry : list)
+        ids << entry.toMap().value(QStringLiteral("id")).toString();
+    return ids.isEmpty() ? QStringLiteral("—") : ids.join(QLatin1Char(','));
+}
+
 } // namespace
 
 ConfigStore::ConfigStore(QObject *parent)
@@ -467,6 +513,61 @@ QByteArray ConfigStore::encode(const QVariant &value) const
         .toJson(QJsonDocument::Compact);
 }
 
+// Qt 6.12.1 (qt6-declarative 6.12.1-1): QML передаёт JS-массив в
+// Q_INVOKABLE-метод с параметром QVariant как QJSValue, а
+// QJsonDocument::fromVariant сериализует QJSValue как null — в БД попадало
+// {"v":null} и профили «пропадали» (инцидент 2026-11-25). Разворачиваем
+// QJSValue в обычный QVariant: toVariant() рекурсивно обходит массивы/объекты.
+QVariant ConfigStore::fromQml(const QVariant &value)
+{
+    if (value.metaType() == QMetaType::fromType<QJSValue>()) {
+        const QJSValue js = value.value<QJSValue>();
+        if (js.isNull() || js.isUndefined())
+            return {};
+        return fromQml(js.toVariant());
+    }
+    // Вложенные контейнеры обходим сами: QJSValue может оказаться внутри
+    // C++-собранного словаря/списка, а не только на верхнем уровне.
+    if (value.metaType().id() == QMetaType::QVariantMap) {
+        QVariantMap map = value.toMap();
+        for (auto it = map.begin(); it != map.end(); ++it)
+            it.value() = fromQml(it.value());
+        return map;
+    }
+    if (value.metaType().id() == QMetaType::QVariantList) {
+        QVariantList list = value.toList();
+        for (QVariant &entry : list)
+            entry = fromQml(entry);
+        return list;
+    }
+    return value;
+}
+
+// Остался ли где-то QJSValue после нормализации. Страховка: в Qt 6.12.1 такой
+// QVariant сериализуется в null, а в следующей версии поведение может быть иным —
+// молча писать такое значение нельзя ни в каком случае.
+static bool containsQmlValue(const QVariant &value)
+{
+    if (value.metaType() == QMetaType::fromType<QJSValue>())
+        return true;
+    if (value.metaType().id() == QMetaType::QVariantMap) {
+        const QVariantMap map = value.toMap();
+        for (auto it = map.constBegin(); it != map.constEnd(); ++it) {
+            if (containsQmlValue(it.value()))
+                return true;
+        }
+        return false;
+    }
+    if (value.metaType().id() == QMetaType::QVariantList) {
+        const QVariantList list = value.toList();
+        for (const QVariant &entry : list) {
+            if (containsQmlValue(entry))
+                return true;
+        }
+    }
+    return false;
+}
+
 QVariant ConfigStore::decode(const QByteArray &json) const
 {
     const auto doc = QJsonDocument::fromJson(json);
@@ -475,37 +576,256 @@ QVariant ConfigStore::decode(const QByteArray &json) const
     return doc.object().value(QStringLiteral("v")).toVariant();
 }
 
-QVariant ConfigStore::value(const QString &key, const QVariant &fallback) const
+// Честное чтение: «ключа нет», «прочитано» и «ошибка» — разные состояния.
+// Раньше всё это склеивалось в пустой QVariant, из-за чего миграция профилей
+// не отличала «пользователь удалил профили» от «JSON/БД не читается» и молча
+// затирала данные дефолтом.
+ConfigStore::ReadResult ConfigStore::readRaw(const QString &key) const
 {
-    if (!m_ok)
-        return fallback;
+    ReadResult result;
+    if (!m_ok) {
+        qWarning().noquote() << QStringLiteral("ConfigStore: чтение %1 невозможно: база настроек не открыта")
+                                    .arg(key);
+        return result;
+    }
 
     QSqlQuery q(QSqlDatabase::database(m_connection, false));
     q.prepare(QStringLiteral("SELECT value FROM settings WHERE key = ?"));
     q.addBindValue(key);
-    if (!q.exec() || !q.next())
-        return fallback;
-    return decode(q.value(0).toByteArray());
+    if (!q.exec()) {
+        qWarning().noquote() << QStringLiteral("ConfigStore: SQL-ошибка чтения %1: %2")
+                                    .arg(key, q.lastError().text());
+        return result;
+    }
+    if (!q.next()) {
+        result.status = ReadStatus::Missing;
+        return result;
+    }
+
+    const QByteArray raw = q.value(0).toByteArray();
+    QJsonParseError parseError{};
+    const QJsonDocument doc = QJsonDocument::fromJson(raw, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !doc.isObject()
+        || !doc.object().contains(QStringLiteral("v"))) {
+        const QString detail = parseError.error != QJsonParseError::NoError
+                                   ? parseError.errorString()
+                                   : QStringLiteral("ожидался объект {\"v\": …}");
+        qWarning().noquote()
+            << QStringLiteral("ConfigStore: битое значение %1 (%2), начало: «%3»")
+                   .arg(key, detail, QString::fromUtf8(raw.left(80)));
+        return result;
+    }
+
+    result.status = ReadStatus::Ok;
+    result.value = doc.object().value(QStringLiteral("v")).toVariant();
+    return result;
 }
 
-void ConfigStore::setValue(const QString &key, const QVariant &value)
+QVariant ConfigStore::value(const QString &key, const QVariant &fallback) const
+{
+    const ReadResult result = readRaw(key);
+    return result.status == ReadStatus::Ok ? result.value : fallback;
+}
+
+bool ConfigStore::hasKey(const QString &key) const
 {
     if (!m_ok || key.isEmpty())
-        return;
+        return false;
+
+    QSqlQuery q(QSqlDatabase::database(m_connection, false));
+    q.prepare(QStringLiteral("SELECT 1 FROM settings WHERE key = ? LIMIT 1"));
+    q.addBindValue(key);
+    if (!q.exec()) {
+        qWarning().noquote() << QStringLiteral("ConfigStore: SQL-ошибка hasKey %1: %2")
+                                    .arg(key, q.lastError().text());
+        return false;
+    }
+    return q.next();
+}
+
+bool ConfigStore::writeValue(const QString &key, const QVariant &value, const QString &source)
+{
+    const QString where = source.isEmpty() ? QStringLiteral("unknown") : source;
+    if (!m_ok || key.isEmpty()) {
+        qWarning().noquote() << QStringLiteral("ConfigStore: запись %1 не выполнена: %2 [%3]")
+                                    .arg(key,
+                                         m_ok ? QStringLiteral("пустой ключ")
+                                              : QStringLiteral("база не открыта"),
+                                         where);
+        return false;
+    }
+
+    // QML-значение разворачиваем до сериализации: QJSValue (JS-массив/объект из
+    // QML в Qt 6.12.1) иначе превращается в null.
+    const QVariant normalized = fromQml(value);
+    if (containsQmlValue(normalized)) {
+        qWarning().noquote()
+            << QStringLiteral("ConfigStore: запись %1 отклонена [%2]: значение содержит "
+                              "QJSValue после нормализации (%3) — в базу не пишем")
+                   .arg(key, where, QString::fromLatin1(value.metaType().name()));
+        return false;
+    }
+    const QByteArray encoded = encode(normalized);
+
+    // Жёсткий запрет записи null вместо реального значения: именно так терялись
+    // профили ({"v":null} в базе). Молча затирать значение «нуллом» нельзя.
+    const bool inputNull = !normalized.isValid() || normalized.isNull();
+    if (!inputNull && encoded == QByteArrayLiteral("{\"v\":null}")) {
+        qWarning().noquote()
+            << QStringLiteral("ConfigStore: запись %1 отклонена [%2]: значение типа %3 "
+                              "сериализуется как null (%4) — в базу не пишем, прежнее "
+                              "значение сохранено")
+                   .arg(key, where, QString::fromLatin1(value.metaType().name()),
+                        QString::fromUtf8(encoded.left(40)));
+        return false;
+    }
 
     QSqlQuery q(QSqlDatabase::database(m_connection, false));
     q.prepare(QStringLiteral(
         "INSERT INTO settings(key, value, updated) VALUES(?, ?, ?) "
         "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated = excluded.updated"));
     q.addBindValue(key);
-    q.addBindValue(QString::fromUtf8(encode(value)));
+    q.addBindValue(QString::fromUtf8(encoded));
     q.addBindValue(QDateTime::currentSecsSinceEpoch());
     if (!q.exec()) {
-        std::fprintf(stderr, "FlexiTranslate: set %s: %s\n", qPrintable(key),
-                     qPrintable(q.lastError().text()));
-        return;
+        qWarning().noquote() << QStringLiteral("ConfigStore: SQL-ошибка записи %1 [%2]: %3")
+                                    .arg(key, where, q.lastError().text());
+        return false;
     }
     emit changed(key);
+    return true;
+}
+
+void ConfigStore::setValue(const QString &key, const QVariant &value, const QString &source)
+{
+    writeValue(key, value, source);
+}
+
+bool ConfigStore::setProfiles(const QString &key, const QVariantList &rawList, const QString &source)
+{
+    const QString where = source.isEmpty() ? QStringLiteral("unknown") : source;
+    if (!m_ok || key.isEmpty()) {
+        qWarning().noquote() << QStringLiteral("ConfigStore: отказ записи %1 [%2]: база не открыта")
+                                    .arg(key, where);
+        return false;
+    }
+
+    // Элементы нормализуем на случай вложенного QJSValue (объект из QML внутри
+    // массива); сам массив приходит QVariantList — это штатная конвертация QML.
+    QVariantList list = rawList;
+    for (QVariant &entry : list)
+        entry = fromQml(entry);
+
+    QString reason;
+    if (!validProfileList(list, &reason)) {
+        qWarning().noquote() << QStringLiteral("ConfigStore: отказ записи %1 [%2]: %3")
+                                    .arg(key, where, reason);
+        return false;
+    }
+
+    // Текущее значение: непрочитанное затирать нельзя (может быть восстановимо).
+    const ReadResult current = readRaw(key);
+    if (current.status == ReadStatus::Error) {
+        qWarning().noquote()
+            << QStringLiteral("ConfigStore: отказ записи %1 [%2]: сохранённое значение "
+                              "не читается — запись отменена, данные не изменены")
+                   .arg(key, where);
+        return false;
+    }
+    const QVariantList saved =
+        current.status == ReadStatus::Ok ? current.value.toList() : QVariantList{};
+
+    if (list.isEmpty() && !saved.isEmpty()) {
+        qWarning().noquote()
+            << QStringLiteral("ConfigStore: отказ записи %1 [%2]: пустой список поверх "
+                              "непустого (%3: %4) — данные не изменены")
+                   .arg(key, where, QString::number(saved.size()), profileIds(saved));
+        return false;
+    }
+
+    // Последний непустой снимок — в <key>.prev для восстановления.
+    if (!saved.isEmpty())
+        writeValue(key + QStringLiteral(".prev"), saved, where + QStringLiteral(".prev"));
+
+    if (!writeValue(key, list, where))
+        return false;
+
+    qInfo().noquote() << QStringLiteral("ConfigStore: %1 [%2]: %3 → %4 (%5 → %6)")
+                             .arg(key, where, QString::number(saved.size()),
+                                  QString::number(list.size()), profileIds(saved),
+                                  profileIds(list));
+    return true;
+}
+
+bool ConfigStore::loadProfilesForMigration(const QString &key, QVariantList *list, bool *restored)
+{
+    if (restored)
+        *restored = false;
+    *list = QVariantList{};
+
+    const ReadResult current = readRaw(key);
+    if (current.status == ReadStatus::Error) {
+        // Ключ есть, но не читается: не создаём дефолт и вообще ничего не пишем —
+        // иначе потерянные профили затрёт «Перевод».
+        qWarning().noquote()
+            << QStringLiteral("ConfigStore: миграция %1 пропущена: значение не читается, "
+                              "запись не выполняется")
+                   .arg(key);
+        return false;
+    }
+    // Ключа нет — вызывающий создаёт дефолт.
+    if (current.status == ReadStatus::Missing)
+        return true;
+
+    // {"v":null} — след записи QJSValue из QML (Qt 6.12.1) или иной потери
+    // значения. Данных в нём нет, поэтому дальше ведём себя как с пустым
+    // списком: сначала снимок .prev, потом дефолт. Громкий лог — чтобы причина
+    // не терялась.
+    if (!current.value.isValid()) {
+        qWarning().noquote()
+            << QStringLiteral("ConfigStore: %1 содержит null (сигнатура потери значения — "
+                              "запись JS-массива из QML как QJSValue, Qt 6.12.1) — "
+                              "пробуем восстановить из .prev")
+                   .arg(key);
+    } else if (current.value.metaType().id() != QMetaType::QVariantList) {
+        qWarning().noquote()
+            << QStringLiteral("ConfigStore: миграция %1 пропущена: значение не массив (%2), "
+                              "запись не выполняется")
+                   .arg(key, QString::fromLatin1(current.value.metaType().name()));
+        return false;
+    }
+
+    QVariantList profiles = current.value.toList();
+    if (!profiles.isEmpty()) {
+        *list = profiles;
+        return true;
+    }
+
+    // Ключ есть, список пуст: пробуем последний непустой снимок. Частая причина
+    // пустого списка — потеря данных (инцидент с пропажей профилей), а не
+    // осознанное удаление: пустой список через UI не записать (setProfiles
+    // отказывает), поэтому восстановление безопасно.
+    const ReadResult prev = readRaw(key + QStringLiteral(".prev"));
+    const QVariantList snapshot = prev.value.toList();
+    QString reason;
+    if (prev.status == ReadStatus::Ok
+        && prev.value.metaType().id() == QMetaType::QVariantList && !snapshot.isEmpty()
+        && validProfileList(snapshot, &reason)
+        && writeValue(key, snapshot, QStringLiteral("migrate.restore"))) {
+        *list = snapshot;
+        if (restored)
+            *restored = true;
+        qWarning().noquote()
+            << QStringLiteral("ConfigStore: %1 был пуст — восстановлен из %1.prev (%2: %3)")
+                   .arg(key, QString::number(snapshot.size()), profileIds(snapshot));
+        return true;
+    }
+    if (prev.status == ReadStatus::Error || (prev.status == ReadStatus::Ok && !reason.isEmpty())) {
+        qWarning().noquote()
+            << QStringLiteral("ConfigStore: %1 пуст, восстановить из .prev не удалось: %2")
+                   .arg(key, reason.isEmpty() ? QStringLiteral("битый снимок") : reason);
+    }
+    return true;
 }
 
 void ConfigStore::remove(const QString &key)
@@ -645,17 +965,25 @@ QVariantList ConfigStore::languages() const
 
 void ConfigStore::migrateTextProfiles()
 {
+    // Профили читаются честно: ключа нет → дефолт; значение есть, но не читается
+    // → ничего не пишем (иначе потерянные профили затрёт «Перевод»); пустой
+    // список → восстановление из text.profiles.prev.
+    QVariantList profiles;
+    bool restored = false;
+    if (!loadProfilesForMigration(QStringLiteral("text.profiles"), &profiles, &restored))
+        return;
+
     // Дефолтный промпт живёт отдельным ключом: кнопка «Сбросить промпт» и новые
     // профили берут его отсюда (seedDefaults добавляет ключ только новым базам).
     QString defaultPrompt = value(QStringLiteral("text.defaultPrompt"), QString()).toString();
     if (defaultPrompt.isEmpty() || defaultPrompt == legacyTextPrompt()
         || defaultPrompt == legacyTextPromptWithTag()) {
         defaultPrompt = builtinTextPrompt();
-        setValue(QStringLiteral("text.defaultPrompt"), defaultPrompt);
+        setValue(QStringLiteral("text.defaultPrompt"), defaultPrompt,
+                 QStringLiteral("migrateTextProfiles"));
     }
 
     const bool migrated = value(QStringLiteral("text.migrated"), false).toBool();
-    QVariantList profiles = value(QStringLiteral("text.profiles"), QVariantList{}).toList();
 
     // Провайдер для профиля: translate.provider, если такой профиль есть;
     // иначе первый профиль; иначе пусто (провайдер подключат позже).
@@ -701,7 +1029,8 @@ void ConfigStore::migrateTextProfiles()
             {QStringLiteral("chunkChars"), 6000},
         };
         profiles.append(profile);
-        setValue(QStringLiteral("text.profiles"), profiles);
+        setProfiles(QStringLiteral("text.profiles"), profiles,
+                    QStringLiteral("migrateTextProfiles"));
     }
 
     // Схема профиля:
@@ -770,43 +1099,54 @@ void ConfigStore::migrateTextProfiles()
         }
     }
     if (profilesChanged)
-        setValue(QStringLiteral("text.profiles"), profiles);
+        setProfiles(QStringLiteral("text.profiles"), profiles,
+                    QStringLiteral("migrateTextProfiles.normalize"));
 
     // activeId пустой (первый запуск или профили потерялись) — берём первый.
     if (value(QStringLiteral("text.activeId"), QString()).toString().isEmpty())
         setValue(QStringLiteral("text.activeId"),
-                 profiles.constFirst().toMap().value(QStringLiteral("id")).toString());
+                 profiles.constFirst().toMap().value(QStringLiteral("id")).toString(),
+                 QStringLiteral("migrateTextProfiles"));
     if (!migrated)
-        setValue(QStringLiteral("text.migrated"), true);
+        setValue(QStringLiteral("text.migrated"), true, QStringLiteral("migrateTextProfiles"));
 }
 
 void ConfigStore::migrateImageProfiles()
 {
-    if (value(QStringLiteral("image.migrated"), false).toBool())
+    // Та же честная логика, что у текста: значение есть, но не читается — не
+    // пишем ничего; пустой список — пробуем image.profiles.prev. Восстановление
+    // выполняется и после флага image.migrated: инцидент с пропажей профилей
+    // случился на базе, где миграция уже была выполнена.
+    QVariantList profiles;
+    if (!loadProfilesForMigration(QStringLiteral("image.profiles"), &profiles))
         return;
 
     // Профиль изображений — только ИИ-провайдер: tesseract теперь отдельный
     // профиль провайдера категории OCR и в image-профиль не попадает.
     const auto isAiType = [](const QString &type) { return providerTypeServesAi(type); };
-    const QVariantList providers =
-        value(QStringLiteral("providers.profiles"), QVariantList{}).toList();
-    QString providerId;
-    for (const QVariant &entry : providers) {
-        const QVariantMap map = entry.toMap();
-        if (isAiType(map.value(QStringLiteral("type")).toString())) {
-            providerId = map.value(QStringLiteral("id")).toString();
-            break;
+
+    // Профилей нет (ни в ключе, ни в .prev): создаём «Изображения» на первом
+    // ИИ-провайдере (или пустом — подключат позже). Остальные поля добирает
+    // normalizeImageProfiles(). Раньше это делалось только до флага
+    // image.migrated, поэтому потерянный/пустой список оставался пустым.
+    if (profiles.isEmpty()) {
+        const QVariantList providers =
+            value(QStringLiteral("providers.profiles"), QVariantList{}).toList();
+        QString providerId;
+        for (const QVariant &entry : providers) {
+            const QVariantMap map = entry.toMap();
+            if (isAiType(map.value(QStringLiteral("type")).toString())) {
+                providerId = map.value(QStringLiteral("id")).toString();
+                break;
+            }
         }
+        profiles.append(defaultImageProfile(providerId));
+        setProfiles(QStringLiteral("image.profiles"), profiles,
+                    QStringLiteral("migrateImageProfiles"));
     }
 
-    QVariantList profiles =
-        value(QStringLiteral("image.profiles"), QVariantList{}).toList();
-    // Профилей нет: создаём «Изображения» на первом ИИ-провайдере (или пустом —
-    // подключат позже). Остальные поля добирает normalizeImageProfiles().
-    if (profiles.isEmpty()) {
-        profiles.append(defaultImageProfile(providerId));
-        setValue(QStringLiteral("image.profiles"), profiles);
-    }
+    if (value(QStringLiteral("image.migrated"), false).toBool())
+        return;
 
     // activeId пустой или указывает на удалённый профиль — берём первый.
     QString activeId = value(QStringLiteral("image.activeId"), QString()).toString();
@@ -819,17 +1159,28 @@ void ConfigStore::migrateImageProfiles()
     }
     if (activeId.isEmpty() || !activeFound)
         setValue(QStringLiteral("image.activeId"),
-                 profiles.constFirst().toMap().value(QStringLiteral("id")).toString());
+                 profiles.constFirst().toMap().value(QStringLiteral("id")).toString(),
+                 QStringLiteral("migrateImageProfiles"));
 
-    setValue(QStringLiteral("image.migrated"), true);
+    setValue(QStringLiteral("image.migrated"), true,
+             QStringLiteral("migrateImageProfiles"));
 }
 
 void ConfigStore::normalizeImageProfiles()
 {
+    // Непрочитанное значение не нормализуем и не перезаписываем: пустой список
+    // из ошибки чтения выглядел бы как «профилей нет».
+    const ReadResult stored = readRaw(QStringLiteral("image.profiles"));
+    if (stored.status == ReadStatus::Error) {
+        qWarning().noquote()
+            << QStringLiteral("ConfigStore: нормализация image.profiles пропущена: "
+                              "значение не читается");
+        return;
+    }
+
     const QVariantList loadedProviders =
         value(QStringLiteral("providers.profiles"), QVariantList{}).toList();
-    QVariantList profiles =
-        value(QStringLiteral("image.profiles"), QVariantList{}).toList();
+    QVariantList profiles = stored.value.toList();
 
     const auto isAiType = [](const QString &type) { return providerTypeServesAi(type); };
     // Профиль изображений допустим и на MT-провайдере (LibreTranslate/Lingva):
@@ -1028,7 +1379,8 @@ void ConfigStore::normalizeImageProfiles()
         }
     }
     if (changed)
-        setValue(QStringLiteral("image.profiles"), profiles);
+        setProfiles(QStringLiteral("image.profiles"), profiles,
+                    QStringLiteral("normalizeImageProfiles"));
 
     // activeId пустой/битый — первый профиль (после ручных правок БД).
     if (!profiles.isEmpty()) {
