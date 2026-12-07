@@ -137,6 +137,20 @@ cmake --build build                                 # lrelease -> .qm вшива
 (`assets/icons/png/`) и символическая моно-версия для трея
 (`assets/icons/flexitranslate-symbolic.svg`).
 
+## Благодарности
+
+Проект использует и опирается на работы:
+
+- [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) — локальный
+  STT-движок (сабмодуль, MIT);
+- [Handy](https://github.com/cjpais/Handy) — каталог ASR-моделей и ориентир для
+  UI выбора моделей (MIT);
+- [@handy-computer/models](https://github.com/handy-computer/models) — алгоритм
+  оценок точности моделей (MIT).
+
+FlexiTranslate — независимый проект и не связан с авторами этих проектов.
+Подробности и полные тексты лицензий — в [`THIRD-PARTY.md`](THIRD-PARTY.md).
+
 ## Лицензия
 
 GPL-3.0-or-later — см. [`LICENSE`](LICENSE). Проект **не является форком** crow-translate:
