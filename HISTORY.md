@@ -2,6 +2,33 @@
 
 ## Change Log
 
+### 2026-12-07 — публикация: аудит истории, перезапись, THIRD-PARTY.md
+- **Аудит перед Public** (74 коммита, 873 blob'а, включая удалённые): API-ключей,
+  токенов, приватных ключей, JWT и паролей в URL не найдено; ключи провайдеров
+  живут только в KWallet, `apiKey` в профилях пустые. Отчёт —
+  `tasks/secrets-audit-2026-12-07.md` (локальный, не в репозитории).
+- **Персональные данные вычищены из всей истории**: скриншот рабочего стола
+  `design/screenshots/settings-theme-popup.png` (имя пользователя, домашние пути,
+  личные приложения) и корневой dev-ярлык `flexitranslate.desktop` с `/home/...`;
+  `/home/<user>` → `@HOME@` в `deploy/flexitranslate.desktop` и `sed` в
+  `deploy/deploy.sh` (в `HISTORY.md`/`JOURNAL.md` — `~/`); email автора/коммиттера →
+  `160170066+ur3ley@users.noreply.github.com`. Перезапись — `git filter-repo`
+  (два прохода + mailmap), затем `reflog expire`/`gc`; SHA изменились.
+- **Топология репозитория**: публичный `ur3ley/flexitranslate` (создан заново
+  2026-12-07, история чистая); старый приватный `ur3ley/flexitranslate01` хранит
+  историю до перезаписи и **подлежит удалению**. Бэкапы до перезаписи —
+  `/data/backups/flexitranslate-2026-12-07.bundle` и `flexitranslate-git-2026-12-07/`.
+- **Лицензии и сторонний код**: добавлен `THIRD-PARTY.md` — MIT-уведомления для
+  `transcribe.cpp` v0.4.2 (`275cd50`, сабмодуль), порта `@handy-computer/models`
+  0.2.3 (`SttModels::gradeForWer()`) и снимка каталога `cjpais/Handy`; в README —
+  раздел «Благодарности» со ссылками. Чек-лист публикации/апгрейда зависимостей —
+  `docs/RELEASE-CHECKLIST.md`.
+- **`.gitignore`**: добавлены `.env.*` (кроме `.env.example`), `*.key`, `*.pem`,
+  `*.p12`, `*.pfx`, `id_rsa*`, `credentials*`, `*.db`, `*.sqlite*`, `*.local`,
+  `*.log`, `*.bak`.
+- **Проверки**: сборка и `ctest` 2/2 зелёные; без авторизации старый коммит
+  `c8121f4` отдаёт 422, старый скриншот и корневой `.desktop` — 404.
+
 ### 2026-11-26 — bugfix: QJSValue/Qt 6.12.1, защита профилей от потери
 - **Причина инцидента** (пропали текстовые профили): после обновления Qt
   `qt6-base 6.12.0-5 → 6.12.1-1`, `qt6-declarative 6.12.0-4.1 → 6.12.1-1` QML отдаёт

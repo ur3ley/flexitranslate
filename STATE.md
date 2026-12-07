@@ -6,9 +6,22 @@
 - **Что это**: офлайн-переводчик для Linux/KDE — перевод + OCR + диктовка + озвучка
 - **Стек**: C++20, Qt 6.12 / QML (QQC2, стиль Basic), CMake + Ninja, SQLite (QtSql)
 - **Лицензия**: GPL-3.0-or-later, код с нуля (не форк crow-translate)
-- **Репозиторий**: приватный, `https://github.com/ur3ley/flexitranslate` (`origin`, `main`)
+- **Репозиторий**: публичный, `https://github.com/ur3ley/flexitranslate` (`origin`, `main`);
+  история переписана 2026-12-07 (SHA изменились)
 
-## Текущее состояние (2026-11-26)
+## Текущее состояние (2026-12-07)
+
+**Публикация и лицензии (2026-12-07).** Репозиторий переведён в Public после аудита
+всей истории: ключей/токенов нет (API-ключи — только в KWallet), но вычищены
+персональные данные — скриншот рабочего стола `design/screenshots/settings-theme-popup.png`
+и корневой dev-ярлык с `/home/...`; `/home/<user>` заменён на `@HOME@`
+(в `HISTORY.md`/`JOURNAL.md` — `~/`), email коммитов — на GitHub noreply
+(`160170066+ur3ley@users.noreply.github.com`). История переписана `git filter-repo`,
+SHA изменились; старый приватный репо `ur3ley/flexitranslate01` ещё не удалён.
+Бэкапы до перезаписи — `/data/backups/flexitranslate-*`. Добавлены `THIRD-PARTY.md`
+(MIT: `transcribe.cpp`, `@handy-computer/models`, каталог `cjpais/Handy`) и раздел
+«Благодарности» в README. Чек-лист публикации и обновления зависимостей —
+`docs/RELEASE-CHECKLIST.md`.
 
 **Защита профилей от потери (2026-11-26).** Причина инцидента (пропали два текстовых
 профиля) — Qt 6.12.1: QML отдаёт JS-массив в `Q_INVOKABLE`-параметр `const QVariant &`
@@ -668,3 +681,6 @@ Dev-флаги: `--set ключ=значение`, `--open ПУТЬ` (файлы
 | `assets/icons/` | иконка приложения (SVG + PNG) |
 | `design/mockup.html`, `design/mockup-minimal.html` | макеты |
 | `docs/DESIGN.md`, `docs/ROADMAP.md` | UI-решения и этапы |
+| `THIRD-PARTY.md` | уведомления MIT (transcribe.cpp, @handy-computer/models, каталог Handy); обновлять при апгрейде зависимостей |
+| `docs/RELEASE-CHECKLIST.md` | чек-лист публикации, перезаписи истории и обновления сторонних компонентов |
+| `third_party/transcribe.cpp` | git-сабмодуль v0.4.2 (`275cd50`), локальный STT-движок; инициализация — `git submodule update --init third_party/transcribe.cpp` |
