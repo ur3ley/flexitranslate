@@ -15,8 +15,8 @@
   `160170066+ur3ley@users.noreply.github.com`. Перезапись — `git filter-repo`
   (два прохода + mailmap), затем `reflog expire`/`gc`; SHA изменились.
 - **Топология репозитория**: публичный `ur3ley/flexitranslate` (создан заново
-  2026-12-07, история чистая); старый приватный `ur3ley/flexitranslate01` хранит
-  историю до перезаписи и **подлежит удалению**. Бэкапы до перезаписи —
+  2026-12-07, история чистая); старый приватный `ur3ley/flexitranslate01`
+  (история до перезаписи) удалён 2026-12-07. Бэкапы до перезаписи —
   `/data/backups/flexitranslate-2026-12-07.bundle` и `flexitranslate-git-2026-12-07/`.
 - **Лицензии и сторонний код**: добавлен `THIRD-PARTY.md` — MIT-уведомления для
   `transcribe.cpp` v0.4.2 (`275cd50`, сабмодуль), порта `@handy-computer/models`

@@ -17,7 +17,7 @@
 и корневой dev-ярлык с `/home/...`; `/home/<user>` заменён на `@HOME@`
 (в `HISTORY.md`/`JOURNAL.md` — `~/`), email коммитов — на GitHub noreply
 (`160170066+ur3ley@users.noreply.github.com`). История переписана `git filter-repo`,
-SHA изменились; старый приватный репо `ur3ley/flexitranslate01` ещё не удалён.
+SHA изменились; старый приватный репо `ur3ley/flexitranslate01` удалён 2026-12-07.
 Бэкапы до перезаписи — `/data/backups/flexitranslate-*`. Добавлены `THIRD-PARTY.md`
 (MIT: `transcribe.cpp`, `@handy-computer/models`, каталог `cjpais/Handy`) и раздел
 «Благодарности» в README. Чек-лист публикации и обновления зависимостей —
