@@ -1762,7 +1762,7 @@
 
 ### 2026-11-07 — старт проекта, макет главного окна
 - Имя `flexitranslate` проверено: GitHub (0 репозиториев), AUR (0), PyPI (404), KDE Invent (0).
-- Создан независимый проект в `@HOME@/projects/flexitranslate` (не внутри System).
+- Создан независимый проект в `~/projects/flexitranslate` (не внутри System).
 - Каркас: `README.md`, `docs/DESIGN.md`, `docs/ROADMAP.md`, `STATE.md`, `AGENTS.md`, лицензия GPL-3.0-or-later.
 - Макет `design/mockup.html`: левая рейка режимов (Перевод / OCR / Диктовка / История / Настройки),
   строка языков, две панели-редактора, нижняя строка фактов, отдельные экраны OCR и диктовки,

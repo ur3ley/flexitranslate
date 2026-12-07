@@ -17,7 +17,21 @@ compile_commands.json
 
 # local configs and secrets
 *.local.conf
+*.local
 .env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+id_rsa*
+credentials*
+*.db
+*.sqlite
+*.sqlite3
+*.log
+*.bak
 
 # локальная установка в ~/.local
 install_manifest.txt
